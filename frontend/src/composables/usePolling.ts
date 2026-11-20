@@ -1,7 +1,7 @@
 /**
  * 定时轮询组合式函数（唯一允许调用 `setInterval` 的地方）。
  *
- * 约定（见 `docs/pending-design-and-plans/frontend-reuse-plan.md` §4.5）：
+ * 约定（见 `docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md` §4.5）：
  * - 同一时刻只保留一条定时器；
  * - 上一轮任务未完成时跳过本轮，避免慢请求叠加；
  * - `visibleOnly`（默认 true）时页面隐藏期间跳过；

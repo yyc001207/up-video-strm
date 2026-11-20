@@ -66,7 +66,7 @@
 - 单轮终态后不再断开：显示「下一轮 HH:mm:ss」并保持连接，只有任务停止才断开；断线且任务仍在运行时按 1s / 3s / 5s 自动重连（最多 5 次，标签「重连中」）；历史日志改为「查看最近一轮」显式加载，不再自动回放。
 - 终态 `status` 帧透传 `error_code / error_message / missed`（`execution_engine._finish_run`），页面无需再查库即可展示「本轮失败：原因」；空态文案按任务阶段区分（目录暂无完整视频 / 等待下一轮 / 退避重试 / 等待 A/B 空闲 / 未启动）。
 - 页面控件（任务切换、级别、关键字、清空）禁用只依赖是否选中任务，不再由连接状态误伤。
-- 文档：`docs/rules/frontend.md` 自动化运行详情与路由表、`manual/用户手册.md` 3.13.3、`docs/pending-design-and-plans/pending-items.md` P-002 标记已实施。
+- 文档：`docs/rules/frontend.md` 自动化运行详情与路由表、`manual/用户手册.md` 3.13.3、`docs/pending-design-and-plans/v4.19.6-pending-items.md` P-002 标记已实施。
 - 测试：后端 `test_automation_phase3.py` 21 项（含回放标记与终态字段）；前端 `npm test` 8 个文件 52 个用例。
 
 ## [4.19.6] - 2026-11-07
@@ -76,7 +76,7 @@
 - 修复下载中的临时文件可能被误当完整视频：`backend/app/business/uploader/scanner.py` 新增 `is_partial_file()` 与 `_PARTIAL_SUFFIXES`（`.!qB`、`.part`、`.parts`、`.!ut`、`.crdownload`、`.aria2`、`.download`、`.partial`、`.tmp`，忽略大小写），扫描时跳过并累计数量；`scan_files()` 改为返回 `(files, errors, ignored_partial)`。
 - 自动化指纹扫描同步跳过下载中文件：`backend/app/business/automation/change_detector.py` 的 `collect_stats()` / `compute_fingerprint()` 增加忽略计数，避免文件大小/修改时间在下载过程中持续变化导致每轮误触发。
 - 日志提示：上传执行日志新增「忽略下载中文件 N 个（下载完成后下一轮会自动纳入）」；自动追更本轮只有下载中文件时通过 `execution_logger.broadcast_notice` 广播一行提示，不建运行记录。
-- 文档：`docs/rules/backend.md`、`manual/用户手册.md`（2.9 / 2.6 / 5.10）同步说明；`docs/pending-design-and-plans/pending-items.md` 新增 P-002（自动追更启动后运行详情误报「本轮执行已结束」的待确认修复方案）。
+- 文档：`docs/rules/backend.md`、`manual/用户手册.md`（2.9 / 2.6 / 5.10）同步说明；`docs/pending-design-and-plans/v4.19.6-pending-items.md` 新增 P-002（自动追更启动后运行详情误报「本轮执行已结束」的待确认修复方案）。
 - 测试：新增 `backend/tests/test_upload_scanner.py`（下载中后缀识别、扫描跳过与计数、目录不存在错误）；`test_automation_phase3.py` 覆盖指纹扫描忽略计数。
 
 ## [4.19.5] - 2026-11-07
@@ -95,7 +95,7 @@
 - 三个模块的 11 处页面/store（开始执行、运行记录、运行详情、今天、运行状态 store）删除本地同名实现，统一改为 import；日期范围边界不再各写 `00:00:00 / 23:59:59`。
 - 引入 vitest（node 环境，仅纯函数单测）：`frontend/vitest.config.ts`、`src/__tests__/` 4 个文件共 24 用例，新增 `npm test` / `npm run test:watch`。
 - 行为不变；唯一可见差异：运行详情「用时」超过 1 小时时统一显示 `1:01:05`（此前云盘上传页显示 `61:05`）。
-- 文档：`docs/rules/frontend.md` 新增「复用判据」与单测命令；`docs/pending-design-and-plans/frontend-reuse-plan.md` 标记 P0 完成并记录两处范围调整。
+- 文档：`docs/rules/frontend.md` 新增「复用判据」与单测命令；`docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md` 标记 P0 完成并记录两处范围调整。
 
 ## [4.19.3] - 2026-11-07
 
@@ -107,9 +107,9 @@
 
 ## [文档整理] - 2026-11-07（不递增版本）
 
-- 删除过期设计文档（三份自动化模块评审记录、前端抽象复核方案与组件抽取方案），并清理 `README.md`、`docs/pending-design-and-plans/automation-module-plan.md` 中的失效链接与状态说明。
+- 删除过期设计文档（三份自动化模块评审记录、前端抽象复核方案与组件抽取方案），并清理 `README.md`、`docs/pending-design-and-plans/v4.13.0-automation-module-plan.md` 中的失效链接与状态说明。
 - 按真实代码校正：`docs/rules/frontend.md` 组件清单移除已删除的 `TaskItem`；`docs/rules/backend.md` 补桌面接口 `fix-tray` / `open-taskbar-settings`；`docs/rules/project.md` 补源码日志目录 `upload_logs` / `automation_logs`；`README.md` 项目结构与「运行记录」说明改为当前实际形态。
-- 设计文档状态回填：`automation-module-plan.md` 标记已实现（v4.13.x）、`ui-review-round2.md` 标记第 7 节已实施（v4.9.1）、`ui-next-fix-plan.md` 标记已实施（v4.19.1）、`ui-next-plan.md` 注明任务列表已在 4.19.2 改为表格。
+- 设计文档状态回填：`v4.13.0-automation-module-plan.md` 标记已实现（v4.13.x）、`v4.9.0-ui-review-round2.md` 标记第 7 节已实施（v4.9.1）、`v4.19.1-ui-next-fix-plan.md` 标记已实施（v4.19.1）、`v4.19.0-ui-next-plan.md` 注明任务列表已在 4.19.2 改为表格。
 
 ## [4.19.2] - 2026-11-07
 
@@ -311,7 +311,7 @@
 
 **级别：PATCH（回归缺陷修复 + 一致性收敛）** · 代码见本次提交
 
-按 [docs/pending-design-and-plans/ui-review-round2.md](docs/pending-design-and-plans/ui-review-round2.md) 第 7 节修复回归问题：
+按 [docs/pending-design-and-plans/v4.9.0-ui-review-round2.md](docs/pending-design-and-plans/v4.9.0-ui-review-round2.md) 第 7 节修复回归问题：
 
 - 执行管理（调度 / 上传）竖向压缩缺陷：两页根节点是 flex 列容器，卡片区默认 `flex-shrink: 1`，窗口变矮时被压扁导致「正在执行」卡片重叠、上传页 running 卡被压到 2px；现为卡片区（调度 `.exec-workspace`、上传 `.upload-execution__cards` 与 `.running-card`）显式 `flex: none`，内容过高时由外层滚动，全高度下卡片完整可见。
 - 工具栏布局原语收敛到 `frontend/src/styles/global.scss` 的 `.toolbar`（含 `__left/__right`，右侧 `margin-left: auto` 恒贴右），五个列表页删除各自重复定义，仅保留页面专有规则（`.toolbar__keyword`、`.toolbar__hint`）；同时重建并同步 `frontend/dist` 与 `backend/frontend/dist`，排除「看到的仍是旧构建产物」。
@@ -323,7 +323,7 @@
 
 **级别：MINOR（新增交互与 UI 治理）** · 代码见本次提交
 
-按 [docs/pending-design-and-plans/ui-review-round2.md](docs/pending-design-and-plans/ui-review-round2.md) 完成第二轮 UI 评审修复：
+按 [docs/pending-design-and-plans/v4.9.0-ui-review-round2.md](docs/pending-design-and-plans/v4.9.0-ui-review-round2.md) 完成第二轮 UI 评审修复：
 
 - 全局错误治理：axios 响应拦截器错误提示按文案 3 秒去重，避免并发/轮询失败时 toast 轰炸；请求支持 `{ silent: true }`（轮询全部静默，手动操作才提示）；后端不可达时顶栏下方展示可关闭的 `el-alert`「无法连接后端服务，正在自动重试…」，恢复后自动消失。
 - 运行状态聚合：新增 `frontend/src/stores/running.ts`，每 10s 静默聚合「任务调度」与「上传管理」的 `running` 执行数；顶栏状态胶囊改为三态（连接失败 / 运行中 N / 空闲）并按来源分流到对应实时日志页；两个模块「实时日志」导航项均带运行数徽标。
@@ -343,7 +343,7 @@
 - 重命名规则新增可选「集数提取正则」（`episode_pattern`）：留空使用默认解析；填写后只按该正则提取第 1 个分组作为集号，不再回退默认规则。规则保存时校验（可编译、至少 1 个分组），非法返回 400；任务创建执行时把正则快照进执行记录，重跑沿用。
 - 规则页新增正则输入与说明、列表新增「集数正则」列，预览支持自定义正则；旧库启动时自动为 `upload_rename_rule` / `upload_execution` 补列。
 - 单测：新增默认正则回归（哈希/分辨率不误判）、自定义正则校验与规则预览用例，后端全量 **94 tests OK**。
-- 文档：`manual/用户手册.md`、`docs/rules/backend.md`、`docs/rules/frontend.md`、`docs/pending-design-and-plans/upload-module-plan.md` 同步。
+- 文档：`manual/用户手册.md`、`docs/rules/backend.md`、`docs/rules/frontend.md`、`docs/pending-design-and-plans/v4.3.0-upload-module-plan.md` 同步。
 
 ## [4.7.0] - 2026-11-05
 
@@ -352,7 +352,7 @@
 - 日志收尾信息补全：上传执行在重命名阶段输出 `重命名：原文件 -> 新文件`（如 `重命名：Show.S01E13.mp4 -> S02E01.mp4`），上传前输出 `开始上传：共 N 个文件（并发 M）`，上传后输出 `上传完成：成功/跳过/失败/剩余待处理`，结束时输出 `任务结束：状态=成功|失败|部分完成|已取消 … 用时 N 秒`。
 - 实时日志状态一致性：无执行记录时上传实时日志显示「无运行中任务」而非「运行中」；WebSocket 建连后若执行已结束，直接显示最终状态并断开连接（刷新回放不再卡在「运行中」）。
 - 全系统日志操作统一为「打开日志文件夹」：新增 `POST /api/desktop/open-log-dir`（`kind=openlist|upload`，在资源管理器打开对应日志目录，非 Windows/网页版返回 400），移除任务调度与上传管理的 `log-download` 接口与前端下载方法；实时日志工具条与任务历史行操作按钮同步替换。
-- 文档：`manual/用户手册.md`、`docs/rules/frontend.md`、`docs/rules/backend.md`、`README.md`、`docs/pending-design-and-plans/upload-module-plan.md`、`docs/pending-design-and-plans/ui-redesign-plan.md` 同步日志目录、上传业务层与打开日志文件夹说明。
+- 文档：`manual/用户手册.md`、`docs/rules/frontend.md`、`docs/rules/backend.md`、`README.md`、`docs/pending-design-and-plans/v4.3.0-upload-module-plan.md`、`docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md` 同步日志目录、上传业务层与打开日志文件夹说明。
 - 单测：新增 `backend/tests/test_desktop_open_log_dir.py`（4 用例）与流水线日志断言，后端全量 **86 tests OK**。
 
 ## [4.6.1] - 2026-11-05
@@ -360,7 +360,7 @@
 **级别：PATCH（缺陷修复）** · 代码见本次提交
 
 - 修复上传管理「上传失败：123 云盘返回非 JSON 数据（HTTP 404）」：上传接口路径由错误的 `/api/v1/upload/*` 改为官方 `/upload/v1/file/*`（`create` / `get_upload_url` / `list_upload_parts` / `upload_complete` / `upload_async_result`），请求头 `Platform` 改为官方要求的 `open_platform`，`create` 的父目录字段改为 `parentFileID`。
-- 已在 123 云盘 `/test` 目录用真实凭据完成上传冒烟（探针文件上传成功后删除），并回填 `docs/pending-design-and-plans/upload-module-plan.md` §5.2 的官方端点与实测结论。
+- 已在 123 云盘 `/test` 目录用真实凭据完成上传冒烟（探针文件上传成功后删除），并回填 `docs/pending-design-and-plans/v4.3.0-upload-module-plan.md` §5.2 的官方端点与实测结论。
 - 单测补充 mock 传输层对官方路径与 `Platform` 头的断言；后端全量 80 tests OK。
 
 ## [4.6.0] - 2026-11-05
@@ -494,7 +494,7 @@
 
 ### 文档
 
-- `manual/用户手册.md` §6 执行管理、`docs/rules/frontend.md`、`docs/pending-design-and-plans/ui-redesign-plan.md` §3.1 与验收清单、`docs/rules/backend.md` 数据层同步。
+- `manual/用户手册.md` §6 执行管理、`docs/rules/frontend.md`、`docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md` §3.1 与验收清单、`docs/rules/backend.md` 数据层同步。
 
 ## [4.1.0] - 2026-11-05
 
@@ -564,7 +564,7 @@
 
 **级别：MINOR（新增功能）** · 代码 `9491fbe` · 文档 `3a5ea57`
 
-- 前端按 [docs/pending-design-and-plans/ui-redesign-plan.md](docs/pending-design-and-plans/ui-redesign-plan.md) 重建：
+- 前端按 [docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md](docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md) 重建：
   - 侧栏壳层（220/64 可折叠、模块 → 分组 → 页面数据驱动）+ 顶栏页面标题/描述/运行状态胶囊；
   - 路由拆分为 `/schedule/{config,tasks,execution,history,realtime}` 与 `/settings`；
   - 五个页面重写：执行管理（双栏）、全局配置（8/4 布局）、任务管理（工具栏分组）、任务历史（状态点 + 页面级详情）、实时日志（三段式）；

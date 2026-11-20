@@ -1,6 +1,6 @@
 # docs/rules/frontend.md — 前端工程说明
 
-> 核心规范见 [AGENTS.md](../../AGENTS.md)；项目总览见 [project.md](project.md)；后端实现见 [backend.md](backend.md)。
+> 核心规范见 [AGENTS.md](../../AGENTS.md)；项目总览见 [project.md](project.md)；后端实现见 [backend.md](backend.md)；模块任务流程见 [module-workflows.md](../module-workflows.md)。
 
 ## 技术栈
 

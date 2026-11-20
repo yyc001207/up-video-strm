@@ -1,7 +1,7 @@
 /**
  * 展示格式化纯函数。
  *
- * 约定（见 `docs/design/frontend-reuse-plan.md` §2.1）：
+ * 约定（见 `docs/pending-design-and-plans/frontend-reuse-plan.md` §2.1）：
  * - 不 import Vue / DOM / router / store / api；
  * - 同一逻辑只允许一处实现，页面直接 import，不再保留同名本地函数。
  */

@@ -1,6 +1,6 @@
 """上传管理：文件名解析与重命名。
 
-约定（见 ``docs/design/upload-module-plan.md`` §6.2）：
+约定（见 ``docs/pending-design-and-plans/upload-module-plan.md`` §6.2）：
 
 - 季数由任务配置指定，不从文件名推断；
 - 从文件名解析**绝对集号**（``S01E13`` 的 ``S01`` 不参与季号）；

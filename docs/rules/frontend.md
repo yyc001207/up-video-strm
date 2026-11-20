@@ -63,7 +63,7 @@ frontend/
 | `/settings` | `views/Settings/index.vue` | 桌面设置（desktop 外壳导航仍按此路径跳转） |
 | 其它 | — | 重定向到 `/` |
 
-- 壳层（Next UI v2，见 [docs/design/ui-next-plan.md](../design/ui-next-plan.md)）：左侧 [AppSidebar.vue](../../frontend/src/components/AppSidebar.vue) 232px 单列手风琴（折叠 72px，存 `localStorage` 的 `up-video-strm-sidebar-collapsed`；展开 / 收起按钮固定在侧栏**最下方**，展开时带「收起导航」文字、折叠时仅图标居中），顶部「今天」，随后「STRM 生成 / 云盘上传 / 自动追更 / 本地改名」四个模块（同一时刻只展开一个，展开状态记在 `up-video-strm-nav-open-group`，子项展开 / 收起用 Vue `<Transition :css="false">` + JS 高度过渡（0 → `scrollHeight`，动画结束后才移除节点，取消时清理内联样式），避免收起时子项文字残留、闪动或提前消失），底部「连接与格式」「设置」；「开始执行」项显示该模块运行中数量徽标。顶栏 [TopBar.vue](../../frontend/src/components/TopBar.vue) 60px 两行吸顶：第一行「模块 · 页面」（模块展示名 + `route.meta.title`，如「云盘上传 · 开始执行」，15px/600；无模块的页面只显示页面标题），第二行页面简述（`meta.description`，单行省略）+ 运行胶囊（`N 个在跑 · P%` / 空闲，点击打开 [ActivityDrawer.vue](../../frontend/src/components/ActivityDrawer.vue) 可看详情或停止）+ 连接状态 + 搜索入口 + 主题切换；搜索入口与快捷键 Ctrl/Cmd + K 均打开 [CommandPalette.vue](../../frontend/src/components/CommandPalette.vue) 命令面板。`App.vue` 仅负责壳层、离线细横幅与 30s 运行状态轮询（页面隐藏时跳过），页面标题只出现在顶栏，内容区不再渲染重复的大标题。
+- 壳层（Next UI v2，见 [docs/pending-design-and-plans/ui-next-plan.md](../pending-design-and-plans/ui-next-plan.md)）：左侧 [AppSidebar.vue](../../frontend/src/components/AppSidebar.vue) 232px 单列手风琴（折叠 72px，存 `localStorage` 的 `up-video-strm-sidebar-collapsed`；展开 / 收起按钮固定在侧栏**最下方**，展开时带「收起导航」文字、折叠时仅图标居中），顶部「今天」，随后「STRM 生成 / 云盘上传 / 自动追更 / 本地改名」四个模块（同一时刻只展开一个，展开状态记在 `up-video-strm-nav-open-group`，子项展开 / 收起用 Vue `<Transition :css="false">` + JS 高度过渡（0 → `scrollHeight`，动画结束后才移除节点，取消时清理内联样式），避免收起时子项文字残留、闪动或提前消失），底部「连接与格式」「设置」；「开始执行」项显示该模块运行中数量徽标。顶栏 [TopBar.vue](../../frontend/src/components/TopBar.vue) 60px 两行吸顶：第一行「模块 · 页面」（模块展示名 + `route.meta.title`，如「云盘上传 · 开始执行」，15px/600；无模块的页面只显示页面标题），第二行页面简述（`meta.description`，单行省略）+ 运行胶囊（`N 个在跑 · P%` / 空闲，点击打开 [ActivityDrawer.vue](../../frontend/src/components/ActivityDrawer.vue) 可看详情或停止）+ 连接状态 + 搜索入口 + 主题切换；搜索入口与快捷键 Ctrl/Cmd + K 均打开 [CommandPalette.vue](../../frontend/src/components/CommandPalette.vue) 命令面板。`App.vue` 仅负责壳层、离线细横幅与 30s 运行状态轮询（页面隐藏时跳过），页面标题只出现在顶栏，内容区不再渲染重复的大标题。
 - 展示名（路由不变）：任务调度 → STRM 生成，任务配置 → 任务，执行管理 → 开始执行，实时日志 → 运行详情，任务历史 → 运行记录；上传管理 → 云盘上传，重命名规则 → 命名规则；自动化任务 → 自动追更；改名工具 → 本地改名（页面名「批量改名」）；全局配置 → 连接与格式。默认进入「今天」（`/`），未匹配路由重定向 `/`。`document.title` 同步为「`<页面标题> - up-video-strm`」，默认「up-video-strm 控制台」。
 - 「今天」首屏固定 5 个只读请求（`openlistApi.listTasks`、`openlistApi.listExecutions`、`uploaderApi.listExecutions`、`automationApi.listTasks`、`automationRunApi.active`，均 silent），任一失败只降级对应区块；无任务时展示「先从连接开始」三步空态；壳层 running store 的聚合请求不计入。
 - 后端不可达时内容区顶部展示可关闭的离线细横幅，运行状态由 [stores/running.ts](../../frontend/src/stores/running.ts) 聚合（三模块运行中数量、`items` 运行条目、加权 `progress`、`lastUpdatedAt`，30s 轮询且页面隐藏时跳过）。
@@ -95,15 +95,15 @@ frontend/
 
 ## 设计与令牌
 
-- 方向：Next UI v2「暖调媒体」（暖紫 `#6B4EE6` + 蜜桃 `#FF8A5B` 点缀、奶油底 `#FAF7F5`；暗色为紫黑四层），完整方案与页面蓝图见 [docs/design/ui-next-plan.md](../design/ui-next-plan.md)。
+- 方向：Next UI v2「暖调媒体」（暖紫 `#6B4EE6` + 蜜桃 `#FF8A5B` 点缀、奶油底 `#FAF7F5`；暗色为紫黑四层），完整方案与页面蓝图见 [docs/pending-design-and-plans/ui-next-plan.md](../pending-design-and-plans/ui-next-plan.md)。
 - 颜色一律使用 `var(--el-*)`（Element Plus 变量在 `styles/element-reset.scss` 中映射为设计色板）；壳层尺寸、间距、圆角、字号、阴影使用 `var(--up-strm-*)`（定义于 `styles/variables.scss`，暗色在 `styles/dark.scss` 覆盖）。字号档位：12 / 13 / 14 / 15 / 16 / 18 / 20 / 24 / 28 / 32；圆角 8 / 10 / 16 / 20 / 999；表面层为四级暖表面 `--up-surface-page / card / panel / overlay`（页面 / 卡片 / 内嵌 / 浮层），Element Plus 的 `--el-bg-color-page`、`--el-bg-color`、`--el-bg-color-overlay`、`--el-fill-color-blank/light/lighter` 与 dialog/drawer 背景全部派生自它们；侧栏 232（折叠 72）、顶栏 60（两行）、内容最大宽 1360、页面左右留白 32。
 - 表格统一：行高 44px、表头 12px、计数列右对齐 `font-variant-numeric: tabular-nums`、`0/0` 显示为 `—`。
 - 交互细节：`:focus-visible` 焦点环（暗色降为 300 阶紫）；尊重 `prefers-reduced-motion`；删除类确认弹窗写明对象、数量与不可恢复。
-- 设计依据：[docs/design/ui-next-plan.md](../design/ui-next-plan.md)（同目录旧版 `ui-redesign-plan.md` 为历史方案）。
+- 设计依据：[docs/pending-design-and-plans/ui-next-plan.md](../pending-design-and-plans/ui-next-plan.md)（同目录旧版 `ui-redesign-plan.md` 为历史方案）。
 
 ## 复用判据
 
-完整方案与实测重复点见 [docs/design/frontend-reuse-plan.md](../design/frontend-reuse-plan.md)；落地时的硬性规则：
+完整方案与实测重复点见 [docs/pending-design-and-plans/frontend-reuse-plan.md](../pending-design-and-plans/frontend-reuse-plan.md)；落地时的硬性规则：
 
 - **纯函数（鼓励抽）**：不 import Vue / DOM / router / store / api，输入输出都是纯数据；同一逻辑出现第 2 份实现即合并并删除原实现；必须有单测；放在 `src/utils/<domain>.ts`。现有：`utils/format.ts`（`triggerText` / `countText` / `durationText` / `clockText`）、`utils/status.ts`（`PHASE_LABELS` / `PHASE_LABELS_HISTORY` / `CONNECTION_META` / `AUTOMATION_RUN_STATUS_LABELS`）、`utils/execution.ts`（`percentOf` / `scheduleProgress` / `uploadProgress`）、`utils/date.ts#toBeijingDayRange`。
 - **组合式函数（谨慎抽）**：只封装状态机语义（启动 / 停止、去重、清理），参数 ≤ 3、返回值 ≤ 8，不 import store、不接收组件实例；页面仍负责取数、错误处理、文案；必须先在一页试点证明页面变短且行为等价。现有：

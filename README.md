@@ -93,18 +93,19 @@ npm run preview                   # 本地预览构建产物
 | 文档 | 内容 |
 |------|------|
 | [manual/用户手册.md](manual/用户手册.md) | 使用者视角：功能概述、业务流程、各页面操作步骤、常见场景、注意事项与常见问题 |
+| [docs/module-workflows.md](docs/module-workflows.md) | 各模块任务流程详解：STRM 生成、云盘上传（含字幕）、自动追更、本地改名、连接与格式 / 今天页，以及执行闸门、状态与错误码、日志与 WebSocket 等横切能力 |
 | [docs/rules/project.md](docs/rules/project.md) | 工程总览：定位、技术栈、端口、运行方式、打包发布、冻结运行差异 |
 | [docs/rules/backend.md](docs/rules/backend.md) | 后端目录结构、业务模块、数据层、关键流程、环境变量、冻结运行 |
 | [docs/rules/frontend.md](docs/rules/frontend.md) | 前端技术栈、目录结构、页面组件、接口与状态 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本演进记录：各版本的级别、变更要点与版本判定依据 |
-| [docs/design/upload-module-plan.md](docs/design/upload-module-plan.md) | 上传管理模块设计计划：信息架构、数据模型、执行流水线、123 云盘对接与测试约束 |
-| [docs/design/automation-module-plan.md](docs/design/automation-module-plan.md) | 自动化任务模块设计计划：四模块平级、B→OpenList 校验→A 链路、等待机制与触发来源 |
-| [docs/design/ui-next-plan.md](docs/design/ui-next-plan.md) | 新版界面设计方案（Next UI · 暖调媒体方向，P1–P5 已按此实施）：暖紫视觉语言、全量改名、单列导航、任务列表、顶栏运行入口与命令面板；复用现有接口，不新增后端接口 |
-| [docs/design/ui-next-fix-plan.md](docs/design/ui-next-fix-plan.md) | 新版 UI 落地问题修复方案（v4.19.0 复盘）：深色对比度、导航交互、页面标题、参数卡裁切、浅色卡片去白化等 9 项与全站样式复查 |
-| [docs/design/ui-review-round2.md](docs/design/ui-review-round2.md) | 第二轮 UI 评审与修复方案（v4.9.0–4.9.1 已实施）：全局错误治理、运行状态聚合、列表筛选与布局一致性（历史记录） |
-| [docs/design/frontend-reuse-plan.md](docs/design/frontend-reuse-plan.md) | 前端复用重构方案（方案，待批准）：只抽纯函数与 headless composable，禁止中间商组件；含重复点实测、判据、验收与「明确不做」清单 |
-| [docs/design/pending-items.md](docs/design/pending-items.md) | 待定事项：已形成结论但未批准实施的改动计划与待确认取舍（当前：日志组件与日志管线抽取） |
-| [docs/design/ui-redesign-plan.md](docs/design/ui-redesign-plan.md) | 早期界面重构方案（v2.1.0 已实施）：布局、导航、日志与响应式基线（历史记录） |
+| [docs/pending-design-and-plans/upload-module-plan.md](docs/pending-design-and-plans/upload-module-plan.md) | 上传管理模块设计计划：信息架构、数据模型、执行流水线、123 云盘对接与测试约束 |
+| [docs/pending-design-and-plans/automation-module-plan.md](docs/pending-design-and-plans/automation-module-plan.md) | 自动化任务模块设计计划：四模块平级、B→OpenList 校验→A 链路、等待机制与触发来源 |
+| [docs/pending-design-and-plans/ui-next-plan.md](docs/pending-design-and-plans/ui-next-plan.md) | 新版界面设计方案（Next UI · 暖调媒体方向，P1–P5 已按此实施）：暖紫视觉语言、全量改名、单列导航、任务列表、顶栏运行入口与命令面板；复用现有接口，不新增后端接口 |
+| [docs/pending-design-and-plans/ui-next-fix-plan.md](docs/pending-design-and-plans/ui-next-fix-plan.md) | 新版 UI 落地问题修复方案（v4.19.0 复盘）：深色对比度、导航交互、页面标题、参数卡裁切、浅色卡片去白化等 9 项与全站样式复查 |
+| [docs/pending-design-and-plans/ui-review-round2.md](docs/pending-design-and-plans/ui-review-round2.md) | 第二轮 UI 评审与修复方案（v4.9.0–4.9.1 已实施）：全局错误治理、运行状态聚合、列表筛选与布局一致性（历史记录） |
+| [docs/pending-design-and-plans/frontend-reuse-plan.md](docs/pending-design-and-plans/frontend-reuse-plan.md) | 前端复用重构方案（方案，待批准）：只抽纯函数与 headless composable，禁止中间商组件；含重复点实测、判据、验收与「明确不做」清单 |
+| [docs/pending-design-and-plans/pending-items.md](docs/pending-design-and-plans/pending-items.md) | 待定事项：已形成结论但未批准实施的改动计划与待确认取舍（当前：日志组件与日志管线抽取） |
+| [docs/pending-design-and-plans/ui-redesign-plan.md](docs/pending-design-and-plans/ui-redesign-plan.md) | 早期界面重构方案（v2.1.0 已实施）：布局、导航、日志与响应式基线（历史记录） |
 | [AGENTS.md](AGENTS.md) | 开发规范与交付前检查清单 |
 | [LICENSE](LICENSE) | MIT 许可证 |
 
@@ -130,7 +131,7 @@ up-video-strm/
 ├── frontend/                   # Vue 3 + Vite + Element Plus 前端
 │   └── src/                    # views / components / stores / api / types / utils / styles
 ├── packaging/                  # Windows 打包：up-video-strm.spec / build.ps1 / installer.iss / bump_version.py
-├── docs/                       # 工程规则（rules/）与设计 / 计划文档（design/）
+├── docs/                       # 工程规则（rules/）、模块任务流程（module-workflows.md）与待开发设计 / 计划（pending-design-and-plans/）
 ├── manual/                     # 用户手册与界面截图
 ├── CHANGELOG.md                # 版本记录
 ├── AGENTS.md

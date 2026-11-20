@@ -1,4 +1,4 @@
-# docs/design/ui-next-fix-plan.md — 新版 UI 落地问题修复方案
+# docs/pending-design-and-plans/ui-next-fix-plan.md — 新版 UI 落地问题修复方案
 
 > **背景**：v4.19.0（`5f2e077`）已按 [ui-next-plan.md](ui-next-plan.md) 落地暖调媒体界面。本轮基于**代码实读**，整理 9 个落地问题与全站样式复查结论。
 > **状态**：已实施（v4.19.1）；每条给出「现象 → 根因（文件:行）→ 改法 → 验收」，保留为复盘依据。

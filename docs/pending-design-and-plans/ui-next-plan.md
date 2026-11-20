@@ -1,4 +1,4 @@
-# docs/design/ui-next-plan.md — 全新界面设计方案（Next UI · 暖调媒体方向）
+# docs/pending-design-and-plans/ui-next-plan.md — 全新界面设计方案（Next UI · 暖调媒体方向）
 
 > **状态：v2.1 方案，P1–P5 已实施（v4.19.0）；v4.19.2 起三个任务页改为表格视图（卡片列表方案已由 [ui-next-fix-plan.md](ui-next-fix-plan.md) 后的迭代替换）。** 落地后发现的 8 个问题与修复办法见 [ui-next-fix-plan.md](ui-next-fix-plan.md)；本文作为设计依据保留，不再逐条反映实现细节。
 >

@@ -134,6 +134,14 @@ ctypes.windll.kernel32.RemoveDirectoryW(path)              # 返回 0
 
 ### 正确做法（必须遵守）
 
+0. **先同步前端产物**：spec 打包的是 `backend/frontend/dist`（由 `build.ps1` 从 `frontend/dist` 复制），手动打包前必须重建并覆盖：
+
+   ```powershell
+   cd <repo>\frontend; npm run build
+   cd ..; Remove-Item backend\frontend\dist -Recurse -Force -ErrorAction SilentlyContinue
+   Copy-Item frontend\dist backend\frontend\dist -Recurse -Force
+   ```
+
 1. 用仓库内 `.build/run_pyinstaller.py`（已 gitignore）代替直接调 PyInstaller：它把 `shutil.rmtree` / `os.rmdir` 的失败降级为忽略——中间目录残留不影响产物，事后 `rm -rf` 清理即可。
 2. **去掉钩子注入**：`env -u PYTHONPATH`（钩子靠 `PYTHONPATH` 注入 `sitecustomize`，带着它会在收尾阶段中止）。
 3. **用独立的 work/dist 目录**，避免 PyInstaller 为覆盖旧产物而先删目录：
@@ -163,4 +171,42 @@ ctypes.windll.kernel32.RemoveDirectoryW(path)              # 返回 0
 ```bash
 ls dist                          # 只应有 setup.exe
 ls -d .build/pyi-* 2>/dev/null   # 应为空
+```
+
+---
+
+## 3. 安装包版本号是新的，界面却还是旧版本
+
+### 现象
+
+2026-12-11 打 5.1.0 测试包后，安装包文件名、exe 版本资源都是 5.1.0，但装完界面仍是 5.0.0 的交互（上传任务还要求选服务器、任务名称仍手填）。
+
+### 根因
+
+[up-video-strm.spec](../../packaging/up-video-strm.spec) 打包的前端目录是 **`backend/frontend/dist`**，不是 `frontend/dist`：
+
+```python
+FRONTEND_DIST = PROJECT / "backend" / "frontend" / "dist"
+datas=[(str(FRONTEND_DIST), "frontend/dist"), ...]
+```
+
+`packaging/build.ps1` 会先 `npm run build` 再把 `frontend/dist` 复制过去；手动跑 PyInstaller 时如果只重建了 `frontend/dist`，打包进去的就是上一次的旧副本。后端代码与版本号是新的，所以版本资源正确、功能却是旧的，很容易误判成「打包没生效」。
+
+### 正确做法
+
+1. 手动打包前执行上一节第 0 步（重建前端 + 覆盖 `backend/frontend/dist`）。
+2. 打包后核对哈希再编译安装包：
+
+   ```bash
+   sha256sum frontend/dist/index.html \
+             .build/pyi-dist/up-video-strm-test/_internal/frontend/dist/index.html
+   ```
+
+   两者必须一致；不一致说明同步步骤漏了。
+3. 需要确认功能时，在 `_internal/frontend/dist/assets/` 里搜新交互的特征文案（如「选择远端目录后自动生成」）。
+
+### 自检
+
+```bash
+diff -q frontend/dist/index.html backend/frontend/dist/index.html   # 应无输出
 ```

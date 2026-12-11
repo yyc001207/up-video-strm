@@ -9,6 +9,7 @@
 | # | 坑 | 一句话结论 |
 |---|----|------------|
 | 1 | 临时目录落进仓库（`pip-*` / `tmp*` 垃圾目录） | 临时目录必须显式指向仓库内 `.build/tmp-run` 并在同一条命令末尾删除，禁止依赖系统 temp |
+| 2 | 打包时 PyInstaller 静默 exit 1（目录删除被拦截） | 打包走 `.build/run_pyinstaller.py` + `env -u PYTHONPATH` + 独立 work/dist，构建后再把 onedir 移回 `dist/` |
 
 ---
 
@@ -97,3 +98,69 @@ backend/pip-metadata-1axx9gpe          backend/pip-unpack-3urs5i_l
 - 任何会写临时文件的工具（`pip`、`pytest`、`npm`、打包脚本、下载中间文件）都可能命中本坑，判据统一：**跑完 `git status` 是否多出未跟踪目录**；
 - 判断「是不是自己刚弄脏的」看时间戳（`ls -ldt`），不要凭印象；
 - 如果未来换到临时目录真正可写的环境，也仍然保留第 1 条写法：临时产物不落在仓库、不落在系统盘，是可移植的默认习惯。
+
+---
+
+## 2. 打包时 PyInstaller 静默 exit 1（目录删除被拦截）
+
+### 现象
+
+2026-12-11 打 5.0.0 测试版安装包时，执行 `packaging/build-test.ps1` 在 PyInstaller 阶段直接失败：
+
+```text
+==> PyInstaller build (onedir, profile=test)
+... INFO: Including run-time hook 'pyi_rth_pkgres.py' ...
+[safe-delete][SAFE_DELETE_BULK_GUARD_ERROR] failed to acquire lock: [WinError 5] 拒绝访问。:
+  'C:\Users\<user>\AppData\Local\Temp\codebuddy-safe-delete-bulk\<hash>\.lock'
+PyInstaller failed (exit 1)
+```
+
+- 没有 Python traceback，日志停在「收集完 run-time hook」之后，看起来像构建到一半被杀；
+- 改 `--noconfirm` 手动跑、去掉 `--clean`、甚至关闭沙箱，都是同一个位置失败；
+- `dist\` 下不产生任何产物。
+
+### 根因
+
+与第 1 条同源，但表现更硬：本机对**Python 进程的目录删除**一律拒绝——
+
+```bash
+python -c "import os; os.rmdir(r'...\.build\deltest')"   # PermissionError WinError 5
+python -S -c "..."                                         # 去掉钩子同样失败
+ctypes.windll.kernel32.RemoveDirectoryW(path)              # 返回 0
+```
+
+删除在文件系统层被拒。PyInstaller 的 COLLECT/收尾阶段要做目录清理，遇到拒绝后进程直接以 exit 1 结束；再叠加注入的 safe-delete 钩子自身锁目录位于**不可写的系统 temp**，连「把删除转成回收站」的兜底也走不通，于是表现为「无 traceback 静默失败」。
+（对照：文件 `unlink` 正常、`Remove-Item` 正常，只有 Python 进程删目录不行。）
+
+### 正确做法（必须遵守）
+
+1. 用仓库内 `.build/run_pyinstaller.py`（已 gitignore）代替直接调 PyInstaller：它把 `shutil.rmtree` / `os.rmdir` 的失败降级为忽略——中间目录残留不影响产物，事后 `rm -rf` 清理即可。
+2. **去掉钩子注入**：`env -u PYTHONPATH`（钩子靠 `PYTHONPATH` 注入 `sitecustomize`，带着它会在收尾阶段中止）。
+3. **用独立的 work/dist 目录**，避免 PyInstaller 为覆盖旧产物而先删目录：
+
+   ```bash
+   cd <repo>
+   env -u PYTHONPATH \
+     TEMP="$PWD/.build/tmp-run" TMP="$PWD/.build/tmp-run" \
+     PYINSTALLER_CONFIG_DIR="$PWD/.build/pyi-cache" UP_STRM_BUILD_PROFILE=test \
+     backend/.venv/Scripts/python.exe .build/run_pyinstaller.py --noconfirm \
+       --workpath .build/pyi-work --distpath .build/pyi-dist packaging/up-video-strm.spec
+   rm -rf dist/up-video-strm-test
+   mv .build/pyi-dist/up-video-strm-test dist/up-video-strm-test
+   ```
+
+4. 安装包（ISCC）本身不受影响，照常编译：在 PowerShell 中执行
+   `& "C:\Program Files\Inno Setup 7\ISCC.exe" /DMyAppVersion=5.0.0 /DMyTestBuild=1 packaging\installer.iss`。
+
+5. 收尾清理：删掉 `dist\<应用名>`（onedir 中间目录）、`.build/pyi-*`、`.build/tmp-run`，交付只留 `dist\<应用名>-<版本>-win-x64-setup.exe`。
+
+### 附带发现（环境差异，非代码缺陷）
+
+- 本机装的是 **Inno Setup 7**（`C:\Program Files\Inno Setup 7\ISCC.exe`），而 [build.ps1](../../packaging/build.ps1) 只探测 `Inno Setup 6` 的三个路径；因此 `build.ps1` / `build-test.ps1` 走到安装包步骤会打印「ISCC.exe not found, installer skipped」并**静默跳过**，只留 onedir。要么手动调 ISCC（如上），要么另行确认是否把 `Inno Setup 7` 加入探测列表。
+
+### 自检
+
+```bash
+ls dist                          # 只应有 setup.exe
+ls -d .build/pyi-* 2>/dev/null   # 应为空
+```

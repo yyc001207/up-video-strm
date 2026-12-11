@@ -179,10 +179,12 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 
 | 路径 | 说明 |
 |------|------|
-| `dist/up-video-strm-<版本>-win-x64-setup.exe` | 正式版交付物：按当前用户安装、免管理员、含开始菜单/桌面快捷方式与可选开机自启（数据目录卸载保留） |
-| `dist/up-video-strm-test-<版本>-win-x64-setup.exe` | 测试版交付物：独立名称/安装目录/数据目录/自启动项/单实例，可与正式版同时安装运行 |
+| `dist/up-video-strm-<版本>-win-x64-setup.exe` | 正式包（标识：正式）：按当前用户安装、免管理员、含开始菜单/桌面快捷方式与可选开机自启（数据目录卸载保留） |
+| `dist/up-video-strm-test-<版本>-win-x64-setup.exe` | 测试包（标识：测试）：独立名称/安装目录/数据目录/自启动项/单实例，可与正式包同时安装运行 |
 | `dist/up-video-strm/` | 正式版 PyInstaller onedir 中间目录（供 Inno Setup 收集文件，编译完成后自动删除；`-KeepStage` 可保留） |
 | `dist/up-video-strm-test/` | 测试版 PyInstaller onedir 中间目录（同上，自动删除；`-KeepStage` 可保留） |
+
+> **版本类别 ≠ 安装包标识**：只有发布标签 `v<版本>` 对应的版本才算「正式版本」，本地 `build.ps1` 打出的包虽标识为「正式」但属「非正式版本」；安装包标识只有「测试 / 正式」两类并附版本号。细则见 [docs/rules/project.md](docs/rules/project.md#版本类别与安装包标识)。
 
 ### 测试版（数据与正式版隔离）
 

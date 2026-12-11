@@ -62,6 +62,60 @@ npm run dev
 - 构建机要求、常用参数、产物说明见 [README.md 构建与打包](../../README.md#构建与打包)；版本号约定见 [AGENTS.md](../../AGENTS.md) 规则 7（唯一源 `backend/app/version.py`，`build.ps1` 打包前校验四处一致）。
 - 发布流水线：[.github/workflows/release.yml](../../.github/workflows/release.yml)，**仅在推送 `v*` 标签时触发**（分支 push / PR 不构建）。流程：校验 `v<版本>` 与 `backend/app/version.py` 一致 → 安装 Node/Python/Inno Setup → 前端构建 → `build.ps1` 打包 → 上传 artifact → 创建 GitHub Release 并附加安装包。发布前先 bump 版本并提交，再推送匹配的标签。
 
+### 版本类别与安装包标识
+
+**这两个维度必须分开表述**，混用会导致文档口径不一致：版本类别说的是「这个版本发没发布」，安装包标识说的是「这个包是哪种构建」。
+
+#### 一、版本类别（仅两类，只用于文档口径）
+
+| 类别 | 判定标准（唯一依据） |
+|------|----------------------|
+| **正式版本** | 存在对应的发布标签 `v<版本>`（`MAJOR.MINOR.PATCH` 与 `backend/app/version.py` 一致），且该标签已发布过 Release |
+| **非正式版本** | 除上述之外的一切：未打标签的提交、本地用 `build.ps1` 打出的「正式包」、测试版安装包、开发/联调中间产物 |
+
+判定命令（可执行，结果为非空即正式版本）：
+
+```bash
+git tag --list "v<版本>"        # 例：git tag --list "v5.0.0"
+git describe --tags --exact-match 2>/dev/null   # 当前提交恰好是某个标签时输出标签名
+```
+
+要点：
+
+- **「正式包」不等于「正式版本」**。本地执行 `build.ps1`（未打标签、未发布 Release）产出的是**非正式版本**，只是安装包标识为「正式」。
+- 版本类别不改变版本号递增、CHANGELOG 记录、打包参数与发布流程；它只规定文档/交付说明怎么写。
+
+#### 二、安装包标识（仅两类：测试 / 正式，均附版本号）
+
+| 标识 | 产物文件名 | 构建入口 | 安装身份 |
+|------|------------|----------|----------|
+| **正式** | `dist/up-video-strm-<版本>-win-x64-setup.exe` | `packaging/build.ps1`（`-Profile prod`） | `up-video-strm` / 固定 AppId |
+| **测试** | `dist/up-video-strm-test-<版本>-win-x64-setup.exe` | `packaging/build-test.ps1`（`-Profile test`） | `up-video-strm-test` / 独立 AppId |
+
+约束：
+
+- 安装包标识**只有测试、正式两种**，一律附加版本号；不新增 `beta`、`rc`、`nightly`、`preview` 等第三类标识，也不得自造后缀。
+- 标识由构建配置（`prod` / `test`）决定，与「是否发布」无关；同一个版本号可以同时存在两份包（正式包 + 测试包）。
+- 文件名、AppName、安装目录、数据目录、AppId 沿用现有实现，本规则不要求改动打包脚本。
+
+#### 三、文档与交付说明写法
+
+| 场景 | 必须怎么写 |
+|------|------------|
+| 该版本有 `v<版本>` 标签且已发布 Release | 「`<版本>`（正式版本）」 |
+| 本地/CI 打出正式包但未打标签 | 「`<版本>`（非正式版本 · 本地正式包）」 |
+| 打出测试包（无论是否打标签） | 「`<版本>`（非正式版本 · 测试包）」 |
+| 提及安装包文件名 | 直接写文件名（已含测试/正式标识与版本号），不再另加类别词 |
+
+禁止的写法：把本地构建称为「正式发布」；用「稳定版」「线上版」「内测版」等词替代上述两类；在同一句里用「正式」既指包又指发布状态（必须分别写成「正式包」「正式版本」）。
+
+#### 四、当前口径示例（2026-12-11）
+
+- 版本 `5.0.0` 已 bump 并提交，但**未打 `v5.0.0` 标签** → 文档口径为「**5.0.0（非正式版本）**」。
+- 其安装包 `up-video-strm-test-5.0.0-win-x64-setup.exe` → 标识为「**测试包**」，完整表述为「5.0.0（非正式版本 · 测试包）」。
+- 若之后本地执行 `build.ps1` 得到 `up-video-strm-5.0.0-win-x64-setup.exe` → 标识为「正式包」，但版本类别仍是「非正式版本」。
+- 只有 `git tag v5.0.0` 且发布 Release 之后，`5.0.0` 才成为「正式版本」。
+
 ## 冻结运行差异
 
 与源码运行相比，安装版（PyInstaller 冻结态）的差异集中在 [backend/run.py](../../backend/run.py)、[backend/app/core/paths.py](../../backend/app/core/paths.py) 与 [backend/app/core/settings.py](../../backend/app/core/settings.py)：

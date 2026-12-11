@@ -60,6 +60,7 @@ backend/.venv/Scripts/python.exe packaging/bump_version.py --show  # 查看当�
 - 每次递增版本时，必须在 [`CHANGELOG.md`](CHANGELOG.md) 顶部追加该版本条目（版本号、日期、级别、变更要点与 commit），并维护「未发布」小节；不得事后补写或漏写。
 - 安装包文件名、exe 版本资源、关于页版本均取自该版本号；一次交付只递增一次，多个改动按最高级别合并递增。
 - 发布时建议打标签 `git tag v<version>`（未经用户许可不 push）。
+- **版本类别与安装包标识是两件事**：只有发布标签 `v<version>` 对应的版本才算「正式版本」，其余（含本地打出的「正式包」）均为「非正式版本」；安装包标识只分「测试 / 正式」两类并附版本号。细则与写法见 [docs/rules/project.md § 版本类别与安装包标识](docs/rules/project.md#版本类别与安装包标识)。该口径只统一文档表述，不改变本节版本迭代与打包流程。
 
 ## 附：交付前检查清单
 

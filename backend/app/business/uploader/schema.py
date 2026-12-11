@@ -1,4 +1,4 @@
-"""上传管理模块 Pydantic 模型（阶段一：123 云盘凭据）。"""
+"""上传管理模块 Pydantic 模型（重命名规则、上传任务、执行与文件记录）。"""
 
 from __future__ import annotations
 
@@ -100,26 +100,31 @@ class UploadRenamePreviewResponse(BaseModel):
 
 
 class UploadTaskCreate(BaseModel):
-    """新增上传任务。"""
+    """新增上传任务；``server_id`` 留空且只有一个启用服务器时自动绑定。"""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=128)
     local_dir: str = Field(min_length=1, max_length=1024)
     remote_dir: str = Field(min_length=1, max_length=1024)
+    server_id: Optional[int] = Field(default=None, ge=1)
     season: int = Field(default=1, ge=1, le=99)
     start_episode: int = Field(default=1, ge=1, le=9999)
     rename_rule_id: Optional[int] = Field(default=None, ge=1)
 
 
 class UploadTaskUpdate(BaseModel):
-    """修改上传任务：字段为 None 表示不修改。"""
+    """修改上传任务：字段为 None 表示不修改。
+
+    旧任务（``server_id`` 为空或服务器已删除）必须同时提交 ``server_id`` 与 ``remote_dir``。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     local_dir: Optional[str] = Field(default=None, min_length=1, max_length=1024)
     remote_dir: Optional[str] = Field(default=None, min_length=1, max_length=1024)
+    server_id: Optional[int] = Field(default=None, ge=1)
     season: Optional[int] = Field(default=None, ge=1, le=99)
     start_episode: Optional[int] = Field(default=None, ge=1, le=9999)
     rename_rule_id: Optional[int] = Field(default=None, ge=1)
@@ -130,6 +135,9 @@ class UploadTaskResponse(BaseModel):
     name: str
     local_dir: str
     remote_dir: str
+    server_id: Optional[int] = None
+    server_name: Optional[str] = None
+    needs_reconfigure: bool = False
     season: int
     start_episode: int
     rename_rule_id: Optional[int] = None
@@ -202,6 +210,8 @@ class UploadFileRecordResponse(BaseModel):
     execution_id: int
     local_path: str
     remote_name: str
+    relative_dir: str = ""
+    remote_path: Optional[str] = None
     size: int = 0
     md5: str = ""
     status: str = "pending"
@@ -225,6 +235,7 @@ class UploadExecutionResponse(BaseModel):
     task_name: str
     local_dir: str
     remote_dir: str
+    server_id: Optional[int] = None
     season: int
     start_episode: int
     rename_rule_id: Optional[int] = None

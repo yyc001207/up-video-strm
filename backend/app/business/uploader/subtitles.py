@@ -2,12 +2,13 @@
 
 约定（与用户确认）：
 
-- 只上传与视频**同目录**的字幕，未匹配的字幕不随本次上传；
+- 只上传与视频**同目录**（即同一 ``relative_dir``）的字幕，未匹配的字幕不随本次上传；
 - 匹配优先级：① 视频主干前缀一致（``Show.S01E03.mkv`` 配 ``Show.S01E03.chs.ass``）；
   ② 同目录下集数相同（走与视频相同的集数解析，含任务自定义 ``episode_pattern``），
   取与字幕名公共前缀最长的视频；
 - 目标文件名保留字幕语言标记：``S01E03.chs.ass``（同集多语言不会互相覆盖）；
-- 字幕与视频同批上传、各自独立记录，单个字幕失败不影响视频，反之亦然。
+- 字幕与视频同批上传、各自独立记录，单个字幕失败不影响视频，反之亦然；
+- ``relative_dir`` 随视频传递，远端目录按它还原，用于「同目录同目标名」去重。
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ class SubtitlePlan:
     plan: rename_engine.RenamePlan
     tag: str
     target_name: str
+    relative_dir: str = ""
 
 
 def _stem(name: str) -> str:
@@ -113,7 +115,8 @@ def pair_subtitles(
 ) -> tuple[list[SubtitlePlan], list[scanner.ScannedFile]]:
     """把字幕配对到同目录视频，返回 ``(字幕计划列表, 未匹配字幕列表)``。
 
-    同一个目标名（忽略大小写）只保留第一个，其余计入未匹配，避免云端互相覆盖。
+    去重键为 ``(relative_dir, 目标名小写)``：同一远端目录下同名只保留第一个，
+    不同子目录的同名目标互不冲突（目录结构保留后允许各季各自 ``S01E01.ext``）。
     """
     video_items = list(videos)
     videos_by_dir: dict[Path, list[tuple[scanner.ScannedFile, rename_engine.RenamePlan]]] = {}
@@ -121,7 +124,7 @@ def pair_subtitles(
         videos_by_dir.setdefault(scanned.path.parent, []).append((scanned, plan))
 
     plans: list[SubtitlePlan] = []
-    used_targets: set[str] = set()
+    used_targets: set[tuple[str, str]] = set()
     unmatched: list[scanner.ScannedFile] = []
 
     for subtitle in sorted(subtitle_files, key=lambda item: item.name.lower()):
@@ -164,10 +167,11 @@ def pair_subtitles(
 
         video, video_plan, tag = matched
         target_name = build_target_name(video_plan.output_name, tag, subtitle.ext)
-        if target_name.lower() in used_targets:
+        target_key = (video.relative_dir, target_name.lower())
+        if target_key in used_targets:
             unmatched.append(subtitle)
             continue
-        used_targets.add(target_name.lower())
+        used_targets.add(target_key)
         plans.append(
             SubtitlePlan(
                 subtitle=subtitle,
@@ -182,6 +186,7 @@ def pair_subtitles(
                 ),
                 tag=tag,
                 target_name=target_name,
+                relative_dir=video.relative_dir,
             )
         )
     return plans, unmatched

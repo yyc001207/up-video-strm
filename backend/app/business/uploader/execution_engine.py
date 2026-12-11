@@ -1,5 +1,9 @@
 """上传管理执行引擎：六阶段流水线（扫描 → 过滤 → 重命名 → 清单 → 查重 → 上传）。
 
+v5.0.0 起上传目标是 OpenList 的 ``PUT /api/fs/put``（[openlist_transfer.py](openlist_transfer.py)），
+本地目录结构原样保留：``remote_path = remote_dir + relative_dir + 重命名后的文件名``
+（见 [paths.py](paths.py)）。
+
 字幕文件与视频同目录配对后并入同一份清单（见 [subtitles.py](subtitles.py)），
 随对应视频一起上传，各自独立记录，字幕失败不影响视频上传。
 
@@ -7,12 +11,15 @@
 ``run_upload``；后者在独立数据库会话中运行（请求会话在端点返回后即关闭）。
 
 约定：
-- 取消通过 ``TaskStatusManager`` 以 ``str(execution_id)`` 为键轮询半实时响应；
+
+- 取消通过 ``TaskStatusManager`` 以 ``str(execution_id)`` 为键轮询半实时响应，
+  上传读取器会检查取消事件并抛出 ``B_CANCELLED``，尽力清理半截文件；
 - 文件级结果写入 ``upload_file_record``，执行级汇总写回 ``upload_execution``；
 - 日志只写文件（``settings.upload_log_dir``），同时经 WS 推送 log/progress/status 帧；
 - 真实网络调用只在用户触发执行时发生，单元测试以 mock 客户端覆盖；
-- 阶段⓿：失败时写入 ``error_code``/``error_message``（B_SCAN_ERROR/B_CLOUD_ERROR/
-  B_NO_PROGRESS 等，供自动化模块失败分级），引擎结束时注销活跃执行注册表。
+- 失败时写入 ``error_code``/``error_message``（B_SCAN_ERROR/B_OPENLIST_ERROR/
+  B_STORAGE_READONLY/B_NO_PROGRESS/UPLOAD_TASK_RECONFIG_REQUIRED 等，供自动化模块失败分级），
+  引擎结束时注销活跃执行注册表。
 """
 
 from __future__ import annotations
@@ -21,19 +28,26 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import select
 
-from app.core.beijing import beijing_now
 from app.business import execution_registry
+from app.business.openlist import service as openlist_service
+from app.business.openlist.openlist_api import OpenListAPI
 from app.business.openlist.task_status_manager import TaskStatusManager
+from app.business.uploader import paths as path_tools
 from app.business.uploader import rename_engine, scanner, subtitles
 from app.business.uploader.execution_logger import ExecutionLogHandler, UploadLogPump
-from app.business.uploader.pan123_client import Pan123Client, get_file_id
-from app.business.uploader.service import build_client, get_access_token
+from app.business.uploader.openlist_transfer import (
+    ERROR_CANCELLED,
+    ERROR_OPENLIST,
+    ERROR_STORAGE_READONLY,
+    OpenListTransfer,
+    OpenListTransferError,
+)
+from app.core.beijing import beijing_now
 from app.core.database import AsyncSessionLocal
 from app.core.exceptions import BadRequestException
 from app.core.logger import logger
@@ -42,6 +56,9 @@ from app.core.settings import settings
 
 # 同时运行的上传执行数上限（每个执行内部再按 concurrency 并行上传文件）
 _sem: asyncio.Semaphore = asyncio.Semaphore(2)
+
+#: 冲突策略追加后缀的循环上限（同名文件极端密集时防止死循环）
+MAX_SUFFIX_ATTEMPTS = 1000
 
 
 def set_semaphore_size(size: int) -> None:
@@ -65,90 +82,29 @@ class UploadAction:
 
     record_id: int
     local_path: Path
+    relative_dir: str
     remote_name: str
+    remote_path: str
     size: int
-    md5: str
-    duplicate: int = 1
-    replace_file_id: Optional[int] = None
+    remove_before: bool = False
+    """覆盖策略：先删除远端同名文件再上传。"""
 
 
 def _suffix_name(name: str, used: set[str]) -> str:
-    """为「追加后缀」策略生成不冲突的文件名：``123.mp4`` → ``123_1.mp4``。"""
+    """为「追加后缀」策略生成不冲突的文件名：``123.mp4`` → ``123_1.mp4``。
+
+    ``used`` 为小写集合（远端已有名 + 本批已用名），比较用 ``casefold``。
+    """
     if "." in name:
         stem, ext = name.rsplit(".", 1)
         ext = "." + ext
     else:
         stem, ext = name, ""
-    index = 1
-    candidate = f"{stem}_{index}{ext}"
-    while candidate in used:
-        index += 1
+    for index in range(1, MAX_SUFFIX_ATTEMPTS + 1):
         candidate = f"{stem}_{index}{ext}"
-    return candidate
-
-
-async def _wait_async_result(client: Pan123Client, token: str, preupload_id: str) -> int:
-    """轮询异步上传结果，返回 fileID（最多约 60 秒）。"""
-    for _ in range(60):
-        result = await client.upload_async_result(token, preupload_id)
-        file_id = get_file_id(result)
-        if result.get("completed") or file_id:
-            return file_id
-        await asyncio.sleep(1)
-    raise BadRequestException("123 云盘异步上传超时")
-
-
-async def _upload_one(
-    client: Pan123Client,
-    token: str,
-    parent_file_id: int,
-    action: UploadAction,
-    exe_logger: logging.Logger,
-    retry_times: int,
-) -> tuple[int, int]:
-    """上传单个文件（含重试），返回 ``(fileId, 实际上传字节数)``。"""
-    last_exc: Optional[Exception] = None
-    for attempt in range(1, retry_times + 2):
-        try:
-            data = await client.create_file(
-                token,
-                parent_file_id=parent_file_id,
-                filename=action.remote_name,
-                etag=action.md5,
-                size=action.size,
-                duplicate=action.duplicate,
-            )
-            preupload_id = str(data.get("preuploadID") or "")
-            if data.get("reuse") or not preupload_id:
-                # 秒传完成：服务端直接返回 fileID
-                return get_file_id(data), 0
-            slice_size = int(data.get("sliceSize") or 0)
-            if slice_size <= 0:
-                raise BadRequestException("123 云盘预上传未返回分片大小")
-
-            uploaded = 0
-            with open(action.local_path, "rb") as fh:
-                slice_no = 1
-                while True:
-                    chunk = fh.read(slice_size)
-                    if not chunk:
-                        break
-                    url = await client.get_upload_url(token, preupload_id, slice_no)
-                    await client.upload_part(url, chunk)
-                    uploaded += len(chunk)
-                    slice_no += 1
-
-            result = await client.upload_complete(token, preupload_id)
-            if result.get("async"):
-                file_id = await _wait_async_result(client, token, preupload_id)
-            else:
-                file_id = get_file_id(result)
-            return file_id, uploaded
-        except Exception as exc:  # noqa: BLE001 - 重试后统一抛出
-            last_exc = exc
-            exe_logger.warning("上传 %s 第 %d 次失败：%s", action.remote_name, attempt, exc)
-            await asyncio.sleep(min(0.2 * (2 ** (attempt - 1)), 2.0))
-    raise last_exc if last_exc else BadRequestException("上传失败")
+        if candidate.casefold() not in used:
+            return candidate
+    raise BadRequestException(f"同名文件过多，无法生成不冲突的名称：{name}")
 
 
 async def _run_pipeline(
@@ -171,11 +127,29 @@ async def _run_pipeline(
         config = await db.scalar(select(OpenListConfig).order_by(OpenListConfig.id).limit(1))
         extensions = scanner.normalize_extensions(config.video_formats if config else None)
 
+        server_id = execution.server_id if execution.server_id is not None else task.server_id
+        if server_id is None:
+            message = "该任务为旧配置，请重新选择 OpenList 服务器与目录"
+            exe_logger.error(message)
+            return "fail", "UPLOAD_TASK_RECONFIG_REQUIRED", message
+        try:
+            server = await openlist_service.get_active_server(db, server_id)
+            verify_ssl = await openlist_service._get_verify_ssl(db)  # noqa: SLF001 - 复用 A 模块配置
+        except Exception as exc:  # noqa: BLE001 - 服务器不可用直接报错，不做 preflight
+            message = f"OpenList 服务器不可用：{exc}"
+            exe_logger.error(message)
+            return "fail", ERROR_OPENLIST, message
+
         exe_logger.info(
-            "执行开始：任务「%s」%s → %s", execution.task_name, execution.local_dir, execution.remote_dir
+            "执行开始：任务「%s」%s → %s（OpenList 服务器：%s）",
+            execution.task_name,
+            execution.local_dir,
+            execution.remote_dir,
+            server.server_url,
         )
         exe_logger.info(
-            "参数：季数=%d，源起始集号=%d，冲突策略=%s，并发=%d，重试=%d，试运行=%s",
+            "参数：服务器=%d，季数=%d，源起始集号=%d，冲突策略=%s，并发=%d，重试=%d，试运行=%s",
+            server.id,
             execution.season,
             execution.start_episode,
             execution.conflict_policy,
@@ -184,7 +158,7 @@ async def _run_pipeline(
             execution.dry_run,
         )
 
-        # 阶段 1–2：扫描 + 视频 / 字幕过滤
+        # 阶段 1–2：扫描 + 视频 / 字幕过滤（保留本地相对目录）
         files, scan_errors, ignored_partial = scanner.scan_files(execution.local_dir, extensions)
         subtitle_files, subtitle_errors, subtitle_partial = scanner.scan_files(
             execution.local_dir, subtitles.SUBTITLE_EXTENSIONS
@@ -203,7 +177,7 @@ async def _run_pipeline(
         if ignored_partial:
             exe_logger.info("忽略下载中文件 %d 个（下载完成后下一轮会自动纳入）", ignored_partial)
 
-        # 阶段 3–4：重命名 + 预上传清单
+        # 阶段 3–4：重命名 + 预上传清单（同时算出远端路径）
         template = execution.template or rename_engine.DEFAULT_TEMPLATE
         plan_items: list[tuple[scanner.ScannedFile, rename_engine.RenamePlan, UploadFileRecord]] = []
         records: list[UploadFileRecord] = []
@@ -224,21 +198,47 @@ async def _run_pipeline(
                         execution_id=execution.id,
                         local_path=str(scanned.path),
                         remote_name=scanned.name,
+                        relative_dir=scanned.relative_dir,
                         size=scanned.size,
-                        md5=scanned.md5,
                         status="failed",
                         phase="rename",
                         reason=str(exc),
                     )
                 )
                 continue
-            exe_logger.info("重命名：%s -> %s", scanned.name, plan.output_name)
+            try:
+                remote_path = path_tools.join_remote_path(
+                    execution.remote_dir, scanned.relative_dir, plan.output_name
+                )
+            except BadRequestException as exc:
+                exe_logger.warning("跳过 %s：%s", scanned.name, exc)
+                progress["failed"] += 1
+                records.append(
+                    UploadFileRecord(
+                        execution_id=execution.id,
+                        local_path=str(scanned.path),
+                        remote_name=plan.output_name,
+                        relative_dir=scanned.relative_dir,
+                        size=scanned.size,
+                        status="failed",
+                        phase="rename",
+                        reason=str(exc),
+                    )
+                )
+                continue
+            exe_logger.info(
+                "重命名：%s -> %s%s",
+                scanned.name,
+                plan.output_name,
+                f"（{scanned.relative_dir}/）" if scanned.relative_dir else "",
+            )
             record = UploadFileRecord(
                 execution_id=execution.id,
                 local_path=str(scanned.path),
                 remote_name=plan.output_name,
+                relative_dir=scanned.relative_dir,
+                remote_path=remote_path,
                 size=scanned.size,
-                md5=scanned.md5,
                 status="pending",
                 phase="ready",
             )
@@ -254,13 +254,34 @@ async def _run_pipeline(
                 execution.episode_pattern,
             )
             for sub_plan in subtitle_plans:
+                try:
+                    remote_path = path_tools.join_remote_path(
+                        execution.remote_dir, sub_plan.relative_dir, sub_plan.target_name
+                    )
+                except BadRequestException as exc:
+                    exe_logger.warning("跳过字幕 %s：%s", sub_plan.subtitle.name, exc)
+                    progress["failed"] += 1
+                    records.append(
+                        UploadFileRecord(
+                            execution_id=execution.id,
+                            local_path=str(sub_plan.subtitle.path),
+                            remote_name=sub_plan.target_name,
+                            relative_dir=sub_plan.relative_dir,
+                            size=sub_plan.subtitle.size,
+                            status="failed",
+                            phase="rename",
+                            reason=str(exc),
+                        )
+                    )
+                    continue
                 exe_logger.info("字幕：%s -> %s", sub_plan.subtitle.name, sub_plan.target_name)
                 record = UploadFileRecord(
                     execution_id=execution.id,
                     local_path=str(sub_plan.subtitle.path),
                     remote_name=sub_plan.target_name,
+                    relative_dir=sub_plan.relative_dir,
+                    remote_path=remote_path,
                     size=sub_plan.subtitle.size,
-                    md5=sub_plan.subtitle.md5,
                     status="pending",
                     phase="ready",
                 )
@@ -293,142 +314,214 @@ async def _run_pipeline(
             progress["skipped"] = len(plan_items)
             return "success", None, None
 
-        # 阶段 5：重复检查（读取云端目标目录）
-        client = await build_client(db)
-        try:
-            token = await get_access_token(db)
-            parent_file_id = await client.resolve_dir_path(token, execution.remote_dir)
-            remote_items = await client.list_all_files(token, parent_file_id=parent_file_id)
-            remote_names = {
-                str(item.get("filename")): get_file_id(item)
-                for item in remote_items
-                if int(item.get("type") or 0) == 0
-            }
-            exe_logger.info("重复检查完成：云端已有 %d 个同名候选文件", len(remote_names))
-        except Exception as exc:
-            exe_logger.error("目标目录读取失败：%s", exc)
-            for _scanned, _plan, record in plan_items:
-                record.status = "failed"
-                record.phase = "check"
-                record.reason = f"目标目录读取失败：{exc}"
-                progress["failed"] += 1
-            progress["skipped"] = 0
-            await db.commit()
-            await client.aclose()
-            return "fail", "B_CLOUD_ERROR", f"目标目录读取失败：{exc}"
+        transfer = OpenListTransfer(
+            OpenListAPI(server.server_url, server.token or "", verify_ssl=verify_ssl),
+            exe_logger=exe_logger,
+        )
+
+        # 阶段 5：查重（按远端目录分组，每目录一次 fs/list，目录不存在视为空）
+        remote_by_dir: dict[str, dict[str, bool]] = {}
+        list_errors: dict[str, str] = {}
+        for dir_path in path_tools.unique_dirs(
+            path_tools.parent_remote_dir(record.remote_path or "") for _s, _p, record in plan_items
+        ):
+            try:
+                remote_by_dir[dir_path] = await transfer.list_dir(dir_path)
+            except OpenListTransferError as exc:
+                list_errors[dir_path] = exc.message
+                exe_logger.error("目录读取失败（%s）：%s", dir_path, exc.message)
+        total_remote = sum(len(items) for items in remote_by_dir.values())
+        exe_logger.info(
+            "重复检查完成：%d 个远端目录共 %d 个条目", len(remote_by_dir), total_remote
+        )
 
         # 冲突策略决策（顺序执行，保证后缀名不重复）
         policy = (execution.conflict_policy or "skip").lower()
-        used_names: set[str] = set(remote_names)
+        remote_names_by_dir: dict[str, set[str]] = {
+            dir_path: {name.casefold() for name in items} for dir_path, items in remote_by_dir.items()
+        }
+        #: 本批已用名（按目录分桶）；与远端已有名分开，避免把「远端已存在」误判成「本批重名」
+        batch_used: dict[str, set[str]] = {}
         actions: list[UploadAction] = []
         for _scanned, plan, record in plan_items:
+            dir_path = path_tools.parent_remote_dir(record.remote_path or "")
+            if dir_path in list_errors:
+                record.status = "failed"
+                record.phase = "check"
+                record.reason = f"目标目录读取失败：{list_errors[dir_path]}"
+                progress["failed"] += 1
+                continue
+
+            remote_names = remote_names_by_dir.setdefault(dir_path, set())
+            used = batch_used.setdefault(dir_path, set())
             name = plan.output_name
-            existing = name in remote_names
-            if existing and policy == "skip":
+            if name.casefold() in used:
+                # 同批同目录重名：即使策略是 skip/overwrite 也追加序号（避免相互覆盖）
+                name = _suffix_name(name, used | remote_names)
+                record.remote_name = name
+                record.remote_path = path_tools.join_remote_path(
+                    execution.remote_dir, record.relative_dir, name
+                )
+                exe_logger.warning(
+                    "同批同目录重名：%s 改用 %s（策略=%s）", plan.output_name, name, policy
+                )
+
+            exists = name.casefold() in remote_names
+            remove_before = False
+            if exists and policy == "skip":
+                used.add(name.casefold())
                 record.status = "skipped"
                 record.phase = "check"
                 record.reason = "目标目录已存在同名文件"
                 progress["skipped"] += 1
                 continue
-            if existing and policy == "overwrite":
-                record.replaced_file_id = remote_names[name]
-                actions.append(
-                    UploadAction(
-                        record_id=record.id,
-                        local_path=Path(record.local_path),
-                        remote_name=name,
-                        size=record.size,
-                        md5=record.md5,
-                        duplicate=2,
-                        replace_file_id=remote_names[name],
-                    )
-                )
-                continue
-            if existing and policy == "suffix":
-                name = _suffix_name(name, used_names)
-                used_names.add(name)
+            if exists and policy == "overwrite":
+                remove_before = True
+            elif exists and policy == "suffix":
+                name = _suffix_name(name, used | remote_names)
                 record.remote_name = name
+                record.remote_path = path_tools.join_remote_path(
+                    execution.remote_dir, record.relative_dir, name
+                )
+            used.add(name.casefold())
             actions.append(
                 UploadAction(
                     record_id=record.id,
                     local_path=Path(record.local_path),
+                    relative_dir=record.relative_dir,
                     remote_name=name,
+                    remote_path=record.remote_path or "",
                     size=record.size,
-                    md5=record.md5,
-                    duplicate=1,
+                    remove_before=remove_before,
                 )
             )
         await db.commit()
         exe_logger.info("冲突检查完成：待上传 %d 个，跳过 %d 个", len(actions), progress["skipped"])
 
-        # 阶段 6：上传（受执行参数 concurrency 限制）
-        exe_logger.info("开始上传：共 %d 个文件（并发 %d）", len(actions), int(execution.concurrency or 1))
+        if not actions:
+            if progress["skipped"] == 0 and progress["failed"] > 0:
+                return "fail", ERROR_OPENLIST, "目标目录读取失败，本轮无文件可上传"
+            exe_logger.info("本轮无需上传（全部命中跳过策略）")
+            return "success", None, None
+
+        # 阶段 6：建目录后逐文件上传（目录失败只影响该目录下文件）
+        dirs_to_create: list[str] = []
+        for action in actions:
+            if action.relative_dir not in dirs_to_create:
+                dirs_to_create.append(action.relative_dir)
+        blocked_dirs: dict[str, str] = {}
+        for relative_dir in dirs_to_create:
+            try:
+                chain = path_tools.build_dir_chain(execution.remote_dir, relative_dir)
+            except BadRequestException as exc:  # pragma: no cover - 已在清单阶段校验
+                blocked_dirs[relative_dir] = str(exc)
+                continue
+            try:
+                await transfer.ensure_dirs(chain)
+            except OpenListTransferError as exc:
+                blocked_dirs[relative_dir] = exc.message
+                exe_logger.error("目录创建失败（%s）：%s", chain[-1], exc.message)
+
         record_by_id = {record.id: record for _s, _p, record in plan_items}
+        runnable: list[UploadAction] = []
+        for action in actions:
+            reason = blocked_dirs.get(action.relative_dir)
+            if reason is None:
+                runnable.append(action)
+                continue
+            record = record_by_id.get(action.record_id)
+            if record is not None:
+                record.phase = "upload"
+                record.status = "failed"
+                record.reason = f"目录创建失败：{reason}"
+            progress["failed"] += 1
+        if blocked_dirs:
+            await db.commit()
+
+        exe_logger.info(
+            "开始上传：共 %d 个文件（并发 %d）",
+            len(runnable),
+            int(execution.concurrency or 1),
+        )
         per_file_sem = asyncio.Semaphore(max(1, int(execution.concurrency or 1)))
+
+        def _cancel_check() -> bool:
+            return TaskStatusManager.is_cancelled(cancel_key)
 
         async def _worker(action: UploadAction):
             async with per_file_sem:
-                if TaskStatusManager.is_cancelled(cancel_key):
-                    return action, "cancelled", 0, 0, "执行已取消"
+                if _cancel_check():
+                    return action, "cancelled", 0, "执行已取消", ERROR_CANCELLED
                 progress["current"] = action.remote_name
+                progress["currentDir"] = path_tools.parent_remote_dir(action.remote_path)
                 try:
-                    file_id, uploaded = await _upload_one(
-                        client, token, parent_file_id, action, exe_logger, execution.retry_times
+                    if action.remove_before:
+                        await transfer.remove_file(action.remote_path)
+                        exe_logger.info("覆盖前已删除远端同名文件：%s", action.remote_path)
+                    uploaded = await transfer.put_file(
+                        str(action.local_path),
+                        action.remote_path,
+                        cancel_check=_cancel_check,
+                        retry_times=execution.retry_times,
                     )
-                    return action, "success", file_id, uploaded, ""
+                    return action, "success", uploaded, "", ""
+                except OpenListTransferError as exc:
+                    if exc.code == ERROR_CANCELLED:
+                        return action, "cancelled", 0, "执行已取消", ERROR_CANCELLED
+                    exe_logger.error("上传失败 %s：%s", action.remote_path, exc.message)
+                    return action, "failed", 0, exc.message, exc.code
                 except Exception as exc:  # noqa: BLE001 - 单文件失败不影响其他文件
-                    exe_logger.error("上传失败 %s：%s", action.remote_name, exc)
-                    return action, "failed", 0, 0, str(exc)
+                    exe_logger.error("上传失败 %s：%s", action.remote_path, exc)
+                    return action, "failed", 0, str(exc), ERROR_OPENLIST
 
-        try:
-            results = await asyncio.gather(*[_worker(action) for action in actions])
-        finally:
-            pass
+        results = await asyncio.gather(*[_worker(action) for action in runnable])
 
+        fatal_codes: list[str] = []
         cancelled = TaskStatusManager.is_cancelled(cancel_key)
-        for action, result_status, file_id, uploaded, reason in results:
+        for action, result_status, uploaded, reason, code in results:
             record = record_by_id.get(action.record_id)
             if record is None:
                 continue
             record.phase = "upload"
             if result_status == "success":
                 record.status = "success"
-                record.remote_file_id = file_id or None
                 progress["success"] += 1
                 progress["bytesUploaded"] += uploaded
-                if action.replace_file_id:
-                    # 覆盖策略：新文件上传成功后，按旧 fileId 幂等删除兜底
-                    try:
-                        await client.delete_files(token, [action.replace_file_id])
-                    except Exception as exc:  # noqa: BLE001 - 删除失败不影响结果
-                        exe_logger.warning("清理被覆盖的旧文件失败（fileId=%s）：%s", action.replace_file_id, exc)
-            elif result_status == "skipped":
-                record.status = "skipped"
+            elif result_status == "cancelled":
+                record.status = "failed"
                 record.reason = reason
-                progress["skipped"] += 1
+                cancelled = True
             else:
                 record.status = "failed"
                 record.reason = reason
                 progress["failed"] += 1
+                if code:
+                    fatal_codes.append(code)
         progress["current"] = ""
+        progress["currentDir"] = ""
         await db.commit()
-        await client.aclose()
 
         processed = progress["success"] + progress["skipped"] + progress["failed"]
         remaining = max(0, progress["total"] - processed)
         exe_logger.info(
-            "上传完成：成功 %d 个，跳过 %d 个，失败 %d 个，剩余待处理 %d 个",
+            "上传完成：成功 %d 个，跳过 %d 个，失败 %d 个，剩余待处理 %d 个，已上传 %.1f MB",
             progress["success"],
             progress["skipped"],
             progress["failed"],
             remaining,
+            progress["bytesUploaded"] / 1024 / 1024,
         )
 
         if cancelled or TaskStatusManager.is_cancelled(cancel_key):
             return "cancelled", None, None
         if progress["failed"] > 0:
-            if progress["total"] > 0 and progress["success"] + progress["skipped"] == 0:
-                return "fail", "B_NO_PROGRESS", "全部文件上传失败，本轮无任何进展"
+            if progress["success"] + progress["skipped"] == 0:
+                code = ERROR_STORAGE_READONLY if ERROR_STORAGE_READONLY in fatal_codes else None
+                if code is None:
+                    code = "B_NO_PROGRESS"
+                return "fail", code, "全部文件上传失败，本轮无任何进展"
+            if ERROR_STORAGE_READONLY in fatal_codes:
+                return "fail", ERROR_STORAGE_READONLY, "部分文件失败：存储不支持上传"
             return "fail", None, None
         return "success", None, None
 
@@ -477,7 +570,7 @@ def _status_label(status: str, progress: dict) -> str:
 async def run_upload(*, execution_id: int) -> None:
     """后台运行一次上传执行（由 ``start_execution`` 创建任务）。
 
-    阶段⓿：失败/取消尝试归类 ``error_code``；结束时注销活跃执行并释放信号量
+    失败/取消尝试归类 ``error_code``；结束时注销活跃执行并释放信号量
     （无论成功、失败还是被取消）。
     """
     sem = _sem
@@ -496,7 +589,15 @@ async def run_upload(*, execution_id: int) -> None:
 
         queue: asyncio.Queue = asyncio.Queue(maxsize=5000)
         exe_logger = _build_per_execution_logger(execution_id, queue)
-        progress = {"total": 0, "success": 0, "skipped": 0, "failed": 0, "bytesUploaded": 0, "current": ""}
+        progress = {
+            "total": 0,
+            "success": 0,
+            "skipped": 0,
+            "failed": 0,
+            "bytesUploaded": 0,
+            "current": "",
+            "currentDir": "",
+        }
         pump = UploadLogPump(execution_id, queue, log_path, progress)
         pump_task = asyncio.create_task(pump.run())
 
@@ -510,9 +611,14 @@ async def run_upload(*, execution_id: int) -> None:
         except asyncio.CancelledError:
             status = "cancelled"
             raise
+        except OpenListTransferError as exc:
+            status = "fail"
+            error_code = exc.code
+            error_message = exc.message
+            exe_logger.error("上传执行失败：%s", exc.message)
         except Exception as exc:  # noqa: BLE001 - 统一回写失败状态
             status = "fail"
-            error_code = "B_CLOUD_ERROR" if isinstance(exc, BadRequestException) else "INTERNAL_ERROR"
+            error_code = ERROR_OPENLIST if isinstance(exc, BadRequestException) else "INTERNAL_ERROR"
             error_message = str(exc)
             exe_logger.error("上传执行失败：%s", exc)
             logger.exception(f"上传执行异常 execution={execution_id}")

@@ -1,4 +1,4 @@
-"""上传管理业务逻辑：123 云盘凭据、重命名规则与上传任务。"""
+"""上传管理业务逻辑：重命名规则、上传任务（绑定 OpenList 服务器与目录）与执行记录。"""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from app.core.beijing import beijing_now
 from app.business import execution_registry
 from app.business.automation import refs
 from app.business.uploader import rename_engine
+from app.business.uploader import paths as upload_paths
 from app.business.uploader.rename_engine import DEFAULT_TEMPLATE
 from app.business.uploader.pan123_client import Pan123Client, get_file_id
 from app.business.uploader.schema import (
@@ -30,6 +31,7 @@ from app.business.uploader.schema import (
     UploadTestConnectionRequest,
 )
 from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.models.openlist.server import OpenListServer
 from app.core.models.uploader import (
     UploadExecution,
     UploadFileRecord,
@@ -367,12 +369,20 @@ async def preview_rename(db: AsyncSession, data: UploadRenamePreviewRequest) -> 
 # ---------------------------------------------------------------------------
 
 
-def _task_to_dict(task: UploadTask, rule_name: Optional[str] = None) -> dict:
+def _task_to_dict(
+    task: UploadTask,
+    rule_name: Optional[str] = None,
+    server_name: Optional[str] = None,
+    valid_server_ids: Optional[set[int]] = None,
+) -> dict:
     return {
         "id": task.id,
         "name": task.name,
         "local_dir": task.local_dir,
         "remote_dir": task.remote_dir,
+        "server_id": task.server_id,
+        "server_name": server_name,
+        "needs_reconfigure": needs_reconfigure(task, valid_server_ids),
         "season": task.season,
         "start_episode": task.start_episode,
         "rename_rule_id": task.rename_rule_id,
@@ -390,14 +400,44 @@ def _validate_local_dir(local_dir: str) -> str:
 
 
 def _normalize_remote_dir(remote_dir: str) -> str:
-    """目标目录必须是绝对路径（以 / 开头），且不能是根目录。"""
-    value = (remote_dir or "").strip()
-    if not value.startswith("/"):
-        value = "/" + value
-    value = "/" + value.strip("/")
-    if value in ("", "/"):
-        raise BadRequestException("123 云盘目标目录不能是根目录")
-    return value
+    """目标目录规范化与校验（实现见 ``paths.normalize_remote_dir``）。"""
+    return upload_paths.normalize_remote_dir(remote_dir)
+
+
+def needs_reconfigure(task: UploadTask, valid_server_ids: Optional[set[int]] = None) -> bool:
+    """旧任务判定（派生，不落库）：未绑定服务器，或绑定的服务器不存在/已删除。"""
+    if task.server_id is None:
+        return True
+    if valid_server_ids is None:
+        return False
+    return task.server_id not in valid_server_ids
+
+
+async def _valid_server_ids(db: AsyncSession) -> set[int]:
+    rows = await db.execute(
+        select(OpenListServer.id).where(OpenListServer.is_deleted == False)  # noqa: E712
+    )
+    return {int(row[0]) for row in rows}
+
+
+async def _resolve_task_server(db: AsyncSession, server_id: Optional[int], *, auto_bind: bool) -> Optional[int]:
+    """校验并解析任务要绑定的服务器；``auto_bind`` 时仅在「唯一启用服务器」场景自动绑定。"""
+    if server_id is not None:
+        server = await db.get(OpenListServer, server_id)
+        if server is None or server.is_deleted or not server.is_active:
+            raise BadRequestException("所选 OpenList 服务器不存在或已停用，请刷新后重新选择")
+        return server.id
+    if not auto_bind:
+        return None
+    servers = (
+        await db.scalars(
+            select(OpenListServer).where(
+                OpenListServer.is_deleted == False,  # noqa: E712
+                OpenListServer.is_active == True,  # noqa: E712
+            )
+        )
+    ).all()
+    return servers[0].id if len(servers) == 1 else None
 
 
 async def _validate_rule(db: AsyncSession, rule_id: Optional[int]) -> None:
@@ -409,12 +449,17 @@ async def _validate_rule(db: AsyncSession, rule_id: Optional[int]) -> None:
 async def list_upload_tasks(db: AsyncSession) -> list[dict]:
     rows = (
         await db.execute(
-            select(UploadTask, UploadRenameRule.name)
+            select(UploadTask, UploadRenameRule.name, OpenListServer.server_url)
             .outerjoin(UploadRenameRule, UploadRenameRule.id == UploadTask.rename_rule_id)
+            .outerjoin(OpenListServer, OpenListServer.id == UploadTask.server_id)
             .order_by(UploadTask.id)
         )
     ).all()
-    return [_task_to_dict(task, rule_name) for task, rule_name in rows]
+    valid_ids = await _valid_server_ids(db)
+    return [
+        _task_to_dict(task, rule_name, server_url, valid_ids)
+        for task, rule_name, server_url in rows
+    ]
 
 
 async def get_upload_task(db: AsyncSession, task_id: int) -> dict:
@@ -425,15 +470,21 @@ async def get_upload_task(db: AsyncSession, task_id: int) -> dict:
     if task.rename_rule_id is not None:
         rule = await db.get(UploadRenameRule, task.rename_rule_id)
         rule_name = rule.name if rule else None
-    return _task_to_dict(task, rule_name)
+    server_url = None
+    if task.server_id is not None:
+        server = await db.get(OpenListServer, task.server_id)
+        server_url = server.server_url if server and not server.is_deleted else None
+    return _task_to_dict(task, rule_name, server_url, await _valid_server_ids(db))
 
 
 async def create_upload_task(db: AsyncSession, data: UploadTaskCreate) -> dict:
     await _validate_rule(db, data.rename_rule_id)
+    server_id = await _resolve_task_server(db, data.server_id, auto_bind=True)
     task = UploadTask(
         name=data.name.strip(),
         local_dir=_validate_local_dir(data.local_dir),
         remote_dir=_normalize_remote_dir(data.remote_dir),
+        server_id=server_id,
         season=data.season,
         start_episode=data.start_episode,
         rename_rule_id=data.rename_rule_id,
@@ -448,6 +499,14 @@ async def update_upload_task(db: AsyncSession, task_id: int, data: UploadTaskUpd
     task = await db.get(UploadTask, task_id)
     if task is None:
         raise BadRequestException("上传任务不存在")
+    # 旧任务重配：必须同时提交服务器与目录，避免「只改任务名就假重配」
+    if needs_reconfigure(task, await _valid_server_ids(db)):
+        if data.server_id is None or data.remote_dir is None:
+            raise BadRequestException("该任务为旧配置，请重新选择 OpenList 服务器与目录")
+        task.server_id = await _resolve_task_server(db, data.server_id, auto_bind=False)
+        task.remote_dir = _normalize_remote_dir(data.remote_dir)
+    elif data.server_id is not None:
+        task.server_id = await _resolve_task_server(db, data.server_id, auto_bind=False)
     if data.rename_rule_id is not None:
         await _validate_rule(db, data.rename_rule_id)
         task.rename_rule_id = data.rename_rule_id
@@ -527,6 +586,7 @@ def execution_to_dict(execution: UploadExecution) -> dict:
         "task_name": execution.task_name,
         "local_dir": execution.local_dir,
         "remote_dir": execution.remote_dir,
+        "server_id": execution.server_id,
         "season": execution.season,
         "start_episode": execution.start_episode,
         "rename_rule_id": execution.rename_rule_id,
@@ -561,6 +621,8 @@ def _record_to_dict(record: UploadFileRecord) -> dict:
         "execution_id": record.execution_id,
         "local_path": record.local_path,
         "remote_name": record.remote_name,
+        "relative_dir": record.relative_dir,
+        "remote_path": record.remote_path,
         "size": record.size,
         "md5": record.md5,
         "status": record.status,
@@ -593,12 +655,15 @@ async def _create_execution_row(db: AsyncSession, data: UploadExecutionCreate) -
     task = await db.get(UploadTask, data.task_id)
     if task is None:
         raise BadRequestException("上传任务不存在")
+    if needs_reconfigure(task, await _valid_server_ids(db)):
+        raise BadRequestException("该任务为旧配置，请重新选择 OpenList 服务器与目录")
     template, episode_pattern = await _resolve_task_rename(db, task)
     execution = UploadExecution(
         task_id=task.id,
         task_name=task.name,
         local_dir=task.local_dir,
         remote_dir=task.remote_dir,
+        server_id=task.server_id,
         season=task.season,
         start_episode=task.start_episode,
         rename_rule_id=task.rename_rule_id,
@@ -817,12 +882,16 @@ async def retry_execution(db: AsyncSession, execution_id: int) -> dict:
     task = await db.get(UploadTask, execution.task_id)
     if task is None:
         raise NotFoundException("原任务已被删除，无法重跑")
+    if execution.server_id is None:
+        # 旧执行（123 云盘时期）没有服务器快照：只能先重配任务再新建执行
+        raise BadRequestException("该任务为旧配置，请重新选择 OpenList 服务器与目录")
 
     new_execution = UploadExecution(
         task_id=execution.task_id,
         task_name=execution.task_name,
         local_dir=execution.local_dir,
         remote_dir=execution.remote_dir,
+        server_id=execution.server_id,
         season=execution.season,
         start_episode=execution.start_episode,
         rename_rule_id=execution.rename_rule_id,

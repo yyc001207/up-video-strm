@@ -117,10 +117,19 @@ async def _drop_obsolete_columns() -> None:
 
 
 async def _ensure_upload_columns() -> None:
-    """上传管理表补齐集数正则列（create_all 对已存在表不生效，需 ALTER）。"""
+    """上传管理表补齐新列（create_all 对已存在表不生效，需 ALTER）。
+
+    集数列属历史补丁；v5.0.0 新增 4 列：任务/执行绑定 OpenList 服务器、
+    文件记录保留相对目录与远端完整路径。
+    """
     migrations = {
         "upload_rename_rule": {"episode_pattern": "VARCHAR(256)"},
-        "upload_execution": {"episode_pattern": "VARCHAR(256)"},
+        "upload_execution": {"episode_pattern": "VARCHAR(256)", "server_id": "INTEGER"},
+        "upload_task": {"server_id": "INTEGER"},
+        "upload_file_record": {
+            "relative_dir": "VARCHAR(1024) NOT NULL DEFAULT ''",
+            "remote_path": "VARCHAR(1024)",
+        },
     }
     async with engine.begin() as conn:
         for table, new_columns in migrations.items():

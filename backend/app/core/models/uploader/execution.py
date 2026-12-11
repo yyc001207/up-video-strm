@@ -1,7 +1,8 @@
 """上传管理：执行记录模型。
 
-每次执行在启动时固化任务参数（目录、季数、起始集号、模板、集数正则、冲突策略、
-并发、重试、试运行），保证历史可复现；文件粒度结果写入 ``upload_file_record``。
+每次执行在启动时固化任务参数（服务器、目录、季数、起始集号、模板、集数正则、
+冲突策略、并发、重试、试运行），保证历史可复现；文件粒度结果写入
+``upload_file_record``。``server_id`` 为执行时快照，历史重跑沿用原服务器。
 """
 
 from datetime import datetime
@@ -23,7 +24,10 @@ class UploadExecution(Base):
     task_id: Mapped[int] = mapped_column(ForeignKey("upload_task.id"), nullable=False, comment="关联上传任务 ID")
     task_name: Mapped[str] = mapped_column(String(128), nullable=False, comment="任务名称快照")
     local_dir: Mapped[str] = mapped_column(String(1024), nullable=False, comment="本地目录快照")
-    remote_dir: Mapped[str] = mapped_column(String(1024), nullable=False, comment="云端目录快照")
+    remote_dir: Mapped[str] = mapped_column(String(1024), nullable=False, comment="OpenList 远端目录快照")
+    server_id: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True, comment="执行时 OpenList 服务器快照（历史重跑沿用）"
+    )
     season: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="输出季数快照")
     start_episode: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="源起始集号快照")
     rename_rule_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, comment="命名规则 ID 快照")

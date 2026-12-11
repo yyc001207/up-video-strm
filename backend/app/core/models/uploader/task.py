@@ -1,7 +1,8 @@
 """上传管理：上传任务模型。
 
-任务绑定本地目录与 123 云盘目标目录，指定季数与「源起始集号」，
-上传文件名统一由重命名规则渲染为 ``SxxExx.ext``。
+任务绑定本地目录、OpenList 服务器与远端目标目录，指定季数与「源起始集号」，
+上传文件名统一由重命名规则渲染为 ``SxxExx.ext``；本地子目录结构原样保留。
+旧任务（``server_id`` 为空）视为「待重新配置」，执行前必须重选服务器与目录。
 """
 
 from datetime import datetime
@@ -22,7 +23,12 @@ class UploadTask(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True, comment="主键")
     name: Mapped[str] = mapped_column(String(128), nullable=False, comment="任务名称")
     local_dir: Mapped[str] = mapped_column(String(1024), nullable=False, comment="本地待上传目录")
-    remote_dir: Mapped[str] = mapped_column(String(1024), nullable=False, comment="123 云盘目标目录（以 / 开头）")
+    remote_dir: Mapped[str] = mapped_column(
+        String(1024), nullable=False, comment="OpenList 远端目标目录（以 / 开头，不含尾斜杠）"
+    )
+    server_id: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True, comment="绑定的 OpenList 服务器 ID；NULL = 旧任务待重新配置"
+    )
     season: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="输出季数")
     start_episode: Mapped[int] = mapped_column(
         Integer, nullable=False, default=1, comment="源起始集号：源文件最小集号映射为输出第 1 集"

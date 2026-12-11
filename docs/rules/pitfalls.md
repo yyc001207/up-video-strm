@@ -1,0 +1,99 @@
+# docs/rules/pitfalls.md — 踩坑记录（同类问题防复发）
+
+> 核心规范见 [AGENTS.md](../../AGENTS.md)；工程总览见 [project.md](project.md)、后端见 [backend.md](backend.md)、前端见 [frontend.md](frontend.md)。
+>
+> 本文件只记录**已经真实发生过**的坑：现象、根因、正确做法、自检方式。新增条目追加到文末对应序号的表格里，按「坑名称」建小节，格式保持一致；坑消失后不要删除条目（后人需要知道为什么这么规定）。
+
+## 索引
+
+| # | 坑 | 一句话结论 |
+|---|----|------------|
+| 1 | 临时目录落进仓库（`pip-*` / `tmp*` 垃圾目录） | 临时目录必须显式指向仓库内 `.build/tmp-run` 并在同一条命令末尾删除，禁止依赖系统 temp |
+
+---
+
+## 1. 临时目录落进仓库（`pip-*` / `tmp*` 垃圾目录）
+
+### 现象
+
+2026-12-11 执行 v5.0.0 迁移时出现过两次，仓库根下的 `backend/` 里凭空多出大量空目录：
+
+```text
+backend/pip-build-tracker-2z3xocl_     backend/tmp0nheyf6w
+backend/pip-ephem-wheel-cache-qzzzspkb backend/tmp0tl0g69g
+backend/pip-install-x9i9zfts           backend/tmp1kvgix3o   …（一次 89 个）
+backend/pip-metadata-1axx9gpe          backend/pip-unpack-3urs5i_l
+```
+
+- `git status` 出现 `?? backend/tmp8fu150_p/`、`?? backend/pip-install-*/`；
+- 目录全是 0 字节空壳，看起来像「安装/测试失败留下的垃圾」，容易误以为项目本身有问题；
+- 重复出现，越跑越多。
+
+### 根因
+
+坑在**运行环境**，不在项目代码：
+
+1. 通过 Git Bash 调起的 Python 进程里，`tempfile.gettempdir()` 会依次尝试 `TMPDIR` → `TEMP` → `TMP` → `C:\TEMP` / `C:\TMP` / `\TEMP` / `\TMP`，逐个验证**可写性**；
+2. 本机这个执行环境里系统临时目录（`C:\Users\<user>\AppData\Local\Temp`）对进程**不可写**（写入会直接卡死），上述候选全部不可用；
+3. Python 的最后兜底是**当前工作目录**。于是：
+   - `pip` 的临时目录（`pip-install-*`、`pip-unpack-*`、`pip-metadata-*`、`pip-ephem-wheel-cache-*`、`pip-build-tracker-*`）落在 `backend/`；
+   - 测试里 `tempfile.TemporaryDirectory()` / `tempfile.mkdtemp()` 同样落在 `backend/`，测试被中断或被安全删除工具拒绝时不会被清理，就堆积成 89 个 `tmp*`。
+
+实测确认方式（结论要能复现，别凭感觉）：
+
+```bash
+./backend/.venv/Scripts/python.exe -c "import tempfile;print(tempfile.gettempdir())"
+# 输出为仓库路径（而非 C:\Users\...\AppData\Local\Temp）即命中本坑
+```
+
+### 为什么「指向系统 temp」不是解法
+
+- 该系统路径对进程不可写，指过去会**卡住命令**（不是报错，是挂起）；
+- 即使可写，也只是把垃圾从仓库搬到系统盘 —— 磁盘照样被占，属于「换个地方拉屎」，用户明确不接受。
+
+### 正确做法（必须遵守）
+
+1. **显式指定临时目录到仓库内已 gitignore 的 `.build/tmp-run`，并在同一条命令末尾删除。**
+   临时产物只允许存在于「命令执行期间」，命令结束即清除：
+
+   ```bash
+   cd backend
+   SCRATCH="C:\\Users\\<user>\\...\\up-video-strm\\.build\\tmp-run"
+   mkdir -p ../.build/tmp-run
+   TEMP="$SCRATCH" TMP="$SCRATCH" TMPDIR="../.build/tmp-run" \
+     .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider
+   rm -rf ../.build/tmp-run
+   ```
+
+   - `.build/` 已在 [.gitignore](../../.gitignore) 中忽略，不会进版本库；
+   - `-p no:cacheprovider` 顺带避免生成 `.pytest_cache`；
+   - 清理动作必须和运行写在**同一条命令**里，避免中途被打断后被认为是「忘记清理」。
+
+2. **日常不装包。** 依赖以 `.venv` + `requirements.txt` / `requirements-dev.txt` 为准；只有确认缺依赖时才装，且装完立刻按第 3 条自检并删除 `pip-*` 残留。
+
+3. **跑完必查残留**（交付前、提交前各查一次）：
+
+   ```bash
+   find . -maxdepth 2 \( -name 'pip-*' -o -name 'tmp*' \) -not -path './backend/.venv/*' -not -path './frontend/node_modules/*'
+   git status --short
+   ```
+
+   - 第一条必须**无输出**；第二条不得出现 `?? backend/tmp*`、`?? backend/pip-*`、`?? .pytest_cache`。
+
+4. **发现残留先判定再删。** 只删「空目录 / 命名符合 `pip-*`、`tmp??????` 的临时产物」，逐项确认后再动手；禁止用 `rm -rf` 通配到源码或数据目录（`app/`、`data/`、`frontend/src/`）。删除量超过 10 个时分批。
+
+5. **不做环境层面的「顺手修复」。** 不改系统 `TEMP` 全局变量、不改用户环境变量、不往 C 盘外写东西；命令级临时变量用完即失效，是这里唯一允许的做法。
+
+### 已发生的清理记录（2026-12-11）
+
+| 项 | 数量 | 处理 |
+|---|---|---|
+| `backend/pip-*` | 14 | 已删（空目录） |
+| `backend/tmp*` | 89 | 已删（空目录） |
+| `.build/tmp` | 1 | 已删（空目录） |
+
+### 同类坑扩展提醒
+
+- 任何会写临时文件的工具（`pip`、`pytest`、`npm`、打包脚本、下载中间文件）都可能命中本坑，判据统一：**跑完 `git status` 是否多出未跟踪目录**；
+- 判断「是不是自己刚弄脏的」看时间戳（`ls -ldt`），不要凭印象；
+- 如果未来换到临时目录真正可写的环境，也仍然保留第 1 条写法：临时产物不落在仓库、不落在系统盘，是可移植的默认习惯。

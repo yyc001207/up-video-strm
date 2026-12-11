@@ -97,6 +97,7 @@ npm run preview                   # 本地预览构建产物
 | [docs/rules/project.md](docs/rules/project.md) | 工程总览：定位、技术栈、端口、运行方式、打包发布、冻结运行差异 |
 | [docs/rules/backend.md](docs/rules/backend.md) | 后端目录结构、业务模块、数据层、关键流程、环境变量、冻结运行 |
 | [docs/rules/frontend.md](docs/rules/frontend.md) | 前端技术栈、目录结构、页面组件、接口与状态 |
+| [docs/rules/pitfalls.md](docs/rules/pitfalls.md) | 踩坑记录：已真实发生的环境/工具坑（现象、根因、正确做法、自检命令），防同类问题复发 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本演进记录：各版本的级别、变更要点与版本判定依据 |
 | [docs/pending-design-and-plans/v4.3.0-upload-module-plan.md](docs/pending-design-and-plans/v4.3.0-upload-module-plan.md) | 上传管理模块设计计划：信息架构、数据模型、执行流水线、123 云盘对接与测试约束 |
 | [docs/pending-design-and-plans/v4.13.0-automation-module-plan.md](docs/pending-design-and-plans/v4.13.0-automation-module-plan.md) | 自动化任务模块设计计划：四模块平级、B→OpenList 校验→A 链路、等待机制与触发来源 |

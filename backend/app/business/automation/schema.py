@@ -10,9 +10,11 @@ _OPENLIST_MODES = ("incremental", "full", "strm_only")
 
 
 class AutomationTaskCreate(BaseModel):
+    """新建自动追更；``name`` 留空时直接沿用绑定的 STRM 任务名称。"""
+
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=128)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
     upload_task_id: int = Field(gt=0)
     openlist_task_id: int = Field(gt=0)
     upload_concurrency: int = Field(default=2, ge=1, le=8)

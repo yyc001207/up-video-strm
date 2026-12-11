@@ -271,8 +271,37 @@ async def _bind_orphan_tasks_to_default_server() -> None:
         await db.commit()
 
 
+async def _purge_legacy_upload_config() -> None:
+    """v5.1.0：单服务器改造，升级时直接删除 123 云盘时期的旧配置（幂等）。
+
+    不再提供「待重新配置」流程，以下数据一律清理：
+
+    - 上传任务：``server_id`` 为空，或绑定的服务器已不存在/已删除；
+    - 上传执行记录：``server_id`` 为空（123 云盘时期），或所属任务已被清理；
+    - 绑定在待清理上传任务上的自动化任务及其运行记录。
+
+    删除顺序遵循外键依赖：文件明细 → 执行记录 → 运行记录 → 自动化任务 → 上传任务。
+    """
+    legacy_task = (
+        "SELECT id FROM upload_task WHERE server_id IS NULL "
+        "OR server_id NOT IN (SELECT id FROM open_list_server WHERE is_deleted = 0)"
+    )
+    statements = [
+        f"DELETE FROM upload_file_record WHERE execution_id IN "
+        f"(SELECT id FROM upload_execution WHERE server_id IS NULL OR task_id IN ({legacy_task}))",
+        f"DELETE FROM upload_execution WHERE server_id IS NULL OR task_id IN ({legacy_task})",
+        f"DELETE FROM automation_run WHERE task_id IN "
+        f"(SELECT id FROM automation_task WHERE upload_task_id IN ({legacy_task}))",
+        f"DELETE FROM automation_task WHERE upload_task_id IN ({legacy_task})",
+        f"DELETE FROM upload_task WHERE id IN ({legacy_task})",
+    ]
+    async with engine.begin() as conn:
+        for statement in statements:
+            await conn.execute(text(statement))
+
+
 async def init_db() -> None:
-    """建表、轻量迁移并写入默认 OpenList 全局配置（幂等）。"""
+    """建表、轻量迁移、清理旧配置并写入默认 OpenList 全局配置（幂等）。"""
     from app.core import models  # noqa: F401   # 注册全部模型到 Base
     from app.business.openlist.service import seed_default_openlist_config
     from app.business.uploader.service import seed_default_rename_rule
@@ -287,6 +316,7 @@ async def init_db() -> None:
     await _ensure_execution_runtime_columns()
     await _drop_obsolete_columns()
     await _drop_removed_tables()
+    await _purge_legacy_upload_config()
     await _reset_stale_running_executions()
     async with AsyncSessionLocal() as session:
         await seed_default_openlist_config(session)

@@ -73,11 +73,15 @@ class UploadRenamePreviewResponse(BaseModel):
 
 
 class UploadTaskCreate(BaseModel):
-    """新增上传任务；``server_id`` 留空且只有一个启用服务器时自动绑定。"""
+    """新增上传任务。
+
+    ``name`` 留空时由 ``remote_dir`` 按 STRM 任务命名规则自动派生；
+    ``server_id`` 留空且只有一个启用服务器时自动绑定（单服务器项目无需前端选择）。
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=128)
     local_dir: str = Field(min_length=1, max_length=1024)
     remote_dir: str = Field(min_length=1, max_length=1024)
     server_id: Optional[int] = Field(default=None, ge=1)
@@ -89,7 +93,8 @@ class UploadTaskCreate(BaseModel):
 class UploadTaskUpdate(BaseModel):
     """修改上传任务：字段为 None 表示不修改。
 
-    旧任务（``server_id`` 为空或服务器已删除）必须同时提交 ``server_id`` 与 ``remote_dir``。
+    旧任务（``server_id`` 为空或服务器已删除）必须提交 ``remote_dir`` 重新选择目标目录；
+    服务器由单服务器项目自动绑定（显式传 ``server_id`` 时以传入值为准）。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -110,7 +115,6 @@ class UploadTaskResponse(BaseModel):
     remote_dir: str
     server_id: Optional[int] = None
     server_name: Optional[str] = None
-    needs_reconfigure: bool = False
     season: int
     start_episode: int
     rename_rule_id: Optional[int] = None

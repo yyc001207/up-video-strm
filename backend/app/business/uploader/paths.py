@@ -5,7 +5,8 @@
 - 远端路径 = ``remote_dir`` + ``relative_dir`` + 重命名后的文件名；
 - 路径段禁止空段、``.``、``..``、分隔符、控制字符与 Windows 非法字符；
 - 总长度 ≤ 1024，路径层级 ≤ 8；
-- ``relative_dir`` 描述本地文件相对任务本地根目录的子目录，根层为 ``''``。
+- ``relative_dir`` 描述本地文件相对任务本地根目录的子目录，根层为 ``''``；
+- 任务名称由远端目录按 STRM 任务命名规则派生（``derive_task_name``），前端不再手工输入。
 """
 
 from __future__ import annotations
@@ -115,3 +116,29 @@ def unique_dirs(paths: Iterable[str]) -> list[str]:
         if path and path not in seen:
             seen.append(path)
     return seen
+
+
+#: STRM 任务的季文件夹命名：``Season 01`` / ``season2`` / ``S01`` / ``s3``
+_SEASON_DIR_RE = re.compile(r"^(?:season\s*|s)(\d+)$", re.IGNORECASE)
+
+MAX_TASK_NAME_LENGTH = 128
+"""任务名称最大长度（与 ``upload_task.name`` 列一致）。"""
+
+
+def derive_task_name(remote_dir: str) -> str:
+    """按 STRM 任务命名规则，由远端目录派生任务名称。
+
+    规则（与前端 ``utils/openlistPath.ts#buildTaskName`` 一致）：
+
+    - 末级是季文件夹（``Season 01`` / ``S01`` / ``season2`` / ``s3``）→「上级文件夹名 + S季号」；
+    - 其余取末级目录名；
+    - 结果截断到 ``MAX_TASK_NAME_LENGTH``。
+    """
+    parts = [part for part in (remote_dir or "").replace("\\", "/").split("/") if part]
+    if not parts:
+        return ""
+    base = parts[-1]
+    match = _SEASON_DIR_RE.match(base)
+    if match and len(parts) >= 2:
+        return f"{parts[-2]}S{match.group(1)}"[:MAX_TASK_NAME_LENGTH]
+    return base[:MAX_TASK_NAME_LENGTH]

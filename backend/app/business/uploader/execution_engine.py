@@ -129,7 +129,7 @@ async def _run_pipeline(
 
         server_id = execution.server_id if execution.server_id is not None else task.server_id
         if server_id is None:
-            message = "该任务为旧配置，请重新选择 OpenList 服务器与目录"
+            message = "上传任务未绑定 OpenList 服务器，请在任务页重新创建上传任务"
             exe_logger.error(message)
             return "fail", "UPLOAD_TASK_RECONFIG_REQUIRED", message
         try:

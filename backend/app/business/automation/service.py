@@ -111,7 +111,7 @@ async def _validate_mapping(
 ) -> None:
     """绑定校验：同服务器 + 上传目录在 STRM 扫描路径之下（不探测、不建目录）。"""
     if upload_task.server_id is None:
-        raise BadRequestException("绑定的上传任务为旧配置，请先为它选择 OpenList 服务器与目录")
+        raise BadRequestException("绑定的上传任务未绑定 OpenList 服务器，请重新创建上传任务")
     if openlist_task.server_id is not None and upload_task.server_id != openlist_task.server_id:
         raise BadRequestException("上传任务与 STRM 任务不在同一 OpenList 服务器，无法串联")
     process_path = normalize_dir(openlist_task.process_path)
@@ -227,12 +227,14 @@ async def create_task(db: AsyncSession, data: AutomationTaskCreate) -> dict[str,
     _validate_mode(data.openlist_mode)
     upload_task = await _get_upload_task(db, data.upload_task_id)
     openlist_task = await _get_openlist_task(db, data.openlist_task_id)
-    await _ensure_name_unique(db, data.name.strip())
+    # 名称直接沿用 STRM 任务名称；显式传入时以传入值为准（兼容 API/测试）
+    name = (data.name or "").strip() or openlist_task.name
+    await _ensure_name_unique(db, name)
     await _ensure_binding_unique(db, data.upload_task_id, data.openlist_task_id)
     await _validate_mapping(db, upload_task, openlist_task)
 
     task = AutomationTask(
-        name=data.name.strip(),
+        name=name,
         upload_task_id=data.upload_task_id,
         openlist_task_id=data.openlist_task_id,
         upload_concurrency=data.upload_concurrency,
@@ -256,7 +258,6 @@ async def update_task(db: AsyncSession, task_id: int, data: AutomationTaskUpdate
         raise BadRequestException("任务正在运行，请先停止后再修改")
 
     changes = data.model_dump(exclude_unset=True)
-    name = (changes.get("name") or task.name).strip()
     upload_task_id = changes.get("upload_task_id", task.upload_task_id)
     openlist_task_id = changes.get("openlist_task_id", task.openlist_task_id)
     mode = changes.get("openlist_mode", task.openlist_mode)
@@ -264,6 +265,14 @@ async def update_task(db: AsyncSession, task_id: int, data: AutomationTaskUpdate
 
     upload_task = await _get_upload_task(db, upload_task_id)
     openlist_task = await _get_openlist_task(db, openlist_task_id)
+    # 显式给名用显式值；改绑 STRM 任务时沿用新任务名称；否则保持原名
+    explicit_name = (changes.get("name") or "").strip()
+    if explicit_name:
+        name = explicit_name
+    elif "openlist_task_id" in changes:
+        name = openlist_task.name
+    else:
+        name = task.name
     await _ensure_name_unique(db, name, exclude_id=task_id)
     await _ensure_binding_unique(db, upload_task_id, openlist_task_id, exclude_id=task_id)
     await _validate_mapping(db, upload_task, openlist_task)
@@ -351,7 +360,6 @@ async def bind_options(db: AsyncSession, include_task_id: Optional[int] = None) 
                 "name": task.name,
                 "remote_dir": task.remote_dir,
                 "server_id": task.server_id,
-                "needs_reconfigure": task.server_id is None,
                 "bound_by": upload_bound.get(task.id),
             }
             for task in upload_tasks

@@ -60,9 +60,6 @@ const runtime = ref<AutomationRuntimeState | null>(null)
 const roundNo = ref(0)
 const roundPhase = ref('')
 const roundStatus = ref<AutomationRunStatus | null>(null)
-const pendingCount = ref(0)
-const checkedCount = ref(0)
-const missedCount = ref(0)
 const errorMessage = ref<string | null>(null)
 const startedAt = ref<number | null>(null)
 const now = ref(Date.now())
@@ -83,10 +80,7 @@ const view = computed(() =>
     round: {
       status: roundStatus.value,
       phase: roundPhase.value === '' ? null : roundPhase.value,
-      roundNo: roundNo.value,
-      pending: pendingCount.value,
-      checked: checkedCount.value,
-      missed: missedCount.value
+      roundNo: roundNo.value
     }
   })
 )
@@ -145,17 +139,12 @@ function onFrame(frame: AutomationWsFrame): void {
     return
   }
   if (frame.type === 'progress') {
-    const data = frame.data ?? {}
-    if (typeof data.pending === 'number') pendingCount.value = data.pending
-    if (typeof data.checked === 'number') checkedCount.value = data.checked
+    // v5.0.0 起进度帧只承载阶段性提示（待校验/可见性计数已下线），无需落状态
     return
   }
   if (frame.type === 'status') {
     if (frame.phase) roundPhase.value = frame.phase
     if (typeof frame.round_no === 'number') roundNo.value = frame.round_no
-    if (typeof frame.pending === 'number') pendingCount.value = frame.pending
-    if (typeof frame.checked === 'number') checkedCount.value = frame.checked
-    if (typeof frame.missed === 'number') missedCount.value = frame.missed
     if (isTerminalStatus(frame.status)) {
       handleRoundEnd(frame)
     }
@@ -174,7 +163,6 @@ function handleRoundEnd(frame: Extract<AutomationWsFrame, { type: 'status' }>): 
   const status = frame.status as AutomationRunStatus
   roundStatus.value = status
   if (typeof frame.round_no === 'number') roundNo.value = frame.round_no
-  if (typeof frame.missed === 'number') missedCount.value = frame.missed
   if (frame.error_message) errorMessage.value = frame.error_message
   const runId = frame.run_id ?? null
   if (runId !== null && lastEndedRunId !== runId) {
@@ -193,9 +181,6 @@ async function loadRunDetail(runId: number): Promise<void> {
     if (detail === undefined || detail === null) return
     if (typeof detail.round_no === 'number') roundNo.value = detail.round_no
     if (isTerminalStatus(detail.status)) roundStatus.value = detail.status
-    if (typeof detail.pending_file_count === 'number') pendingCount.value = detail.pending_file_count
-    if (typeof detail.checked_file_count === 'number') checkedCount.value = detail.checked_file_count
-    if (Array.isArray(detail.missed_files)) missedCount.value = detail.missed_files.length
     errorMessage.value = detail.error_message ?? null
   } catch {
     /* 拦截器已提示；保留 WS 帧里的字段 */
@@ -296,9 +281,6 @@ function resetRoundState(): void {
   roundNo.value = 0
   roundPhase.value = ''
   roundStatus.value = null
-  pendingCount.value = 0
-  checkedCount.value = 0
-  missedCount.value = 0
   errorMessage.value = null
   startedAt.value = null
   lastEndedRunId = null
@@ -471,20 +453,6 @@ onBeforeUnmount(() => {
       <div class="progress-card__item">
         <span class="progress-card__label">当前轮次</span>
         <span class="progress-card__value">{{ roundNo || '—' }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">待校验</span>
-        <span class="progress-card__value">{{ pendingCount }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">已校验</span>
-        <span class="progress-card__value progress-card__value--success">{{ checkedCount }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">缺失文件</span>
-        <span class="progress-card__value" :class="{ 'progress-card__value--danger': missedCount > 0 }">
-          {{ missedCount }}
-        </span>
       </div>
       <div class="progress-card__item">
         <span class="progress-card__label">当前阶段</span>

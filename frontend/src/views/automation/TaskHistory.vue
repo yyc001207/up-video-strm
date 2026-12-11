@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { FolderOpened, Refresh, RefreshRight, View } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { FolderOpened, Refresh, View } from '@element-plus/icons-vue'
 
 import { desktopApi } from '@/api/desktop'
 import { automationApi, automationRunApi } from '@/api/automation'
@@ -145,25 +144,6 @@ function openLogDir() {
   })
 }
 
-/** 把失败运行的缺失文件写回待校验，下一轮优先补偿（不自动启动）。 */
-async function handleRetryFailed(row: AutomationRun) {
-  const missedCount = row.missed_files.length
-  try {
-    await ElMessageBox.confirm(
-      missedCount > 0
-        ? `将把 ${missedCount} 个缺失文件写回任务的待校验列表，下一轮优先补偿，是否继续？`
-        : '将把任务当前待校验列表保留并触发下一轮补偿，是否继续？',
-      '重试失败文件',
-      { type: 'warning', confirmButtonText: '写回待校验', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  const res = await automationRunApi.retryFailed(row.id)
-  ElMessage.success(`已写回待校验，当前待校验 ${res.data.pending_file_count} 个文件`)
-  await load()
-}
-
 onMounted(async () => {
   await loadTasks()
   await load()
@@ -223,23 +203,14 @@ defineExpose({ reload: load })
           <el-table-column label="阶段" width="150">
             <template #default="{ row }">{{ phaseText(row.phase) }}</template>
           </el-table-column>
-          <el-table-column label="新增 / 待校验" width="120" align="right">
+          <el-table-column label="新增文件" width="96" align="right">
             <template #default="{ row }">
               <span class="num">{{ row.new_file_count }}</span>
-              <span class="muted"> / </span>
-              <span class="num">{{ row.pending_file_count }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="已校验 / 跳过" width="120" align="right">
+          <el-table-column label="跳过文件" width="96" align="right">
             <template #default="{ row }">
-              <span class="num">{{ row.checked_file_count }}</span>
-              <span class="muted"> / </span>
               <span class="num">{{ row.skipped_file_count }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="缺失文件" width="96" align="right">
-            <template #default="{ row }">
-              <span class="num">{{ row.missed_files.length || '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="A / B 执行" width="200">
@@ -257,15 +228,6 @@ defineExpose({ reload: load })
           <el-table-column label="操作" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" :icon="View" @click="openDetail(row)">详情</el-button>
-              <el-button
-                v-if="row.status === 'fail' || row.status === 'partial' || row.missed_files.length"
-                link
-                type="primary"
-                :icon="RefreshRight"
-                @click="handleRetryFailed(row)"
-              >
-                重试失败
-              </el-button>
             </template>
           </el-table-column>
 
@@ -303,10 +265,7 @@ defineExpose({ reload: load })
             </el-descriptions-item>
             <el-descriptions-item label="阶段">{{ phaseText(detail.phase) }}</el-descriptions-item>
             <el-descriptions-item label="新增文件">{{ detail.new_file_count }}</el-descriptions-item>
-            <el-descriptions-item label="待校验文件">{{ detail.pending_file_count }}</el-descriptions-item>
-            <el-descriptions-item label="已校验文件">{{ detail.checked_file_count }}</el-descriptions-item>
             <el-descriptions-item label="跳过文件">{{ detail.skipped_file_count }}</el-descriptions-item>
-            <el-descriptions-item label="等待可见（秒）">{{ detail.wait_seconds }}</el-descriptions-item>
             <el-descriptions-item label="空闲等待（秒）">{{ detail.idle_wait_seconds }}</el-descriptions-item>
             <el-descriptions-item label="错误码">{{ detail.error_code ?? '—' }}</el-descriptions-item>
             <el-descriptions-item label="开始时间">{{ detail.started_time ?? '—' }}</el-descriptions-item>
@@ -318,15 +277,6 @@ defineExpose({ reload: load })
               {{ detail.error_message }}
             </el-descriptions-item>
           </el-descriptions>
-
-          <div v-if="detail.missed_files.length" class="automation-history__section">
-            <div class="automation-history__section-title">缺失文件（{{ detail.missed_files.length }}）</div>
-            <div class="automation-history__tags">
-              <el-tag v-for="name in detail.missed_files" :key="name" size="small" type="warning" effect="plain">
-                {{ name }}
-              </el-tag>
-            </div>
-          </div>
 
           <div class="automation-history__section">
             <div class="automation-history__section-title">关联执行</div>
@@ -353,14 +303,6 @@ defineExpose({ reload: load })
           <div class="automation-history__actions">
             <el-button :icon="View" @click="openLogs(detail)">查看日志</el-button>
             <el-button :icon="View" @click="openRealtime(detail)">打开运行详情</el-button>
-            <el-button
-              v-if="detail.status === 'fail' || detail.status === 'partial' || detail.missed_files.length"
-              type="primary"
-              :icon="RefreshRight"
-              @click="handleRetryFailed(detail)"
-            >
-              重试失败文件
-            </el-button>
           </div>
         </template>
       </div>

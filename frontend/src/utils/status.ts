@@ -15,7 +15,9 @@ export const PHASE_LABELS: Record<string, string> = {
   starting: '准备中',
   waiting_idle: '等待 A/B 空闲',
   waiting_upload: '上传中',
-  waiting_openlist_check: '校验 OpenList 可见性',
+  preheating_openlist: '预热 OpenList 目录',
+  /** 历史阶段：v5.0.0 已取消「等待可见」，仅用于旧运行记录回显。 */
+  waiting_openlist_check: '校验 OpenList 可见性（历史）',
   waiting_openlist_task: 'STRM 调度中',
   interval: '等待下一轮',
   backoff: '失败退避中',
@@ -31,7 +33,9 @@ export const PHASE_LABELS_HISTORY: Record<string, string> = {
   starting: '启动中',
   waiting_idle: '等待空闲',
   waiting_upload: '等待上传完成',
-  waiting_openlist_check: '等待 OpenList 可见',
+  preheating_openlist: '预热 OpenList 目录',
+  /** 历史阶段：v5.0.0 已取消，仅用于旧运行记录回显。 */
+  waiting_openlist_check: '等待 OpenList 可见（历史）',
   waiting_openlist_task: '等待 STRM 完成',
   interval: '轮次间隔',
   backoff: '失败退避',

@@ -14,9 +14,6 @@ export interface RunDetailRound {
   status: AutomationRunStatus | null
   phase: string | null
   roundNo: number
-  pending: number
-  checked: number
-  missed: number
 }
 
 export interface RunDetailInput {
@@ -79,7 +76,7 @@ function emptyTextFor(input: RunDetailInput, phase: string | null, taskRunning: 
   if (phase === 'interval') return '本轮已结束，等待下一轮自动开始…'
   if (phase === 'backoff') return '本轮失败，正在退避重试，下一页日志会记录重试原因'
   if (phase === 'waiting_idle') return '正在等待 STRM 生成 / 云盘上传空闲…'
-  if (phase === 'waiting_upload' || phase === 'waiting_openlist_check' || phase === 'waiting_openlist_task') {
+  if (phase === 'waiting_upload' || phase === 'preheating_openlist' || phase === 'waiting_openlist_task') {
     return `当前阶段：${phaseText(phase)}，等待新的日志…`
   }
   return '任务运行中，等待输出日志…'

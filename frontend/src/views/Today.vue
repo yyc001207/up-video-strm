@@ -35,9 +35,6 @@ const todayText = computed(() => formatDateTime(new Date().toISOString()).slice(
 
 const lastSchedule = computed(() => scheduleExecs.value[0] ?? null)
 const lastUpload = computed(() => uploadExecs.value[0] ?? null)
-const pendingTotal = computed(() =>
-  automationTasks.value.reduce((sum, task) => sum + (task.pending_file_count ?? 0), 0)
-)
 
 const scheduleRunning = computed(() => running.scheduleCount)
 const uploadRunning = computed(() => running.uploadCount)
@@ -50,7 +47,6 @@ const overview = computed(() => {
   } else {
     parts.push('当前没有正在执行的链路')
   }
-  if (pendingTotal.value > 0) parts.push(`${pendingTotal.value} 个文件等待云端校验`)
   return parts.join('，') + '。'
 })
 
@@ -86,20 +82,13 @@ const uploadCard = computed(() => ({
 
 const automationCard = computed(() => ({
   headline:
-    pendingTotal.value > 0
-      ? `${pendingTotal.value} 个文件等待追更`
-      : automationTasks.value.length > 0
-        ? `已配置 ${automationTasks.value.length} 个追更任务`
-        : '还没有自动追更任务',
-  summary:
-    pendingTotal.value > 0
-      ? '下一轮会自动跳过上传，直接校验云端可见性。'
-      : '把「生成」和「上传」串起来后，追更会自己按轮次跑。',
-  tone: (pendingTotal.value > 0
-    ? 'warning'
-    : automationRunning.value > 0
-      ? 'running'
-      : 'neutral') as 'running' | 'success' | 'fail' | 'warning' | 'neutral',
+    automationTasks.value.length > 0
+      ? `已配置 ${automationTasks.value.length} 个追更任务`
+      : '还没有自动追更任务',
+  summary: '把「生成」和「上传」串起来后，追更会自己按轮次跑。',
+  tone: (automationRunning.value > 0
+    ? 'running'
+    : 'neutral') as 'running' | 'success' | 'fail' | 'warning' | 'neutral',
   progress: null
 }))
 
@@ -131,14 +120,7 @@ const attention = computed<AttentionItem[]>(() => {
     })
   }
   for (const task of automationTasks.value) {
-    if (task.pending_file_count > 0) {
-      items.push({
-        key: `automation-${task.id}`,
-        title: task.name,
-        reason: `${task.pending_file_count} 个文件等待云端校验`,
-        path: '/automation/tasks'
-      })
-    } else if (task.consecutive_failures >= 3) {
+    if (task.consecutive_failures >= 3) {
       items.push({
         key: `automation-fail-${task.id}`,
         title: task.name,

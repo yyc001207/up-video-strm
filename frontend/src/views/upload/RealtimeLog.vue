@@ -64,7 +64,8 @@ const progress = ref<UploadWsProgressData>({
   skipped: 0,
   failed: 0,
   bytesUploaded: 0,
-  current: ''
+  current: '',
+  currentDir: ''
 })
 const finalStatus = ref<UploadExecutionStatus | null>(null)
 const startedAt = ref<number | null>(null)
@@ -164,7 +165,15 @@ function parseTargets(raw: unknown): RealtimeTarget[] {
 function resetLogs(): void {
   logLines.value = []
   nextSeq.value = 1
-  progress.value = { total: 0, success: 0, skipped: 0, failed: 0, bytesUploaded: 0, current: '' }
+  progress.value = {
+        total: 0,
+        success: 0,
+        skipped: 0,
+        failed: 0,
+        bytesUploaded: 0,
+        current: '',
+        currentDir: ''
+      }
   finalStatus.value = null
   startedAt.value = null
   finishedAt.value = null
@@ -249,7 +258,8 @@ function handleFrame(frame: UploadWsFrame): void {
       skipped: toNumber(frame.data?.skipped),
       failed: toNumber(frame.data?.failed),
       bytesUploaded: toNumber(frame.data?.bytesUploaded),
-      current: String(frame.data?.current ?? '')
+      current: String(frame.data?.current ?? ''),
+      currentDir: String(frame.data?.currentDir ?? '')
     }
     return
   }
@@ -403,6 +413,12 @@ onBeforeUnmount(() => {
         <span class="progress-card__label">当前文件</span>
         <span class="progress-card__value progress-card__value--mono">
           {{ progress.current || '—' }}
+        </span>
+      </div>
+      <div class="progress-card__item progress-card__item--wide">
+        <span class="progress-card__label">当前目录</span>
+        <span class="progress-card__value progress-card__value--mono">
+          {{ progress.currentDir || '—' }}
         </span>
       </div>
     </div>

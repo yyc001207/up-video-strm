@@ -8,7 +8,7 @@ import BulkBar from '@/components/BulkBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { OpenListTask } from '@/types/openlist'
-import DirTreePanel from './components/DirTreePanel.vue'
+import DirTreePanel from '@/components/DirTreePanel.vue'
 
 const store = useOpenlistStore()
 

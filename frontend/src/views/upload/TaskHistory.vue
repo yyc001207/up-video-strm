@@ -243,7 +243,7 @@ defineExpose({ reload: load })
     <!-- 列表页面：按任务汇总 -->
     <template v-if="viewMode === 'list'">
       <p class="page-hint">
-        按任务汇总最近一次上传执行与累计执行次数，点击任务名进入执行记录，可查看文件明细、执行日志、打开日志文件夹或重跑；列表支持按任务名称、执行时间范围与执行状态筛选。
+        按任务汇总最近一次上传执行与累计执行次数，点击任务名进入执行记录，可查看文件明细（含相对目录与远端路径）、执行日志、打开日志文件夹或重跑；列表支持按任务名称、执行时间范围与执行状态筛选。
       </p>
 
       <div class="toolbar">
@@ -431,8 +431,14 @@ defineExpose({ reload: load })
           <el-table-column label="本地文件" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">{{ row.local_path }}</template>
           </el-table-column>
+          <el-table-column label="相对目录" width="130" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.relative_dir || '/' }}</template>
+          </el-table-column>
           <el-table-column label="远端名称" min-width="150" show-overflow-tooltip>
             <template #default="{ row }">{{ row.remote_name }}</template>
+          </el-table-column>
+          <el-table-column label="远端路径" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.remote_path || '—' }}</template>
           </el-table-column>
           <el-table-column label="大小" width="100" align="right">
             <template #default="{ row }">
@@ -444,9 +450,6 @@ defineExpose({ reload: load })
           </el-table-column>
           <el-table-column label="原因" min-width="150" show-overflow-tooltip>
             <template #default="{ row }">{{ row.reason || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="云端 fileId" width="120">
-            <template #default="{ row }">{{ row.remote_file_id ?? '—' }}</template>
           </el-table-column>
 
           <template #empty>

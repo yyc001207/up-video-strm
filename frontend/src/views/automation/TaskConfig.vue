@@ -7,7 +7,7 @@
           class="toolbar__keyword"
           clearable
           :prefix-icon="Search"
-          placeholder="搜索任务名称 / 校验目录"
+          placeholder="搜索任务名称"
           @keyup.enter="handleSearch"
           @clear="handleSearch"
         />
@@ -30,7 +30,6 @@
           <el-table-column label="任务" min-width="240">
             <template #default="{ row }">
               <div class="cell-primary">{{ row.name }}</div>
-              <div class="cell-secondary" :title="row.check_dir">{{ row.check_dir }}</div>
             </template>
           </el-table-column>
           <el-table-column label="上传任务" min-width="150">
@@ -55,9 +54,7 @@
           <el-table-column label="最近扫描" min-width="190">
             <template #default="{ row }">
               <div class="cell-primary">{{ row.scan_time || '尚未扫描' }}</div>
-              <div class="cell-secondary">
-                第 {{ row.last_round_no }} 轮 · 待处理 {{ row.pending_file_count }} 个文件
-              </div>
+              <div class="cell-secondary">第 {{ row.last_round_no }} 轮</div>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="170" fixed="right">
@@ -100,7 +97,6 @@
             filterable
             placeholder="选择已配置的上传任务"
             style="width: 100%"
-            @change="handleUploadTaskChange"
           >
             <el-option
               v-for="option in uploadOptions"
@@ -112,11 +108,20 @@
               <div class="option-row">
                 <span>{{ option.name }}</span>
                 <span class="option-row__hint">
-                  {{ option.bound_by ? `已绑定：${option.bound_by}` : option.remote_dir || '未设置云端目录' }}
+                  {{
+                    option.bound_by
+                      ? `已绑定：${option.bound_by}`
+                      : option.needs_reconfigure
+                        ? '待重新配置（未绑定服务器）'
+                        : option.remote_dir || '未设置远端目录'
+                  }}
                 </span>
               </div>
             </el-option>
           </el-select>
+          <div v-if="selectedUploadNeedsReconfigure" class="form-tip form-tip--warn">
+            该上传任务待重新配置：请先到「上传任务」页为它选择 OpenList 服务器与目录，否则无法执行
+          </div>
         </el-form-item>
 
         <el-form-item label="STRM 任务" prop="openlist_task_id">
@@ -143,28 +148,9 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item label="校验目录" prop="check_dir">
-          <div class="check-dir-row">
-            <el-input v-model="form.check_dir" placeholder="通常由上传任务云端目录推导" />
-            <el-button :loading="checking" @click="handleCheckDir">检测</el-button>
-          </div>
-          <div v-if="expectedCheckDir" class="form-tip">
-            期望目录：{{ expectedCheckDir }}
-            <template v-if="remotePrefix">（含远程前缀 {{ remotePrefix }}）</template>
-          </div>
-          <div v-if="checkResult" class="check-result" :class="checkResultClass">
-            <el-tag :type="checkResult.consistent ? 'success' : 'warning'" effect="light">
-              {{ checkResult.consistent ? '映射一致' : '映射不一致' }}
-            </el-tag>
-            <el-tag :type="checkResult.reachable ? 'success' : 'info'" effect="light">
-              {{ checkResult.reachable ? `可访问 ${checkResult.file_count} 个文件` : '暂时不可访问' }}
-            </el-tag>
-            <div class="form-tip">{{ checkResult.message }}</div>
-            <div v-if="checkResult.files.length" class="check-files">
-              {{ checkResult.files.join('、') }}
-            </div>
-          </div>
-        </el-form-item>
+        <div class="form-tip">
+          保存时校验：上传任务与 STRM 任务必须同服务器，且上传任务的远端目录位于 STRM 任务扫描路径之下。
+        </div>
 
         <el-divider content-position="left">上传参数</el-divider>
         <el-row :gutter="16">
@@ -213,7 +199,6 @@ import { automationApi } from '@/api/automation'
 import BulkBar from '@/components/BulkBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import type {
-  AutomationCheckDirResult,
   AutomationOpenListMode,
   AutomationOpenListTaskOption,
   AutomationTask,
@@ -245,27 +230,22 @@ const formRef = ref<FormInstance>()
 
 const uploadOptions = ref<AutomationUploadTaskOption[]>([])
 const openlistOptions = ref<AutomationOpenListTaskOption[]>([])
-const remotePrefix = ref('')
-
-const checking = ref(false)
-const checkResult = ref<AutomationCheckDirResult | null>(null)
 
 const emptyDescription = computed(() =>
   keyword.value.trim() ? '没有匹配的自动追更' : '暂无自动追更，创建后将串联「上传」与「STRM 生成」'
 )
 const drawerTitle = computed(() => (editingId.value ? '编辑自动追更' : '新建自动追更'))
-const expectedCheckDir = computed(() => {
+/** 选中的上传任务是否待重新配置（旧任务未绑定服务器）。 */
+const selectedUploadNeedsReconfigure = computed(() => {
   const option = uploadOptions.value.find(item => item.id === form.upload_task_id)
-  return option?.derived_check_dir ?? ''
+  return Boolean(option?.needs_reconfigure)
 })
-const checkResultClass = computed(() => (checkResult.value?.consistent ? 'is-ok' : 'is-warn'))
 
 function createDefaultForm(): AutomationTaskPayload {
   return {
     name: '',
     upload_task_id: null,
     openlist_task_id: null,
-    check_dir: '',
     upload_concurrency: 2,
     upload_retry_times: 3,
     openlist_mode: 'incremental'
@@ -277,8 +257,7 @@ const form = reactive<AutomationTaskPayload>(createDefaultForm())
 const formRules: FormRules = {
   name: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
   upload_task_id: [{ required: true, message: '请选择上传任务', trigger: 'change' }],
-  openlist_task_id: [{ required: true, message: '请选择 STRM 任务', trigger: 'change' }],
-  check_dir: [{ required: true, message: '请填写校验目录', trigger: 'blur' }]
+  openlist_task_id: [{ required: true, message: '请选择 STRM 任务', trigger: 'change' }]
 }
 
 async function load(): Promise<void> {
@@ -318,12 +297,10 @@ async function loadOptions(includeTaskId?: number): Promise<void> {
   const res = await automationApi.bindOptions(includeTaskId)
   uploadOptions.value = res.data.upload_tasks
   openlistOptions.value = res.data.openlist_tasks
-  remotePrefix.value = res.data.openlist_remote_prefix
 }
 
 function resetForm(): void {
   Object.assign(form, createDefaultForm())
-  checkResult.value = null
 }
 
 async function openCreate(): Promise<void> {
@@ -341,7 +318,6 @@ async function openEdit(task: AutomationTask): Promise<void> {
     name: task.name,
     upload_task_id: task.upload_task_id,
     openlist_task_id: task.openlist_task_id,
-    check_dir: task.check_dir,
     upload_concurrency: task.upload_concurrency,
     upload_retry_times: task.upload_retry_times,
     openlist_mode: task.openlist_mode
@@ -351,35 +327,6 @@ async function openEdit(task: AutomationTask): Promise<void> {
   formRef.value?.clearValidate()
 }
 
-function handleUploadTaskChange(): void {
-  const option = uploadOptions.value.find(item => item.id === form.upload_task_id)
-  if (option?.derived_check_dir) {
-    form.check_dir = option.derived_check_dir
-  }
-  checkResult.value = null
-}
-
-async function handleCheckDir(): Promise<void> {
-  if (form.upload_task_id === null) {
-    ElMessage.warning('请先选择上传任务')
-    return
-  }
-  checking.value = true
-  try {
-    const res = await automationApi.checkDir({
-      upload_task_id: form.upload_task_id,
-      check_dir: form.check_dir,
-      task_id: editingId.value ?? undefined
-    })
-    checkResult.value = res.data
-    if (res.data.check_dir) {
-      form.check_dir = res.data.check_dir
-    }
-  } finally {
-    checking.value = false
-  }
-}
-
 async function handleSave(): Promise<void> {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
@@ -387,10 +334,11 @@ async function handleSave(): Promise<void> {
   saving.value = true
   try {
     const payload: AutomationTaskPayload = { ...form, name: form.name.trim() }
-    const res = editingId.value
-      ? await automationApi.updateTask(editingId.value, payload)
-      : await automationApi.createTask(payload)
-    ;(res.data.warnings ?? []).forEach(warning => ElMessage.warning(warning))
+    if (editingId.value) {
+      await automationApi.updateTask(editingId.value, payload)
+    } else {
+      await automationApi.createTask(payload)
+    }
     ElMessage.success(editingId.value ? '任务已更新' : '任务已创建')
     drawerVisible.value = false
     await load()
@@ -458,27 +406,15 @@ onBeforeUnmount(() => {
   margin-top: var(--up-strm-space-3);
 }
 
-.check-dir-row {
-  display: flex;
-  gap: 8px;
-  width: 100%;
-
-  .el-input {
-    flex: 1;
-  }
+.form-tip {
+  margin-top: var(--up-strm-space-1);
+  color: var(--el-text-color-placeholder);
+  font-size: var(--up-strm-font-size-xs);
+  line-height: 1.5;
 }
 
-.check-result {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.check-files {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  word-break: break-all;
+.form-tip--warn {
+  color: var(--el-color-warning);
 }
 
 .option-row {

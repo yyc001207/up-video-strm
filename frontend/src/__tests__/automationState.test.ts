@@ -21,7 +21,7 @@ function input(patch: Partial<RunDetailInput> = {}): RunDetailInput {
     selected: true,
     runtime: runtime(),
     connection: 'connected',
-    round: { status: null, phase: null, roundNo: 0, pending: 0, checked: 0, missed: 0 },
+    round: { status: null, phase: null, roundNo: 0 },
     ...patch
   }
 }
@@ -47,7 +47,7 @@ describe('deriveRunDetailView', () => {
     const view = deriveRunDetailView(
       input({
         runtime: runtime({ phase: 'interval', next_round_at: '2026-11-08 10:01:05' }),
-        round: { status: 'success', phase: 'done', roundNo: 3, pending: 0, checked: 2, missed: 0 }
+        round: { status: 'success', phase: 'done', roundNo: 3 }
       })
     )
     expect(view.roundLabel).toBe('第 3 轮 · 成功')
@@ -61,7 +61,7 @@ describe('deriveRunDetailView', () => {
     const view = deriveRunDetailView(
       input({
         runtime: runtime({ phase: 'backoff', next_round_at: '2026-11-08 10:02:00' }),
-        round: { status: 'fail', phase: 'done', roundNo: 4, pending: 1, checked: 0, missed: 2 }
+        round: { status: 'fail', phase: 'done', roundNo: 4 }
       })
     )
     expect(view.taskLabel).toBe('运行中 · 失败退避中')
@@ -73,7 +73,7 @@ describe('deriveRunDetailView', () => {
 
   it('部分成功按警告色展示', () => {
     const view = deriveRunDetailView(
-      input({ round: { status: 'partial', phase: 'done', roundNo: 2, pending: 0, checked: 1, missed: 1 } })
+      input({ round: { status: 'partial', phase: 'done', roundNo: 2 } })
     )
     expect(view.roundLabel).toBe('第 2 轮 · 部分成功')
     expect(view.roundTone).toBe('warning')
@@ -81,7 +81,7 @@ describe('deriveRunDetailView', () => {
 
   it('已取消按危险色展示', () => {
     const view = deriveRunDetailView(
-      input({ round: { status: 'cancelled', phase: 'done', roundNo: 2, pending: 0, checked: 0, missed: 0 } })
+      input({ round: { status: 'cancelled', phase: 'done', roundNo: 2 } })
     )
     expect(view.roundTone).toBe('danger')
   })
@@ -91,7 +91,7 @@ describe('deriveRunDetailView', () => {
       input({
         runtime: null,
         connection: 'disconnected',
-        round: { status: 'fail', phase: 'done', roundNo: 5, pending: 1, checked: 0, missed: 1 }
+        round: { status: 'fail', phase: 'done', roundNo: 5 }
       })
     )
     expect(view.taskLabel).toBe('已停止')
@@ -128,9 +128,14 @@ describe('deriveRunDetailView', () => {
   })
 
   it('只有任务最新轮次号时显示进行中', () => {
-    const view = deriveRunDetailView(input({ round: { status: null, phase: 'waiting_openlist_check', roundNo: 0, pending: 0, checked: 0, missed: 0 } }))
+    const view = deriveRunDetailView(input({ round: { status: null, phase: 'preheating_openlist', roundNo: 0 } }))
     expect(view.roundLabel).toBe('第 3 轮 · 进行中')
-    expect(view.phaseLabel).toBe('校验 OpenList 可见性')
+    expect(view.phaseLabel).toBe('预热 OpenList 目录')
+  })
+
+  it('历史阶段 waiting_openlist_check 仍能回显文案', () => {
+    const view = deriveRunDetailView(input({ round: { status: null, phase: 'waiting_openlist_check', roundNo: 1 } }))
+    expect(view.phaseLabel).toContain('校验 OpenList 可见性')
   })
 
   it('没有下一轮时间时不显示倒计时文案', () => {

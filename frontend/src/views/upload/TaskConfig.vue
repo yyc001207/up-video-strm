@@ -8,17 +8,19 @@ import {
   type TableInstance
 } from 'element-plus'
 
+import { openlistApi } from '@/api/openlist'
 import { uploaderApi } from '@/api/uploader'
 import BulkBar from '@/components/BulkBar.vue'
+import DirTreePanel from '@/components/DirTreePanel.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
+import type { OpenListServer } from '@/types/openlist'
 import type { UploadRenameRule, UploadTask, UploadTaskCreate } from '@/types/uploader'
-
-import RemoteDirPanel from './components/RemoteDirPanel.vue'
 
 const loading = ref(false)
 const tasks = ref<UploadTask[]>([])
 const rules = ref<UploadRenameRule[]>([])
+const servers = ref<OpenListServer[]>([])
 
 // 列表筛选 / 选择 / 分页（客户端处理）
 const keyword = ref('')
@@ -36,11 +38,22 @@ function handleSelectionChange(rows: UploadTask[]): void {
 const drawerVisible = ref(false)
 const saving = ref(false)
 const editingId = ref<number | null>(null)
+/** 编辑旧任务（未绑定服务器/服务器已删除）：必须重选服务器与目录方可保存。 */
+const reconfigMode = ref(false)
 const formRef = ref<FormInstance>()
-const form = reactive<UploadTaskCreate>({
+const form = reactive<{
+  name: string
+  local_dir: string
+  remote_dir: string
+  server_id: number | null
+  season: number
+  start_episode: number
+  rename_rule_id: number | null
+}>({
   name: '',
   local_dir: '',
   remote_dir: '',
+  server_id: null,
   season: 1,
   start_episode: 1,
   rename_rule_id: null
@@ -67,17 +80,43 @@ async function pickLocalDir(): Promise<void> {
 
 const rulesOptions = computed(() => rules.value.map(rule => ({ label: rule.name, value: rule.id })))
 
+const serverOptions = computed(() =>
+  servers.value.map(server => ({ label: server.server_url, value: server.id, disabled: !server.is_active }))
+)
+
 const formRules: FormRules = {
   name: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
   local_dir: [{ required: true, message: '请输入本地目录', trigger: 'blur' }],
-  remote_dir: [{ required: true, message: '请选择云端目录', trigger: 'change' }],
+  server_id: [{ required: true, message: '请选择 OpenList 服务器', trigger: 'change' }],
+  remote_dir: [{ required: true, message: '请选择远端目录', trigger: 'change' }],
   season: [{ required: true, message: '请输入输出季数', trigger: 'change' }],
   start_episode: [{ required: true, message: '请输入源起始集号', trigger: 'change' }]
 }
 
 const remoteDialogVisible = ref(false)
 
-const drawerTitle = computed(() => (editingId.value === null ? '新建上传任务' : '编辑上传任务'))
+const drawerTitle = computed(() => {
+  if (editingId.value === null) return '新建上传任务'
+  return reconfigMode.value ? '重新配置上传任务' : '编辑上传任务'
+})
+
+/** 目录树单选：与表单的 remote_dir 双向同步。 */
+const dirSelection = computed<string[]>({
+  get: () => (form.remote_dir ? [form.remote_dir] : []),
+  set: value => {
+    form.remote_dir = value[0] ?? ''
+  }
+})
+
+/** 切换服务器后必须重选目录（目录路径属于具体服务器）。 */
+watch(
+  () => form.server_id,
+  (next, prev) => {
+    if (prev !== null && next !== prev) {
+      form.remote_dir = ''
+    }
+  }
+)
 
 /** 名称关键字过滤（不区分大小写的包含匹配）。 */
 const filteredTasks = computed(() => {
@@ -118,24 +157,34 @@ function resetSelection(): void {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const [taskRes, ruleRes] = await Promise.all([
+    const [taskRes, ruleRes, serverRes] = await Promise.all([
       uploaderApi.listTasks(),
-      uploaderApi.listRenameRules()
+      uploaderApi.listRenameRules(),
+      openlistApi.listServers()
     ])
     tasks.value = taskRes.data
     rules.value = ruleRes.data
+    servers.value = serverRes.data.list
   } finally {
     loading.value = false
   }
+}
+
+/** 只有一个启用服务器时默认选中（多服务器时必须手动选）。 */
+function defaultServerId(): number | null {
+  const active = servers.value.filter(server => server.is_active)
+  return active.length === 1 ? active[0].id : null
 }
 
 function resetForm(): void {
   form.name = ''
   form.local_dir = ''
   form.remote_dir = ''
+  form.server_id = defaultServerId()
   form.season = 1
   form.start_episode = 1
   form.rename_rule_id = null
+  reconfigMode.value = false
   formRef.value?.clearValidate()
 }
 
@@ -149,10 +198,19 @@ function openEdit(task: UploadTask): void {
   editingId.value = task.id
   form.name = task.name
   form.local_dir = task.local_dir
-  form.remote_dir = task.remote_dir
   form.season = task.season
   form.start_episode = task.start_episode
   form.rename_rule_id = task.rename_rule_id
+  reconfigMode.value = task.needs_reconfigure
+  if (task.needs_reconfigure) {
+    // 旧任务：服务器与目录必须重新选择，不能沿用 123 云盘时期的路径
+    form.server_id = defaultServerId()
+    form.remote_dir = ''
+    ElMessage.warning('该任务为旧配置，请重新选择 OpenList 服务器与目录后再保存')
+  } else {
+    form.server_id = task.server_id
+    form.remote_dir = task.remote_dir
+  }
   formRef.value?.clearValidate()
   drawerVisible.value = true
 }
@@ -168,6 +226,7 @@ async function handleSave(): Promise<void> {
       name: form.name.trim(),
       local_dir: form.local_dir.trim(),
       remote_dir: form.remote_dir,
+      server_id: form.server_id,
       season: form.season,
       start_episode: form.start_episode,
       rename_rule_id: form.rename_rule_id ?? null
@@ -189,7 +248,7 @@ async function handleSave(): Promise<void> {
 async function handleDelete(task: UploadTask): Promise<void> {
   const confirmed = await confirmDanger({
     title: '删除上传任务',
-    message: `将删除上传任务「${task.name}」及其配置（不影响云端已上传文件），该操作不可恢复。`,
+    message: `将删除上传任务「${task.name}」及其配置（不影响已上传到 OpenList 的文件），该操作不可恢复。`,
     confirmText: '删除'
   })
   if (!confirmed) return
@@ -220,18 +279,19 @@ async function handleBatchDelete(): Promise<void> {
   }
 }
 
-function handleRemoteSelect(path: string): void {
+function handleDirPick(path: string): void {
   form.remote_dir = path
   remoteDialogVisible.value = false
 }
 
 const remoteTip = computed(() => {
-  if (!form.remote_dir) {
-    return '尚未选择云端目录；测试与联调请使用 /test 目录'
+  if (!form.server_id) {
+    return '请先选择 OpenList 服务器，再选择远端目录'
   }
-  return form.remote_dir === '/test' || form.remote_dir.startsWith('/test/')
-    ? '将以 /test 目录进行联调'
-    : '注意：测试与联调只应使用 /test 目录'
+  if (!form.remote_dir) {
+    return '本地子目录结构会在远端原样保留（如 本地/S01/ → 目标目录/S01/）'
+  }
+  return `远端路径 = ${form.remote_dir}/<本地子目录>/<重命名后的文件名>`
 })
 
 onMounted(() => void load())
@@ -269,11 +329,27 @@ onMounted(() => void load())
           <el-table-column type="selection" width="48" />
           <el-table-column label="任务" min-width="260">
             <template #default="{ row }">
-              <div class="cell-primary">{{ row.name }}</div>
+              <div class="cell-primary">
+                {{ row.name }}
+                <el-tag
+                  v-if="row.needs_reconfigure"
+                  size="small"
+                  type="warning"
+                  effect="plain"
+                  class="task-tag"
+                >
+                  待重新配置
+                </el-tag>
+              </div>
               <div class="cell-secondary" :title="row.local_dir">{{ row.local_dir }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="云端目录" prop="remote_dir" min-width="160" show-overflow-tooltip />
+          <el-table-column label="服务器" min-width="180" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.server_name || '未绑定（待重新配置）' }}
+            </template>
+          </el-table-column>
+          <el-table-column label="远端目录" prop="remote_dir" min-width="180" show-overflow-tooltip />
           <el-table-column label="季数" width="80" align="right">
             <template #default="{ row }">S{{ String(row.season).padStart(2, '0') }}</template>
           </el-table-column>
@@ -308,6 +384,15 @@ onMounted(() => void load())
     </el-card>
 
     <el-drawer v-model="drawerVisible" :title="drawerTitle" size="520px">
+      <el-alert
+        v-if="reconfigMode"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="reconfig-alert"
+        title="该任务为旧配置"
+        description="旧任务是 123 云盘时期的配置，必须重新选择 OpenList 服务器与目标目录，否则无法执行。"
+      />
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
         <el-form-item label="任务名称" prop="name">
           <el-input v-model="form.name" placeholder="例如：某剧 第二季" maxlength="64" />
@@ -318,10 +403,34 @@ onMounted(() => void load())
             <el-button :icon="FolderOpened" @click="pickLocalDir">浏览</el-button>
           </div>
         </el-form-item>
-        <el-form-item label="云端目录" prop="remote_dir">
+        <el-form-item label="OpenList 服务器" prop="server_id">
+          <el-select
+            v-model="form.server_id"
+            placeholder="选择服务器（单服务器默认选中）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="option in serverOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+              :disabled="option.disabled"
+            />
+          </el-select>
+          <div v-if="servers.length === 0" class="form-tip">
+            尚未配置 OpenList 服务器，请先在「全局配置」中新增服务器
+          </div>
+        </el-form-item>
+        <el-form-item label="远端目录" prop="remote_dir">
           <div class="remote-picker">
-            <el-input v-model="form.remote_dir" readonly placeholder="点击「浏览」选择云端目录" />
-            <el-button :icon="FolderOpened" @click="remoteDialogVisible = true">浏览</el-button>
+            <el-input v-model="form.remote_dir" readonly placeholder="点击「浏览」选择远端目录" />
+            <el-button
+              :icon="FolderOpened"
+              :disabled="!form.server_id"
+              @click="remoteDialogVisible = true"
+            >
+              浏览
+            </el-button>
           </div>
           <div v-if="remoteTip" class="form-tip">{{ remoteTip }}</div>
         </el-form-item>
@@ -364,8 +473,14 @@ onMounted(() => void load())
       </template>
     </el-drawer>
 
-    <el-dialog v-model="remoteDialogVisible" title="选择云端目录" width="640px" append-to-body>
-      <RemoteDirPanel @select="handleRemoteSelect" />
+    <el-dialog v-model="remoteDialogVisible" title="选择远端目录" width="640px" append-to-body>
+      <DirTreePanel
+        v-model="dirSelection"
+        :server-id="form.server_id"
+        parent-dir="/"
+        single
+        @pick="handleDirPick"
+      />
     </el-dialog>
   </div>
 </template>
@@ -394,6 +509,14 @@ onMounted(() => void load())
   // 工具栏布局见 styles/global.scss 的 .toolbar 原语
   .toolbar__keyword {
     width: 220px;
+  }
+
+  .task-tag {
+    margin-left: var(--up-strm-space-2);
+  }
+
+  .reconfig-alert {
+    margin-bottom: var(--up-strm-space-3);
   }
 
   .cell-main {

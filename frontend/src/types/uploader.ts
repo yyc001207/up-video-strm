@@ -1,27 +1,4 @@
-/** 云盘上传（123 云盘）相关类型。 */
-
-/** 123 云盘开放平台凭据与 Token 状态。 */
-export interface UploadPlatformConfig {
-  client_id: string
-  /** 是否已保存 Client Secret（只回显脱敏值，不返回明文）。 */
-  has_secret: boolean
-  /** 脱敏后的密钥，如 `****3456`。 */
-  secret_masked: string
-  token_status: 'none' | 'valid' | 'expired'
-  token_expires_at: string | null
-  updated_time: string | null
-}
-
-export interface UploadPlatformConfigUpdate {
-  client_id?: string
-  /** 留空表示保持原密钥不变。 */
-  client_secret?: string
-}
-
-export interface UploadTestConnectionRequest {
-  client_id?: string
-  client_secret?: string
-}
+/** 上传管理类型：上传目标是 OpenList（`fs/put`），本地目录结构原样保留。 */
 
 /** 命名规则：`{season}`/`{episode}`/`{ext}` 模板；可附带自定义集数提取正则。 */
 export interface UploadRenameRule {
@@ -64,8 +41,14 @@ export interface UploadTask {
   id: number
   name: string
   local_dir: string
-  /** 云端目录绝对路径，如 `/test`。 */
+  /** OpenList 远端目录绝对路径（以 `/` 开头，无尾斜杠），如 `/media/Show`。 */
   remote_dir: string
+  /** 绑定的 OpenList 服务器 ID；`null` 表示旧任务待重新配置。 */
+  server_id: number | null
+  /** 服务器展示信息（后端返回 URL）。 */
+  server_name: string | null
+  /** 派生标记：未绑定服务器或服务器已删除，执行前必须重选服务器与目录。 */
+  needs_reconfigure: boolean
   season: number
   start_episode: number
   rename_rule_id: number | null
@@ -78,25 +61,14 @@ export interface UploadTaskCreate {
   name: string
   local_dir: string
   remote_dir: string
+  /** 留空且仅有一个启用服务器时自动绑定。 */
+  server_id?: number | null
   season: number
   start_episode: number
   rename_rule_id?: number | null
 }
 
 export type UploadTaskUpdate = Partial<UploadTaskCreate>
-
-/** 123 云盘目录项。 */
-export interface UploadRemoteDirItem {
-  file_id: number
-  file_name: string
-  is_dir: boolean
-}
-
-export interface UploadRemoteDirList {
-  parent_id: number
-  path: string
-  items: UploadRemoteDirItem[]
-}
 
 // ---------------------------------------------------------------------------
 // 执行与文件明细
@@ -115,6 +87,8 @@ export interface UploadExecution {
   task_name: string
   local_dir: string
   remote_dir: string
+  /** 执行时服务器快照（旧执行为 null）。 */
+  server_id: number | null
   season: number
   start_episode: number
   rename_rule_id: number | null
@@ -165,6 +139,10 @@ export interface UploadFileRecord {
   execution_id: number
   local_path: string
   remote_name: string
+  /** 相对本地根目录的子目录（根层为 `''`）。 */
+  relative_dir: string
+  /** 远端完整路径（PUT 前写入，成功/跳过/失败都保留）。 */
+  remote_path: string | null
   size: number
   md5: string
   status: 'pending' | 'uploading' | 'success' | 'skipped' | 'failed'
@@ -191,6 +169,7 @@ export interface UploadWsProgressData {
   failed: number
   bytesUploaded: number
   current?: string
+  currentDir?: string
 }
 
 export interface UploadWsProgressFrame {

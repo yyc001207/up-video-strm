@@ -14,7 +14,6 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import {
   Close,
-  Delete,
   Refresh,
   RefreshLeft,
   Search,
@@ -38,21 +37,13 @@ const POLL_INTERVAL_MS = 5000
 
 /** 执行参数缺省值（与后端 AutomationTask 默认值一致）。 */
 const DEFAULT_RUN_PARAMS = {
-  wait_interval_seconds: 15,
-  openlist_wait_timeout: 600,
   idle_wait_timeout: 600,
   stage_timeout: 3600,
   interval_seconds: 60
 }
 
 /** 执行参数与任务字段的映射，选中任务时同步展示任务当前配置。 */
-const RUN_PARAM_FIELDS = [
-  'wait_interval_seconds',
-  'openlist_wait_timeout',
-  'idle_wait_timeout',
-  'stage_timeout',
-  'interval_seconds'
-] as const
+const RUN_PARAM_FIELDS = ['idle_wait_timeout', 'stage_timeout', 'interval_seconds'] as const
 
 const router = useRouter()
 
@@ -73,8 +64,6 @@ const allActiveSelected = computed(
 const selectedTaskIds = ref<number[]>([])
 const keyword = ref('')
 /** 执行参数：默认取后端默认值；选中任务后同步为该任务当前配置，可修改（写回任务并持续生效）。 */
-const waitIntervalSeconds = ref<number | undefined>(DEFAULT_RUN_PARAMS.wait_interval_seconds)
-const openlistWaitTimeout = ref<number | undefined>(DEFAULT_RUN_PARAMS.openlist_wait_timeout)
 const idleWaitTimeout = ref<number | undefined>(DEFAULT_RUN_PARAMS.idle_wait_timeout)
 const stageTimeout = ref<number | undefined>(DEFAULT_RUN_PARAMS.stage_timeout)
 const intervalSeconds = ref<number | undefined>(DEFAULT_RUN_PARAMS.interval_seconds)
@@ -95,7 +84,6 @@ const filteredTasks = computed(() => {
   return tasks.value.filter(task => {
     return (
       task.name.toLowerCase().includes(kw) ||
-      (task.check_dir || '').toLowerCase().includes(kw) ||
       (task.upload_task_name || '').toLowerCase().includes(kw) ||
       (task.openlist_task_name || '').toLowerCase().includes(kw)
     )
@@ -107,10 +95,6 @@ const selectedTasks = computed(() =>
 )
 const canStart = computed(
   () => selectedTaskIds.value.length > 0 && !starting.value
-)
-/** 已选任务的待校验文件总数（仅展示，便于决定是否优先补偿）。 */
-const pendingTotal = computed(() =>
-  selectedTasks.value.reduce((sum, task) => sum + (task.pending_file_count ?? 0), 0)
 )
 
 /** 全选仅作用于当前筛选结果里可选的任务：运行中的任务不可重复选择。 */
@@ -187,8 +171,6 @@ function removeSelected(taskId: number): void {
 
 function buildPayload(): AutomationStartPayload {
   const payload: AutomationStartPayload = {}
-  if (waitIntervalSeconds.value !== undefined) payload.wait_interval_seconds = waitIntervalSeconds.value
-  if (openlistWaitTimeout.value !== undefined) payload.openlist_wait_timeout = openlistWaitTimeout.value
   if (idleWaitTimeout.value !== undefined) payload.idle_wait_timeout = idleWaitTimeout.value
   if (stageTimeout.value !== undefined) payload.stage_timeout = stageTimeout.value
   if (intervalSeconds.value !== undefined) payload.interval_seconds = intervalSeconds.value
@@ -199,8 +181,6 @@ function buildPayload(): AutomationStartPayload {
 function syncRunParams(): void {
   const list = selectedTasks.value
   if (list.length === 0) {
-    waitIntervalSeconds.value = DEFAULT_RUN_PARAMS.wait_interval_seconds
-    openlistWaitTimeout.value = DEFAULT_RUN_PARAMS.openlist_wait_timeout
     idleWaitTimeout.value = DEFAULT_RUN_PARAMS.idle_wait_timeout
     stageTimeout.value = DEFAULT_RUN_PARAMS.stage_timeout
     intervalSeconds.value = DEFAULT_RUN_PARAMS.interval_seconds
@@ -211,8 +191,6 @@ function syncRunParams(): void {
     const first = list[0]?.[field]
     return list.every(task => task[field] === first) ? first : undefined
   }
-  waitIntervalSeconds.value = common('wait_interval_seconds')
-  openlistWaitTimeout.value = common('openlist_wait_timeout')
   idleWaitTimeout.value = common('idle_wait_timeout')
   stageTimeout.value = common('stage_timeout')
   intervalSeconds.value = common('interval_seconds')
@@ -462,38 +440,6 @@ async function handleResetFingerprint(): Promise<void> {
   }
 }
 
-/** 清空待校验：清空选中任务的待校验文件列表。 */
-async function handleClearPending(): Promise<void> {
-  const targets = selectedTasks.value.filter(task => task.pending_file_count > 0)
-  if (targets.length === 0) {
-    ElMessage.info('所选任务当前没有待校验文件')
-    return
-  }
-  if (maintaining.value) return
-  const count = targets.reduce((sum, task) => sum + task.pending_file_count, 0)
-  try {
-    await ElMessageBox.confirm(
-      `确认清空 ${targets.length} 个任务的 ${count} 个待校验文件？清空后不再校验这些文件。`,
-      '清空待校验',
-      { type: 'warning' }
-    )
-  } catch {
-    return
-  }
-  maintaining.value = true
-  try {
-    for (const task of targets) {
-      await automationRunApi.clearPending(task.id)
-    }
-    ElMessage.success('已清空待校验文件')
-    await loadTasks(true)
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    maintaining.value = false
-  }
-}
-
 function goTaskConfig(): void {
   void router.push(ROUTE_TASKS)
 }
@@ -582,10 +528,11 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="task-row__info">
                   <span class="task-row__name">{{ task.name }}</span>
-                  <span class="task-row__path" :title="task.check_dir">{{ task.check_dir }}</span>
+                  <span class="task-row__path" :title="task.upload_task_name">
+                    {{ task.upload_task_name || '未命名上传任务' }} → {{ task.openlist_task_name || '未命名 STRM 任务' }}
+                  </span>
                 </span>
                 <span class="task-row__meta">
-                  <span class="task-row__count">待校验 {{ task.pending_file_count }}</span>
                   <el-tag v-if="isRunning(task)" type="success" size="small" effect="light">
                     {{ phaseText(task.id) }}
                   </el-tag>
@@ -605,14 +552,6 @@ onBeforeUnmount(() => {
                   @click="handleResetFingerprint"
                 >
                   重置指纹
-                </el-button>
-                <el-button
-                  link
-                  :icon="Delete"
-                  :disabled="selectedTaskIds.length === 0 || maintaining"
-                  @click="handleClearPending"
-                >
-                  清空待校验
                 </el-button>
                 <el-button
                   link
@@ -638,30 +577,6 @@ onBeforeUnmount(() => {
           </header>
 
           <div class="exec-panel__body">
-            <div class="param-block">
-              <span class="param-block__label">可见性轮询间隔（秒）</span>
-              <el-input-number
-                v-model="waitIntervalSeconds"
-                :min="5"
-                :max="120"
-                :disabled="starting"
-                :placeholder="paramPlaceholder"
-                controls-position="right"
-              />
-            </div>
-
-            <div class="param-block">
-              <span class="param-block__label">可见性等待超时（秒）</span>
-              <el-input-number
-                v-model="openlistWaitTimeout"
-                :min="60"
-                :max="3600"
-                :disabled="starting"
-                :placeholder="paramPlaceholder"
-                controls-position="right"
-              />
-            </div>
-
             <div class="param-block">
               <span class="param-block__label">空闲等待超时（秒）</span>
               <el-input-number
@@ -725,7 +640,9 @@ onBeforeUnmount(() => {
               <div v-for="task in selectedTasks" :key="task.id" class="selected-row">
                 <span class="selected-row__info">
                   <span class="selected-row__name">{{ task.name }}</span>
-                  <span class="selected-row__path" :title="task.check_dir">{{ task.check_dir }}</span>
+                  <span class="selected-row__path" :title="task.upload_task_name">
+                    {{ task.upload_task_name }} → {{ task.openlist_task_name }}
+                  </span>
                 </span>
                 <el-button
                   link
@@ -737,9 +654,8 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div class="selected-summary" title="待校验为空表示本次没有上次未校验成功的文件">
-              已选 <strong class="selected-summary__num">{{ selectedTaskIds.length }}</strong> 个任务 ·
-              待校验 <strong class="selected-summary__num">{{ pendingTotal }}</strong> 个文件
+            <div class="selected-summary">
+              已选 <strong class="selected-summary__num">{{ selectedTaskIds.length }}</strong> 个任务
             </div>
 
             <div class="selected-actions">

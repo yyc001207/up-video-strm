@@ -1,4 +1,4 @@
-/** 云盘上传接口封装：123 云盘凭据、命名规则、上传任务、执行与运行详情。 */
+/** 上传管理接口封装：命名规则、上传任务（绑定 OpenList 服务器与目录）、执行与运行详情。 */
 
 import request from './index'
 import type { Res } from '@/types/openlist'
@@ -8,9 +8,6 @@ import type {
   UploadExecutionStatus,
   UploadFileRecord,
   UploadHistorySummaryItem,
-  UploadPlatformConfig,
-  UploadPlatformConfigUpdate,
-  UploadRemoteDirList,
   UploadRenamePreviewRequest,
   UploadRenamePreviewResponse,
   UploadRenameRule,
@@ -18,18 +15,10 @@ import type {
   UploadRenameRuleUpdate,
   UploadTask,
   UploadTaskCreate,
-  UploadTaskUpdate,
-  UploadTestConnectionRequest
+  UploadTaskUpdate
 } from '@/types/uploader'
 
 export const uploaderApi = {
-  getConfig: () => request.get<unknown, Res<UploadPlatformConfig>>('/upload/config'),
-  updateConfig: (data: UploadPlatformConfigUpdate) =>
-    request.put<unknown, Res<UploadPlatformConfig>>('/upload/config', data),
-  clearConfig: () => request.delete<unknown, Res<UploadPlatformConfig>>('/upload/config'),
-  testConnection: (data: UploadTestConnectionRequest, config?: { silent?: boolean }) =>
-    request.post<unknown, Res<{ message: string }>>('/upload/config/test-connection', data, config),
-
   listRenameRules: () => request.get<unknown, Res<UploadRenameRule[]>>('/upload/rules'),
   createRenameRule: (data: UploadRenameRuleCreate) =>
     request.post<unknown, Res<UploadRenameRule>>('/upload/rules', data),
@@ -48,9 +37,6 @@ export const uploaderApi = {
   deleteTask: (id: number) => request.delete<unknown, Res<null>>(`/upload/tasks/${id}`),
   batchDeleteTasks: (ids: number[]) =>
     request.post<unknown, Res<{ deleted: number }>>('/upload/tasks/batch-delete', { ids }),
-
-  listRemoteDirs: (params: { parent_id?: number; path?: string }) =>
-    request.get<unknown, Res<UploadRemoteDirList>>('/upload/remote/dirs', { params }),
 
   createExecution: (data: {
     task_id: number

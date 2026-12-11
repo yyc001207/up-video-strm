@@ -1,4 +1,4 @@
-/** 自动追更接口封装（模块 C：任务 CRUD / 绑定选项 / 校验目录检测）。 */
+/** 自动追更接口封装（模块 C：任务 CRUD / 绑定选项 / 执行与运行历史）。 */
 
 import request from './index'
 import type { Res } from '@/types/openlist'
@@ -6,7 +6,6 @@ import type {
   AutomationActiveTask,
   AutomationBatchStartItem,
   AutomationBindOptions,
-  AutomationCheckDirResult,
   AutomationRun,
   AutomationRunLogResult,
   AutomationStartPayload,
@@ -29,9 +28,7 @@ export const automationApi = {
   bindOptions: (includeTaskId?: number) =>
     request.get<unknown, Res<AutomationBindOptions>>('/automation/bind-options', {
       params: includeTaskId ? { include_task_id: includeTaskId } : undefined
-    }),
-  checkDir: (data: { upload_task_id: number; check_dir: string; task_id?: number }) =>
-    request.post<unknown, Res<AutomationCheckDirResult>>('/automation/tasks/check-dir', data)
+    })
 }
 
 // ---------- 开始执行 / 运行历史（阶段③） ----------
@@ -48,10 +45,6 @@ export const automationRunApi = {
   active: () => request.get<unknown, Res<AutomationActiveTask[]>>('/automation/active'),
   resetFingerprint: (id: number) =>
     request.post<unknown, Res<AutomationTask>>(`/automation/tasks/${id}/reset-fingerprint`),
-  clearPending: (id: number, remoteNames?: string[]) =>
-    request.post<unknown, Res<AutomationTask>>(`/automation/tasks/${id}/pending/clear`, {
-      remote_names: remoteNames
-    }),
   listRuns: (params: {
     task_id?: number
     status?: string
@@ -64,6 +57,5 @@ export const automationRunApi = {
   runLogs: (id: number, offset = 0, limit = 200) =>
     request.get<unknown, Res<AutomationRunLogResult>>(`/automation/runs/${id}/logs`, {
       params: { offset, limit }
-    }),
-  retryFailed: (id: number) => request.post<unknown, Res<AutomationTask>>(`/automation/runs/${id}/retry-failed`)
+    })
 }

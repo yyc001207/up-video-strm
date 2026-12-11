@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { FolderOpened } from '@element-plus/icons-vue'
 
@@ -7,17 +7,30 @@ import { openlistApi } from '@/api/openlist'
 import type { ServerDirItem } from '@/types/openlist'
 
 /**
- * 目录选择面板：el-tree 懒加载逐层下钻 + 本地模糊搜索 + 缓存刷新。
+ * 目录选择面板（STRM 任务与上传任务共用）：el-tree 懒加载逐层下钻 + 本地模糊搜索 + 缓存刷新。
  * - 搜索只匹配已加载（已缓存）的目录，不请求服务器
- * - 通过 v-model 双向绑定勾选的目录路径数组（任意层级可单独勾选）
+ * - 多选（默认）：v-model 绑定勾选的目录路径数组，任意层级可单独勾选
+ * - 单选（`single`）：隐藏复选框，点击目录即选中并抛出 `pick` 事件（上传任务选目标目录用）
  */
 
 const props = defineProps<{
   serverId: number | null
   parentDir: string
+  /** 单选模式：只允许一个目录，点击即选中并抛 `pick`。 */
+  single?: boolean
 }>()
 
+const emit = defineEmits<{ pick: [path: string] }>()
+
 const selected = defineModel<string[]>({ default: () => [] })
+
+/** 单选模式下的选定目录（空串表示未选）。 */
+const singlePath = computed(() => selected.value[0] ?? '')
+
+function applySingle(path: string): void {
+  selected.value = [path]
+  emit('pick', path)
+}
 
 const treeKey = ref(0)
 const treeRef = ref<{ getCheckedNodes(leafOnly?: boolean): Array<{ path: string }>; setChecked(key: string, checked: boolean): void } | null>(null)
@@ -101,7 +114,14 @@ async function loadTreeNode(node: { level: number; data?: DirTreeNode }, resolve
 }
 
 function handleTreeCheck() {
+  if (props.single) return
   selected.value = (treeRef.value?.getCheckedNodes(false) ?? []).map(n => n.path)
+}
+
+/** 树节点点击：单选模式下点击目录名即选中。 */
+function handleNodeClick(node: { path: string }) {
+  if (!props.single || !node?.path) return
+  applySingle(node.path)
 }
 
 function removeSelected(path: string) {
@@ -130,7 +150,9 @@ function handleSearchInput() {
 }
 
 function pickSearchResult(item: { name: string; path: string }) {
-  if (!selected.value.includes(item.path)) {
+  if (props.single) {
+    applySingle(item.path)
+  } else if (!selected.value.includes(item.path)) {
     selected.value = [...selected.value, item.path]
   }
   searchKeyword.value = ''
@@ -166,6 +188,10 @@ async function browseBack() {
 
 /** 浏览模式中选择：加入已选（保留浏览位置，可继续多选）。 */
 function pickBrowseItem(item: { name: string; path: string }) {
+  if (props.single) {
+    applySingle(item.path)
+    return
+  }
   if (!selected.value.includes(item.path)) {
     selected.value = [...selected.value, item.path]
   }
@@ -251,16 +277,18 @@ async function handleRefresh() {
         :load="loadTreeNode"
         :props="{ label: 'name', children: 'children', isLeaf: 'isLeaf' }"
         node-key="path"
-        show-checkbox
+        :show-checkbox="!single"
         check-strictly
         highlight-current
+        :current-node-key="single ? singlePath : undefined"
         class="dir-tree-panel__tree"
         @check="handleTreeCheck"
+        @node-click="handleNodeClick"
       />
       <el-empty v-else description="请先选择父级目录" :image-size="60" />
     </div>
 
-    <div v-if="selected.length" class="dir-tree-panel__selected">
+    <div v-if="!single && selected.length" class="dir-tree-panel__selected">
       <el-tag
         v-for="path in selected"
         :key="path"

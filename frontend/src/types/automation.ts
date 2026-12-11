@@ -1,4 +1,6 @@
-/** 自动追更（模块 C）类型定义：任务、绑定选项与目录检测。 */
+/** 自动追更（模块 C）类型定义：任务、绑定选项与运行记录。
+ *
+ * v5.0.0 起取消「校验目录」与「OpenList 可见性等待」：B 上传完成后预热目标目录再触发 A。 */
 
 export type AutomationOpenListMode = 'incremental' | 'full' | 'strm_only'
 
@@ -10,16 +12,12 @@ export interface AutomationTask {
   upload_task_name: string
   openlist_task_id: number
   openlist_task_name: string
-  check_dir: string
   upload_concurrency: number
   upload_retry_times: number
   openlist_mode: AutomationOpenListMode
-  wait_interval_seconds: number
-  openlist_wait_timeout: number
   idle_wait_timeout: number
   stage_timeout: number
   interval_seconds: number
-  pending_file_count: number
   last_round_no: number
   consecutive_failures: number
   scan_time: string | null
@@ -33,22 +31,20 @@ export interface AutomationTaskPayload {
   name: string
   upload_task_id: number | null
   openlist_task_id: number | null
-  check_dir: string
   upload_concurrency: number
   upload_retry_times: number
   openlist_mode: AutomationOpenListMode
 }
 
-/** 保存结果附带提示（如校验目录当前不可访问）。 */
-export interface AutomationTaskSaveResult extends AutomationTask {
-  warnings?: string[]
-}
+export type AutomationTaskSaveResult = AutomationTask
 
 export interface AutomationUploadTaskOption {
   id: number
   name: string
   remote_dir: string
-  derived_check_dir: string
+  server_id: number | null
+  /** 上传任务待重配（未绑定服务器）时为 true，需先在上传页重选服务器与目录。 */
+  needs_reconfigure: boolean
   bound_by: string | null
 }
 
@@ -57,24 +53,13 @@ export interface AutomationOpenListTaskOption {
   name: string
   process_path: string
   output_dir: string
+  server_id: number | null
   bound_by: string | null
 }
 
 export interface AutomationBindOptions {
-  openlist_remote_prefix: string
   upload_tasks: AutomationUploadTaskOption[]
   openlist_tasks: AutomationOpenListTaskOption[]
-}
-
-export interface AutomationCheckDirResult {
-  check_dir: string
-  expected_check_dir: string
-  consistent: boolean
-  reachable: boolean
-  file_count: number
-  files: string[]
-  error: string | null
-  message: string
 }
 
 // ---------- 开始执行 / 运行历史 / 运行详情（阶段③） ----------
@@ -137,8 +122,6 @@ export interface AutomationActiveTask {
 
 /** 开始执行页的执行参数：写入所选任务并持续生效，留空沿用任务当前值。 */
 export interface AutomationStartPayload {
-  wait_interval_seconds?: number
-  openlist_wait_timeout?: number
   idle_wait_timeout?: number
   stage_timeout?: number
   interval_seconds?: number
@@ -171,9 +154,6 @@ export type AutomationWsFrame =
       run_id?: number
       round_no?: number
       phase?: string
-      pending?: number
-      checked?: number
-      missed?: number
       error_code?: string | null
       error_message?: string | null
       replay?: boolean

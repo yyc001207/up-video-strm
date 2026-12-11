@@ -79,12 +79,14 @@ API 路由（backend/app/api/*.py）── 只做参数校验与调用
 | `A_FAILED` | STRM 引擎 | STRM 生成异常 |
 | `A_CANCELLED` | STRM 引擎 / 自动化 | 用户取消 |
 | `B_SCAN_ERROR` | 上传引擎 | 扫描 / 重命名失败，没有可上传文件 |
-| `B_CLOUD_ERROR` | 上传引擎 | 云盘读取或上传接口错误 |
+| `B_OPENLIST_ERROR` | 上传引擎 / 自动化 | OpenList 目录读取、建目录、`fs/put`、预热失败（原名 `B_CLOUD_ERROR`） |
+| `B_STORAGE_READONLY` | 上传引擎 | 存储不支持上传（HTTP 405 / 只读文案） |
+| `UPLOAD_TASK_RECONFIG_REQUIRED` | 上传引擎 | 旧任务未绑定 OpenList 服务器/目录，执行前必须重配 |
 | `B_NO_PROGRESS` | 上传引擎 | 全部文件上传失败，本轮无任何进展 |
 | `B_CANCELLED` | 上传引擎 / 自动化 | 用户取消上传 |
 | `IDLE_TIMEOUT` | 自动化 | 等待 A/B 空闲超时 |
-| `OPENLIST_TIMEOUT` | 自动化 | 等待文件在 OpenList 可见超时 |
-| `CHECK_DIR_INVALID` | 自动化 | 校验目录不可访问（配置错误，致命） |
+| `MAPPING_INVALID` | 自动化 | 上传任务与 STRM 任务不同服务器，或上传目录不在扫描路径下（致命） |
+| `OPENLIST_TIMEOUT` / `CHECK_DIR_INVALID` | （历史） | v5.0.0 前写入的错误码，仅做只读兼容展示 |
 | `STAGE_TIMEOUT` | 自动化 | B/A 单阶段执行超时 |
 | `CONFIG_INVALID` | 自动化 | 绑定任务 / 配置与任务配置不一致（致命） |
 | `INTERNAL_ERROR` | 各引擎 | 未预期异常 |
@@ -230,7 +232,7 @@ asyncio.create_task(run_generation(...))
 
 ### 3.2 数据对象
 
-- `upload_platform_config`：123 云盘 Client ID / Secret（Secret 用 DPAPI 加密存储）。
+- （v5.0.0 已删除）`upload_platform_config`：原 123 云盘 Client ID / Secret 与缓存 Token，升级时 `DROP TABLE`。
 - `upload_rename_rule`：命名规则（模板、可选自定义集数正则）。
 - `upload_task`：`local_dir`、`remote_dir`、`season`、`start_episode`、`rename_rule_id`。
 - `upload_execution`：执行参数快照（冲突策略、并发、重试、试运行）、统计、错误码、触发来源。
@@ -263,12 +265,14 @@ POST /api/uploader/executions/start
    ├─ 校验 + 闸门 registry.try_register(UPLOAD, execution_id, task_id)
    ▼
 run_upload → _run_pipeline：
-   ① 扫描       scan_files(local_dir, 全局视频格式)
+   ① 扫描       scan_files(local_dir, 全局视频格式)，保留 relative_dir（本地子目录结构）
    ② 过滤       跳过下载中/临时文件（.!qB / .part / .crdownload 等），日志提示忽略数
    ③ 重命名     plan_rename（季数 / 起始集号 / 模板 / episode_pattern）→ 生成远端名
-   ④ 清单       视频 + 字幕配对结果写入 upload_file_record（pending / ready）
-   ⑤ 查重       读云端目标目录 → 按冲突策略决定 上传 / 跳过 / 覆盖 / 追加后缀
-   ⑥ 上传       按 concurrency 并发，单文件失败重试 retry_times 次
+   ④ 清单       视频 + 字幕配对结果写入 upload_file_record（pending / ready），
+                同时算出 remote_path = remote_dir + relative_dir + 远端名
+   ⑤ 查重       按远端目录分组，每目录一次 fs/list(per_page=0)；按冲突策略决定
+                上传 / 跳过 / 覆盖 / 追加后缀（同批同目录重名一律追加序号）
+   ⑥ 上传       fs/mkdir 建目录后逐文件 fs/put，按 concurrency 并发，失败重试 retry_times 次
    ▼
 汇总写回执行记录 + 逐文件状态更新 + WS status
 ```
@@ -301,17 +305,20 @@ run_upload → _run_pipeline：
 ### 3.7 上传实现与冲突策略
 
 - 冲突策略：
-  - `skip`：云端已有同名 → `skipped`；
-  - `overwrite`：`duplicate=2` 上传新版本，成功后按旧 `fileId` 幂等删除；
-  - `suffix`：同名生成 `xxx_1.mp4`、`xxx_2.mp4`（同批内不重复）。
-- 单文件上传：先按 MD5 调 `create_file`（秒传 / 分片），需要异步结果时轮询 `upload_async_result` 取 `fileID`（最多约 60 秒）。
+  - `skip`：远端已有同名 → `skipped`，不上传；
+  - `overwrite`：先 `fs/remove` 远端同名文件再上传（删除失败则该文件失败，不继续传）；
+  - `suffix`：同名生成 `xxx_1.mp4`、`xxx_2.mp4`（避开远端已有名与本批已用名，上限 1000 次）。
+- 同批同目录重名：即使策略是 `skip` / `overwrite` 也追加序号，避免相互覆盖；比较统一用 `casefold()`。
+- 单文件上传：`PUT /api/fs/put`，Header 带 URL 编码的 `File-Path`、`Content-Length`（必填）与 `Content-Type`，
+  用同步客户端 + 带 `fileno()` 的读取器，**不产生 chunked**；单次总超时 `min(7200, max(600, size/51200))` 秒。
+- 重试：401/403 不重试；404 重建目录后重试 1 次；405 或只读存储 → `B_STORAGE_READONLY`；429/5xx/网络错误退避重试，最多 `retry_times + 1` 次。
+- 建目录：`build_dir_chain()` 自上而下串行创建，已存在用 `fs/list` 复核；建目录失败只影响该目录下文件。
 - 并发：执行级 `concurrency`（1–8）控制同时上传文件数；全局上传执行并发由信号量控制（默认 2）。
-- 重试：单文件最多 `retry_times + 1` 次；失败不阻塞其他文件。
-- 取消：轮询 `TaskStatusManager`（键 `str(execution_id)`）；取消后未上传文件保持 `pending`，已完成的保留结果。
+- 取消：轮询 `TaskStatusManager`（键 `str(execution_id)`）；读取器检查取消事件抛 `B_CANCELLED`，尽力 `fs/remove` 清理半截文件。
 
 ### 3.8 收尾与历史
 
-- 结束状态：`success` / `fail` / `cancelled`；`fail` 时按情况写 `B_SCAN_ERROR` / `B_CLOUD_ERROR` / `B_NO_PROGRESS`。
+- 结束状态：`success` / `fail` / `cancelled`；`fail` 时按情况写 `B_SCAN_ERROR` / `B_OPENLIST_ERROR` / `B_STORAGE_READONLY` / `B_NO_PROGRESS` / `UPLOAD_TASK_RECONFIG_REQUIRED`。
 - 执行记录汇总：文件总数 / 成功 / 跳过 / 失败 / 已上传字节 / 耗时 / 日志路径。
 - 历史：
   - `GET /api/uploader/history`：按任务汇总（最近执行 + 执行次数）；
@@ -323,7 +330,8 @@ run_upload → _run_pipeline：
 ### 3.9 边界情况
 
 - 本地目录不存在 / 不可读 → 启动前或扫描阶段失败（`B_SCAN_ERROR`）。
-- 云端目录不存在 / Token 失效 → `B_CLOUD_ERROR`，记录逐文件失败原因。
+- 远端目录读取失败 / 建目录失败 / `fs/put` 失败 → `B_OPENLIST_ERROR`，记录逐文件失败原因；
+  存储不支持上传（405）→ `B_STORAGE_READONLY`。
 - 试运行只生成清单与查重结果，不上传、`skipped = 全部清单数`。
 - 进程重启 → 残留执行置 `fail` + `PROCESS_RESTART`；`upload_file_record` 停留在最后一次写入的状态。
 
@@ -335,25 +343,30 @@ run_upload → _run_pipeline：
 
 | 页面 | 路由 | 作用 |
 |------|------|------|
-| 任务 | `/automation/tasks` | 绑定上传/STRM 任务、校验目录、上传与生成参数 |
-| 开始执行 | `/automation/execution` | 批量启动/停止、5 项时间参数、待校验文件管理 |
+| 任务 | `/automation/tasks` | 绑定上传/STRM 任务（保存时校验同服务器 + 目录在扫描路径下）、上传与生成参数 |
+| 开始执行 | `/automation/execution` | 批量启动/停止、3 项时间参数 |
 | 运行详情 | `/automation/realtime` | 任务 / 本轮 / 连接三层状态、A/B 日志镜像 |
-| 运行记录 | `/automation/history` | 轮次记录、失败原因、缺失清单、重试失败文件 |
+| 运行记录 | `/automation/history` | 轮次记录、失败原因、A/B 执行摘要、日志回放 |
 
 ### 4.2 数据对象
 
-- `automation_task`：`name`、`upload_task_id`、`openlist_task_id`、`check_dir`、`upload_concurrency`、`upload_retry_times`、`openlist_mode`（incremental / full / strm_only）、5 项时间参数、`pending_files`、`pending_fingerprint`、`scan_fingerprint`、`scan_time`、`last_round_no`、`consecutive_failures`。
-- `automation_run`：一轮一行（轮次号、状态、阶段、B/A 执行 ID、新增/待校验/已校验/跳过、等待耗时、缺失文件 JSON、错误码、日志路径）。
+- `automation_task`：`name`、`upload_task_id`、`openlist_task_id`、`upload_concurrency`、`upload_retry_times`、`openlist_mode`（incremental / full / strm_only）、3 项时间参数（`idle_wait_timeout` / `stage_timeout` / `interval_seconds`）、`scan_fingerprint`、`scan_time`、`last_round_no`、`consecutive_failures`。
+  `check_dir` / `wait_interval_seconds` / `openlist_wait_timeout` / `pending_files` / `pending_fingerprint` 列在 v5.0.0 保留但**不再读写**（旧任务 `check_dir` 写空串）。
+- `automation_run`：一轮一行（轮次号、状态、阶段、B/A 执行 ID、新增/跳过文件数、空闲等待耗时、错误码、日志路径）。
 
-### 4.3 绑定与校验目录
+### 4.3 绑定与映射校验
 
 1. 一个上传任务 / STRM 任务同一时间只能被一个自动化任务绑定：创建/编辑时校验（部分唯一索引 + 400），绑定下拉会把已被占用的任务置灰并显示占用者。
-2. `check_dir` 必须是 B 的 `remote_dir` 的**精确映射**（同一云端目录），前端「检测」按上传任务推导建议值，可查看目录一致性与前 20 个文件样例（`POST /api/automation/tasks/check-dir`）。
+2. 保存时做一次简单映射校验（不探测、不建目录）：
+   - 上传任务必须已绑定 OpenList 服务器（旧任务 → 「该任务为旧配置，请重新选择…」）；
+   - 上传任务与 STRM 任务必须在同一服务器；
+   - 上传任务 `remote_dir` 必须位于 STRM 任务 `process_path` 之下。
+3. 启动前 `service.validate_binding` 再复核一次，避免绑定后任务被改成待重配状态。
 
 ### 4.4 启动与停止
 
 - 启动：`POST /api/automation/tasks/{id}/start`（或批量 `batch-start`）
-  1. 执行参数（5 项，均可留空表示不修改）由 `service.apply_run_params` 写回任务配置并持续生效；
+  1. 执行参数（3 项，均可留空表示不修改）由 `service.apply_run_params` 写回任务配置并持续生效；
   2. `execution_engine.start_task(task_id, force_round=True)`：同任务已在运行 → 400「任务正在运行」；
   3. 创建后台循环 `_run_loop`，运行态登记为 `starting`。
 - 停止：`POST /api/automation/tasks/{id}/stop` → 设置停止事件；当前轮若正在跑 B/A 会走取消分支（`B_CANCELLED` / `A_CANCELLED`），循环退出，运行态清空。
@@ -366,7 +379,6 @@ run_upload → _run_pipeline：
  ├─ 已请求停止？→ 退出
  ├─ 加载任务与绑定信息；绑定任务/服务器被删 → 停止
  ├─ 计算本地目录指纹（路径 + 大小 + mtime_ns，按视频格式过滤，跳过下载中文件）
- ├─ 有待校验文件？ ──是──▶ 直接执行一轮（补偿：跳过 B，只做可见性校验 + A）
  ├─ 目录内文件数 = 0？ ─是─▶ 更新指纹、广播「忽略下载中文件 N 个」→ 睡 interval
  ├─ 非强制且指纹与上次一致？ ─是─▶ 睡 interval（不建运行记录）
  └─ 否则执行一轮
@@ -377,22 +389,25 @@ run_upload → _run_pipeline：
 | 阶段（`automation_run.phase`） | 动作 | 失败处理 |
 |-------------------------------|------|----------|
 | `waiting_idle` | 等待绑定的 A/B 任务没有活跃执行（超时 `idle_wait_timeout`） | `IDLE_TIMEOUT`（非致命） |
-| `waiting_upload` | 触发 B 上传：冲突策略固定 `skip`，使用任务的上传并发/重试；执行记录写 `trigger_source=automation` + `trigger_ref` + `trigger_name` | B 致命错误（配置/扫描）→ 终止；其余 → 轮次失败退避 |
-| `waiting_openlist_check` | 从 B 的成功文件记录收集远端文件名，按 `wait_interval_seconds` 轮询 `check_dir` 列表校验可见性 | 超时 → `OPENLIST_TIMEOUT`，缺失清单最多 200 条落库，待校验保留 |
-| `waiting_openlist_task` | 全部可见后触发 A（按 `openlist_mode`），等待 A 终态 | A 失败 → `A_FAILED`（轮次失败） |
-| `done` | 收尾：清空待校验、提交指纹、重置连续失败计数 | — |
+| `waiting_upload` | 触发 B 上传：冲突策略固定 `skip`，使用任务的上传并发/重试；执行记录写 `trigger_source=automation` + `trigger_ref` + `trigger_name` | B 致命错误（配置/扫描）→ 终止；B 全失败 → 轮次失败且不触发 A |
+| `preheating_openlist` | 预热目录缓存：取本轮 `upload_file_record.remote_path` 的父目录（无记录时用上传任务 `remote_dir`），从 STRM 任务 `process_path` 起逐级 `fs/list(refresh=True)` | 重试 3 次（指数退避）仍失败 → `B_OPENLIST_ERROR`，不触发 A |
+| `waiting_openlist_task` | 预热完成后触发 A（按 `openlist_mode`），等待 A 终态 | A 失败 → `A_FAILED`（轮次失败，指纹不提交） |
+| `done` | 收尾：成功才提交指纹、重置连续失败计数 | — |
 
 关键规则：
 
-- 一轮只处理**本轮新增 + 历史待校验**的文件；B 成功后把成功文件名并入 `pending_files`（同时记 `pending_fingerprint`）。
-- 若 B 上传成功但大部分被跳过/没有新文件 → 日志「本轮没有需要校验的新文件，跳过 A 调度」，轮次 `success`。
-- 补偿轮（已有待校验）：不重跑 B，只对 `pending_files` 做可见性校验 → 触发 A。
-- A 成功后：清空 `pending_files` / `pending_fingerprint`，把 `pending_fingerprint` 提交为 `scan_fingerprint`，连续失败计数清零。
+- 没有「等待 OpenList 可见」阶段：`fs/put` 成功 ≠ A 的下一次 `fs/list` 立刻能读到，所以改为先预热目录缓存再触发 A。
+- B 全部跳过也照样预热并触发 A（幂等、开销小），用于恢复上一轮 A 失败。
+- B 部分失败：已成功文件先产出 STRM，轮次记 `partial`，**不提交指纹**，下一轮自动重试失败文件（成功文件在 B 查重时跳过）。
+- A 失败：同样不提交指纹，下一轮自动重试。
+- 只有「A 成功且 B 全部成功」才提交 `scan_fingerprint`，连续失败计数清零。
+- 不做产出核对：A 成功即认为本轮完成；漏文件由下一轮或手动重跑任务兜底。
 
-### 4.7 可见性校验细节
+### 4.7 预热细节
 
-- 只校验 `check_dir` 当前层（不递归），按 `remote_name` 与列表项文件名精确比对。
-- 轮询退避：`delay = min(delay * 2, 60)`，从 `wait_interval_seconds` 开始；总时长超过 `openlist_wait_timeout` 判超时。
+- 目录链：`process_path` 起，到每个目标目录的完整祖先链，去重保序（目标不在 `process_path` 下时退化为从根开始的全链）。
+- 逐个目录 `fs/list(refresh=True)`，单个目录最多重试 3 次（1s / 2s / 4s 指数退避，带抖动），仍失败则本轮 `fail` + `B_OPENLIST_ERROR`。
+- 只保证目录缓存，不做二次轮询；实测缓存仍不同步时，才评估「A 扫描加 refresh」（需另行确认）。
 - 每次 `list_files` 使用 `max_retries=2`；目录不可访问判 `CHECK_DIR_INVALID`（致命，通知并停止）。
 - 超时缺失清单写入 `automation_run.missed_files`，并在运行详情「本轮失败：原因」中展示。
 
@@ -409,10 +424,9 @@ run_upload → _run_pipeline：
 - WebSocket：`/api/automation/ws/{task_id}`，帧含 log / progress / status / alert；连接时回放最近帧并标记 `replay: true`（前端丢弃回放帧，避免把上一轮终态当成本轮结束）。单轮结束不断开，任务停止才断开；断线且任务仍在运行时按 1s/3s/5s 自动重连（最多 5 次）。
 - 运行记录：
   - `GET /api/automation/runs`（按任务 / 状态 / 时间范围筛选，服务端分页）；
-  - `GET /api/automation/runs/{id}`：详情（错误码、缺失清单、A/B 执行摘要）；
+  - `GET /api/automation/runs/{id}`：详情（错误码、A/B 执行摘要）；
   - `GET /api/automation/runs/{id}/logs`：该轮日志；
-  - `POST /api/automation/runs/{id}/retry-failed`：把失败文件写回 `pending_files`（不自动启动，下一轮补偿）；
-  - `POST /tasks/{id}/reset-fingerprint`：重置扫描指纹；`POST /tasks/{id}/pending/clear`：清空待校验（可给名单只移除部分）。
+  - `POST /tasks/{id}/reset-fingerprint`：重置扫描指纹。
 
 ---
 
@@ -470,7 +484,7 @@ run_upload → _run_pipeline：
 - **服务器配置**（任务调度）：单服务器卡片，展示连通状态（进入页面与每 60s 探测）、地址、Token 是否配置、父级目录；可编辑、刷新目录缓存、删除。
 - **生成设置**：最大并发、限流暂停、SSL 校验、输出目录前缀与根目录、OpenList 远程目录前缀；保存只提交本卡字段。
 - **视频与字幕格式**：驱动任务调度生成的过滤扩展名，也是上传扫描 / 自动追更指纹的视频格式来源。
-- **123 云盘凭据**：摘要卡 + 编辑弹框；测试连接、删除（清空凭据与缓存 Token）。
+- v5.0.0 起 123 云盘凭据卡片已下线（上传目标改为 OpenList，服务器在「服务器配置」里维护）。
 
 ### 6.2 今天页（`/`）
 
@@ -522,8 +536,9 @@ run_upload → _run_pipeline：
 | 执行记录一直 `running` | 后端 `logs/app.log`；进程是否重启 | 进程崩溃/被杀，重启后会被置 `fail` + `PROCESS_RESTART` |
 | 上传全部失败 | `upload_logs`；`upload_file_record.reason` | Token/目录错误（`B_CLOUD_ERROR`）、本地目录不可读 |
 | 字幕没上传 | 上传日志「未匹配到视频的字幕」 | 字幕不在同目录、前缀/集数匹配不上 |
-| 自动追更一直不动 | `/automation/execution` 运行阶段、运行记录 | 等待 A/B 空闲、指纹未变化、待校验为空且无新文件 |
-| 自动追更报 `OPENLIST_TIMEOUT` | 运行详情缺失清单、`check_dir` 配置 | 云端可见性延迟、目录映射不对 |
+| 自动追更一直不动 | `/automation/execution` 运行阶段、运行记录 | 等待 A/B 空闲、指纹未变化（本地无新增文件） |
+| 自动追更报 `B_OPENLIST_ERROR` | 轮次日志的「目录预热失败」行 | OpenList 不可达或目录被删；预热重试 3 次后仍失败 |
+| 上传任务无法启动 | 上传任务列表「待重新配置」标签 | 旧任务未绑定服务器/目录，需在任务页重选 |
 | 自动追更停止 | 运行记录错误码、托盘通知 | 连续 3 轮失败或致命配置错误 |
 | 改名后文件名不对 | `/renamer` 重扫结果、`rename_logs/rename.log` | 集数解析、语言标记、拆分季设置 |
 | 安装升级后看不到新页面 | WebView2 缓存、`index.html` 缓存头 | 旧入口 HTML 被缓存（4.20.1 已修，重新安装/刷新） |

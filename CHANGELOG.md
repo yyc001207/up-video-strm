@@ -21,6 +21,25 @@
 
 - 暂无。
 
+## [5.0.0] - 2026-12-11
+
+**级别：MAJOR（不兼容变更：移除公开接口与配置项、删除数据表、变更自动追更链路、上传目标整体替换）** · 代码见 `dcda4e2` / `475b2a8` / `67d318f` / 本次提交
+
+- **上传目标改为 OpenList**：123 云盘开放平台直传（秒传 / 分片 / 异步）整体下线，改用 `fs/mkdir` + `fs/list` + `fs/put`。
+  - 新增 `backend/app/business/uploader/openlist_transfer.py`：`ensure_dirs`（幂等建目录）、`list_dir`（一次 `per_page=0`）、`put_file`（同步 httpx + 带 `fileno()` 的读取器，显式 `Content-Length`，不产生 chunked）、`remove_file`；401/403 不重试、405/只读存储映射 `B_STORAGE_READONLY`、404 重建目录后重试、429/5xx 退避重试、取消清理半截文件。
+  - 新增 `backend/app/business/uploader/paths.py`：远端路径拼接与校验（空段、`.`、`..`、分隔符、控制字符、Windows 非法字符；长度 ≤1024、层级 ≤8）。
+- **保留本地目录结构**：`upload_file_record.relative_dir` 随扫描 → 重命名 → 字幕配对 → 上传全程传递，远端路径 = `remote_dir + relative_dir + 重命名文件名`；不再有拍平模式。
+- **上传任务绑定 OpenList 服务器**：`upload_task.server_id` / `upload_execution.server_id` 新增；旧任务（`server_id` 为空）派生「待重新配置」，执行入口强制拦截，编辑时必须同时提交服务器与远端目录。
+- **自动追更不再等待云端可见**：删除 `waiting_openlist_check` 阶段与 `_wait_visible`；改为上传完成后对本轮目标目录及其祖先链逐个 `fs/list(refresh=True)` 预热，再触发 STRM。上传全部跳过也会预热并触发（用于恢复上一轮失败）；上传部分失败或生成失败都不提交指纹，下一轮自动重试。
+- **删除 123 云盘凭据**：`backend/app/business/uploader/pan123_client.py`、`core/models/uploader/config.py`、`core/secret_store.py` 与 `upload_platform_config` 表（`init_db` 执行 `DROP TABLE IF EXISTS`，唯一的数据销毁动作，回退 4.x 需还原数据库备份）。
+- **接口移除**：`/api/upload/config`（GET/PUT/DELETE）、`/api/upload/config/test-connection`、`/api/upload/remote/dirs`、`/api/automation/tasks/check-dir`、`/api/automation/tasks/{id}/pending/clear`、`/api/automation/runs/{id}/retry-failed`。
+- **配置收紧**：自动化任务删除「校验目录」，时间参数 5 项 → 3 项（空闲等待上限 / 阶段超时 / 轮次间隔）；绑定保存时校验「同服务器 + 上传目录在 STRM 扫描路径下」（`MAPPING_INVALID`）。
+- **错误码调整**：`B_CLOUD_ERROR` → `B_OPENLIST_ERROR`；新增 `B_STORAGE_READONLY`、`UPLOAD_TASK_RECONFIG_REQUIRED`；旧码 `OPENLIST_TIMEOUT` / `CHECK_DIR_INVALID` 只读兼容。
+- **前端**：上传任务页改为「服务器选择 + OpenList 目录树单选」，`DirTreePanel` 提升为公共组件（新增 `single` 模式），删除 `RemoteDirPanel.vue`；全局配置删除 123 卡片；上传/自动化各页删除待校验、缺失文件、校验目录与可见性参数；Today 页移除待校验展示；新增 `utils/uploadPath.ts` 与对应单测。
+- **文档**：README、`docs/rules/backend.md`、`docs/rules/frontend.md`、`docs/module-workflows.md`、`manual/用户手册.md` 同步；新增 `docs/rules/pitfalls.md`（临时目录污染仓库的环境坑）与 v5.0.0 实施进度记录。
+- **测试**：后端 262 例 + 62 subtests 全绿（新增 `test_upload_paths.py`、`test_openlist_transfer.py`，重写上传流水线与自动化链路用例）；前端 62 例 + `vue-tsc` + `npm run build` 全绿。
+
+
 ## [4.21.0] - 2026-11-08
 
 **级别：MINOR（新增功能：云盘上传时同目录字幕随视频一起上传）** · 代码见本次提交

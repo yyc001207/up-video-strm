@@ -22,7 +22,7 @@ frontend/
 │   │   ├── upload/         # 云盘上传模块：任务 / 命名规则 / 开始执行 / 运行详情 / 运行记录 + components/RemoteDirPanel.vue
 │   │   ├── automation/     # 自动追更模块：任务配置 / 开始执行 / 运行详情 / 运行记录
 │   │   ├── renamer/        # 本地改名模块：批量改名（RenameFiles.vue）
-│   │   ├── config/         # 连接与格式：服务器配置 + 视频/字幕格式 + 123 云盘凭据
+│   │   ├── config/         # 连接与格式：服务器配置 + 视频/字幕格式 + 生成设置
 │   │   └── Settings/       # 桌面设置页
 │   ├── components/         # 通用组件（AppSidebar / TopBar / ActivityDrawer / CommandPalette / FlowCard / StatusPill / AvatarTile / EmptyState / ProgressRing / BulkBar / StatusDot / LogViewer / ThemeToggle）
 │   ├── types/ / utils/     # 类型（openlist / uploader / automation / renamer / desktop）、工具（date / ws / format / status / execution）
@@ -47,18 +47,18 @@ frontend/
 | `/schedule/realtime` | `views/schedule/RealtimeLog.vue` | 运行详情：WebSocket 实时日志 |
 | `/schedule/history` | `views/schedule/TaskHistory.vue` | 运行记录：历次执行记录与日志 |
 | `/schedule/config` | — | 旧路径兼容，重定向到 `/config` |
-| `/config` | `views/config/GlobalConfig.vue` | 连接与格式：服务器配置 + 视频/字幕格式 + 生成设置 + 123 云盘凭据 |
+| `/config` | `views/config/GlobalConfig.vue` | 连接与格式：服务器配置 + 视频/字幕格式 + 生成设置 |
 | `/upload` | — | 重定向到 `/upload/tasks` |
-| `/upload/tasks` | `views/upload/TaskConfig.vue` | 任务：本地目录、云端目录、集数映射、命名规则（表格 + 批量删除） |
+| `/upload/tasks` | `views/upload/TaskConfig.vue` | 任务：本地目录、OpenList 服务器、远端目录（目录树单选）、集数映射、命名规则；旧任务显示「待重新配置」（表格 + 批量删除） |
 | `/upload/rename` | `views/upload/RenameRules.vue` | 命名规则 CRUD、可选自定义集数正则与模板预览 |
 | `/upload/execution` | `views/upload/Execution.vue` | 开始执行：三卡片（选任务 / 执行参数 / 已选任务）+ 正在执行列表 |
-| `/upload/realtime` | `views/upload/RealtimeLog.vue` | 运行详情：6 阶段进度与逐文件输出，支持批量排队 |
-| `/upload/history` | `views/upload/TaskHistory.vue` | 运行记录：按任务汇总 → 执行记录 → 文件明细、日志回放 / 打开日志文件夹、重跑 |
+| `/upload/realtime` | `views/upload/RealtimeLog.vue` | 运行详情：6 阶段进度、当前文件 / 当前目录 / 已上传字节与逐文件输出，支持批量排队 |
+| `/upload/history` | `views/upload/TaskHistory.vue` | 运行记录：按任务汇总 → 执行记录 → 文件明细（相对目录 / 远端名称 / 远端路径）、日志回放 / 打开日志文件夹、重跑 |
 | `/automation` | — | 重定向到 `/automation/tasks` |
-| `/automation/tasks` | `views/automation/TaskConfig.vue` | 自动追更任务 CRUD：绑定上传/STRM 任务、校验目录检测与上传/生成参数 |
-| `/automation/execution` | `views/automation/Execution.vue` | 开始执行：批量启动/停止、运行阶段与待校验文件、5 项时间参数（写回任务配置） |
+| `/automation/tasks` | `views/automation/TaskConfig.vue` | 自动追更任务 CRUD：绑定上传/STRM 任务（保存时校验同服务器 + 目录在扫描路径下）与上传/生成参数 |
+| `/automation/execution` | `views/automation/Execution.vue` | 开始执行：批量启动/停止、运行阶段、3 项时间参数（写回任务配置） |
 | `/automation/realtime` | `views/automation/RealtimeLog.vue` | 运行详情：任务 / 本轮 / 连接三层状态、自动重连、最近一轮日志显式加载 |
-| `/automation/history` | `views/automation/TaskHistory.vue` | 运行记录：按任务/状态/时间范围筛选，详情抽屉、日志回放、失败文件写回待校验 |
+| `/automation/history` | `views/automation/TaskHistory.vue` | 运行记录：按任务/状态/时间范围筛选，详情抽屉（新增/跳过文件、A/B 执行摘要）、日志回放 |
 | `/renamer` | `views/renamer/RenameFiles.vue` | 本地改名：扫描本机剧集目录 → 预览 SxxExx 目标名 → 勾选批量重命名（拆分季 / 从头编号 / 冲突策略 / 操作日志） |
 | `/settings` | `views/Settings/index.vue` | 桌面设置（desktop 外壳导航仍按此路径跳转） |
 | 其它 | — | 重定向到 `/` |
@@ -79,7 +79,7 @@ frontend/
 ## 页面与组件
 
 - `Execution.vue`：一行三卡片（选择任务 / 执行参数 / 已选任务），执行模式用 `el-segmented`（增量 / 全量 / 仅 strm）；「选择任务」卡支持关键字过滤，底部右侧为「全选 / 取消全选」（只作用于当前筛选结果中的可选任务，左侧显示「可选 N · 已选 N」）；「已选任务」卡承载摘要与「清空选择 / 执行任务」操作；「正在执行」表支持查看日志与取消，5s 轮询刷新。
-- `GlobalConfig.vue`：全局配置模块单页——左侧单服务器卡片（无服务器时为空态 + 新增；标题右侧显示连通状态标签：在线 / 离线 / 未配置 / 检测中，进入页面及每 60s 轮询探测；卡片展示服务器地址 / Token 是否配置 / 父级目录标签，可编辑、刷新缓存、删除），右侧视频与字幕格式摘要卡 + 编辑抽屉；第一行下方为全宽「生成设置」卡（[GenerationSettings.vue](../../frontend/src/views/config/components/GenerationSettings.vue)：最大并发、限流暂停、SSL 校验、输出目录前缀与根目录、OpenList 远程目录前缀 + 编辑抽屉，保存只提交本卡字段）；底部 123 云盘「摘要卡 + 编辑弹框」：卡头为状态标签与测试连接 / 编辑 / 删除按钮（删除需二次确认，调用 `DELETE /api/upload/config` 清空凭据与缓存 Token），卡体展示 Client ID、脱敏后的 Client Secret、Token 状态与过期时间（`formatDateTime`），未配置时为空态「立即配置」，编辑入口打开 `el-dialog` 修改 Client ID / Secret。三张卡片头部的操作按钮统一为 `plain`（镂空）风格，删除一律 `type="danger" plain`。
+- `GlobalConfig.vue`：全局配置模块单页——左侧单服务器卡片（无服务器时为空态 + 新增；标题右侧显示连通状态标签：在线 / 离线 / 未配置 / 检测中，进入页面及每 60s 轮询探测；卡片展示服务器地址 / Token 是否配置 / 父级目录标签，可编辑、刷新缓存、删除），右侧视频与字幕格式摘要卡 + 编辑抽屉；第一行下方为全宽「生成设置」卡（[GenerationSettings.vue](../../frontend/src/views/config/components/GenerationSettings.vue)：最大并发、限流暂停、SSL 校验、输出目录前缀与根目录、OpenList 远程目录前缀 + 编辑抽屉，保存只提交本卡字段）；（v5.0.0 起 123 云盘凭据卡片已下线，上传目标改为 OpenList）。卡片头部的操作按钮统一为 `plain`（镂空）风格，删除一律 `type="danger" plain`。
 - `TaskManage.vue`：「默认运行参数」已迁至「连接与格式 · 生成设置」，本页首屏只放任务；工具栏分组（搜索 / 新建、快速添加）；列表为表格（选择列、编号、任务名与处理路径主副行、输出目录、右侧带图标的编辑 / 复制 / 删除）+ `EmptyState`；勾选后底部出现 `BulkBar`（已选 N / 删除 / 取消），批量删除只在此处提供；任务列表不提供卡片 / 列表视图切换；快速添加使用 `DirTreePanel.vue`（目录树勾选 + 搜索下钻 + 缓存刷新）。
 - `TaskHistory.vue`：列表（每任务最近执行 + 状态点，工具栏三项筛选：关键字 / 时间范围 / 状态，客户端分页 20 / 10 / 50）与页面级详情（服务端分页 20、日志抽屉、「日志文件夹」在资源管理器中打开日志目录）；顶部 `.page-hint` 说明筛选与分页规则。
 - `RealtimeLog.vue`：两模块共用同一套页面骨架（`views/schedule/RealtimeLog.vue` 与 `views/upload/RealtimeLog.vue`，类名与样式一致）：顶部说明段（`.realtime-page__desc`）→ 工具条（`.realtime-toolbar`：执行选择 260px、连接状态、启动中、执行状态点 /「无运行中任务」；右侧「重连 / 清空 / 打开日志文件夹」）→ 进度卡（`.progress-card`：6 个统计项 + 1 个宽项「当前文件 / 当前任务」）→ 日志工具条（`.log-toolbar`：级别筛选、关键字、行数；右侧「返回执行管理」）→ 日志区（`LogViewer`）；状态帧结束即断开并提示前往任务历史。
@@ -89,12 +89,13 @@ frontend/
 - `Execution.vue`（上传管理）：与任务调度执行管理采用同一套骨架与样式常量——`exec-page / exec-body / exec-workspace / exec-panel / exec-panel__head / exec-panel__body / exec-panel__footer`，卡片区高度 `min-height: clamp(380px, 52vh, 560px)`、随执行参数内容自动增高（云盘上传 / 自动追更的执行参数卡不出现内部滚动条；任务列表超高时仍在卡片内部滚动），勾选数量变化不改变卡片高度；三卡头部均有标题与一句用途说明；「选择任务」卡支持名称 / 目录关键字搜索，底部右侧「全选 / 取消全选」+ 左侧「可选 N · 已选 N」；「已选任务」卡头部与摘要均显示已选数量，可移除或清空；执行参数为冲突策略（跳过 / 覆盖 / 追加后缀）、并发上传、失败重试、试运行，底部带参数说明（参数面板内容可滚动，底部留 20px，说明文字不再贴边）；批量创建执行记录后跳转实时日志页，由 WS 连接成功后逐个启动；「正在执行」表 5s 轮询，可查看日志或取消。
 - `RealtimeLog.vue`（上传管理）：与「任务调度 · 实时日志」共用同一套页面骨架与样式（类名 `.realtime-page / .realtime-toolbar / .progress-card / .log-toolbar / .log-area`，见上）：说明段 → 工具条 → 7 项进度卡（文件总数 / 成功 / 跳过 / 失败 / 已上传 / 用时 / 当前文件）→ 日志工具条（级别「全部级别 / 信息 / 警告 / 错误」、关键字、行数、返回执行管理）→ 日志终端；状态帧结束后自动切到下一个排队执行，全部结束停留回放最近日志。无执行记录时展示「无运行中任务」而不是「运行中」；WS 连接建立后若执行已结束，直接显示最终状态并断开连接。
 - `TaskHistory.vue`（上传管理）：与「任务调度 · 任务历史」采用同一套列表结构（顶部 `.page-hint` 说明 + `.toolbar` 筛选 + `.list-card` 表格 + `.list-card__pager` 分页）：任务名主行 + 本地目录副行（悬停显示云端目录）、状态彩色圆点、文件计数右对齐、耗时、执行时间、执行次数与右侧固定「详情」；工具栏筛选关键字 / 时间范围 / 状态（成功 / 失败 / 已取消 / 未执行）三项，客户端分页 20 / 10 / 50；详情页展示该任务全部执行记录（状态 / 冲突策略 / 文件统计），可查看文件粒度明细抽屉、日志回放 / 打开日志文件夹，并按原执行固化参数重跑（跳转实时日志自动启动）。
-- 自动化任务四页：`TaskConfig.vue`（表格服务端分页：选择列、任务名 + 校验目录主副行、上传任务、STRM 任务、运行参数（并发 / 重试 / 生成模式）、状态标签、最近扫描、带图标操作列；`EmptyState` 空态，勾选后底部 `BulkBar`）+ 抽屉编辑；绑定上传/STRM 任务时被占用项置灰并显示绑定者；上传/STRM 任务选择框未选中时为 `null`（不回显 0）；「检测」按钮调用 `POST /tasks/check-dir` 展示目录一致性与前 20 个文件样例；运行中任务每 5s 自动刷新；根节点 `.automation-tasks` 用 `gap` 补齐工具栏与列表卡间距；抽屉仅保留上传并发 / 失败重试 / 生成模式，5 项时间参数移至执行管理）、`Execution.vue`（与「任务调度 · 执行管理」同一套三栏骨架 `exec-page / exec-body / exec-workspace / exec-panel`：左「选择任务」（底部含「全选 / 取消全选」「重置指纹」「清空待校验」）、中「执行参数」（可见性轮询间隔 / 可见性等待上限 / 空闲等待上限 / 阶段超时 / 轮次间隔：默认取所选任务的当前配置，多选且取值不一致时置空并提示「多任务取值不同，留空不修改」，提交时写回任务配置并持续生效；数字输入框固定 180px 宽，不随卡片撑满；执行参数卡高度随内容自适应，不出现内部滚动条）、右「已选任务」（摘要、清空选择 / 启动）；启动成功后自动跳转 `/automation/realtime?task_id=`；仅当存在运行中任务且页面可见时每 5s 轮询 `GET /active`，轮次结束相位变化时静默刷新任务行；「正在执行」表带选择列（`reserve-selection`）与顶部批量栏（全选 / 取消全选 / 已选 N / 批量停止），批量停止逐个调用 `POST /tasks/{id}/stop`，完成后刷新列表并清理已不在运行列表中的选中项）、`RealtimeLog.vue`（三层状态并列展示、互不冒充，推导集中在 `frontend/src/utils/automationState.ts` 的 `deriveRunDetailView` 并由 `src/__tests__/automationState.test.ts` 覆盖：任务层 = `GET /active` 5s 轮询 → 「运行中 · 阶段 / 已停止」；本轮层 = WS live 帧 + 终态后 `GET /runs/{run_id}` → 「第 N 轮 · 状态 / 失败原因」；连接层 = WS 状态，仅表达连接；工具条标签分别为任务 / 本轮 / 连接；`connectAutomationWs(taskId)` 连接 `/api/automation/ws/{task_id}`，回放帧带 `replay: true` 由页面直接丢弃，避免把上一轮终态当成本轮结束；单轮终态后不断开，显示「下一轮 HH:mm:ss」并保持连接，仅任务停止才断开；断线且任务仍运行时按 1s/3s/5s 自动重连（最多 5 次，标签「重连中」）；摘要 7 项为轮次 / 待校验 / 已校验 / 缺失文件 / 当前阶段 / 本轮状态 / 用时·下一轮·当前任务，失败时摘要上方显示「本轮失败：原因」；工具条「重连 / 查看最近一轮 / 清空 / 打开日志文件夹」，历史日志改为显式加载，不再自动回放；控件禁用只依赖是否选中任务；日志含 A/B 镜像行（`[A#id]` / `[B#id]`））、`TaskHistory.vue`（服务端分页，任务 / 状态 / 时间范围筛选（`start_time`/`end_time` 传 YYYY-MM-DD）；表格展示轮次、阶段、新增/待校验/已校验/跳过、缺失文件与 A/B 执行摘要；详情抽屉展示错误码/错误信息/缺失文件清单，日志抽屉回放该轮日志文件，失败记录可「重试失败」写回待校验；工具栏含「日志文件夹」）。
+- 自动化任务四页：`TaskConfig.vue`（表格服务端分页：选择列、任务名、上传任务、STRM 任务、运行参数（并发 / 重试 / 生成模式）、状态标签、最近扫描、带图标操作列；`EmptyState` 空态，勾选后底部 `BulkBar`）+ 抽屉编辑；绑定上传/STRM 任务时被占用项置灰并显示绑定者；上传/STRM 任务选择框未选中时为 `null`（不回显 0）；运行中任务每 5s 自动刷新；根节点 `.automation-tasks` 用 `gap` 补齐工具栏与列表卡间距；抽屉仅保留上传并发 / 失败重试 / 生成模式，3 项时间参数移至执行管理；绑定的上传任务为旧配置时下拉项提示「待重新配置」并阻止保存）、`Execution.vue`（与「任务调度 · 执行管理」同一套三栏骨架 `exec-page / exec-body / exec-workspace / exec-panel`：左「选择任务」（底部含「全选 / 取消全选」「重置指纹」）、中「执行参数」（空闲等待上限 / 阶段超时 / 轮次间隔：默认取所选任务的当前配置，多选且取值不一致时置空并提示「多任务取值不同，留空不修改」，提交时写回任务配置并持续生效；数字输入框固定 180px 宽，不随卡片撑满；执行参数卡高度随内容自适应，不出现内部滚动条）、右「已选任务」（摘要、清空选择 / 启动）；启动成功后自动跳转 `/automation/realtime?task_id=`；仅当存在运行中任务且页面可见时每 5s 轮询 `GET /active`，轮次结束相位变化时静默刷新任务行；「正在执行」表带选择列（`reserve-selection`）与顶部批量栏（全选 / 取消全选 / 已选 N / 批量停止），批量停止逐个调用 `POST /tasks/{id}/stop`，完成后刷新列表并清理已不在运行列表中的选中项）、`RealtimeLog.vue`（三层状态并列展示、互不冒充，推导集中在 `frontend/src/utils/automationState.ts` 的 `deriveRunDetailView` 并由 `src/__tests__/automationState.test.ts` 覆盖：任务层 = `GET /active` 5s 轮询 → 「运行中 · 阶段 / 已停止」；本轮层 = WS live 帧 + 终态后 `GET /runs/{run_id}` → 「第 N 轮 · 状态 / 失败原因」；连接层 = WS 状态，仅表达连接；工具条标签分别为任务 / 本轮 / 连接；`connectAutomationWs(taskId)` 连接 `/api/automation/ws/{task_id}`，回放帧带 `replay: true` 由页面直接丢弃，避免把上一轮终态当成本轮结束；单轮终态后不断开，显示「下一轮 HH:mm:ss」并保持连接，仅任务停止才断开；断线且任务仍运行时按 1s/3s/5s 自动重连（最多 5 次，标签「重连中」）；摘要为轮次 / 当前阶段 / 本轮状态 / 用时·下一轮·当前任务，失败时摘要上方显示「本轮失败：原因」；工具条「重连 / 查看最近一轮 / 清空 / 打开日志文件夹」，历史日志改为显式加载，不再自动回放；控件禁用只依赖是否选中任务；日志含 A/B 镜像行（`[A#id]` / `[B#id]`））、`TaskHistory.vue`（服务端分页，任务 / 状态 / 时间范围筛选（`start_time`/`end_time` 传 YYYY-MM-DD）；表格展示轮次、阶段、新增文件、跳过文件与 A/B 执行摘要；详情抽屉展示错误码/错误信息，日志抽屉回放该轮日志文件；工具栏含「日志文件夹」）。
 - 本地改名四页（`views/renamer/RenameFiles.vue` 单页）：顶部「选择文件夹」卡（路径输入 + 浏览（桌面版 `window.pywebview.api.pick_directory`，网页版提示手动输入）+ 扫描 + 扫描摘要标签），下方每个剧集一张卡、每个季一块表：季头「全选 / 从头开始」；一级结构且文件数 > 1 时出现「按集数拆分季」行（每季集数如 `3,2,1`，合计须等于文件数；季文件夹格式 Season 01 / S01 / 第1季；可选移动文件到对应季文件夹）；表格列为勾选 / 原文件名 / 可编辑目标名（修改后高亮并可重置）/ 状态标签（`.5` 特殊集、无法识别·自动编号、语言标记、分季、从头编号、已是目标名、仅大小写、目标已存在、已修改、目标重名）。底部操作卡：已选 N/总数、冲突策略（跳过 / 自动编号 / 覆盖）、保留语言标记、无法识别时自动编号、重新扫描、开始重命名；执行前校验 `.5` 必须手动输入、目标名非空、选中项目标不重名，覆盖策略需二次确认；执行按每批 20 条请求，进度弹窗显示已处理/成功/跳过/失败与「停止后续批次」，完成后结果弹窗列出跳过/失败原因并自动重扫；「操作日志」抽屉读取 `GET /api/renamer/logs` 并可打开日志文件夹。
 - 任务调度 / 上传管理的「开始执行」与「运行记录」表格均新增「谁启动的」列：`trigger_source === 'automation'` 时显示自动化任务名（`trigger_name`），否则显示「手动」；两者的运行记录工具栏均提供「日志文件夹」入口。
 
 ## 设计与令牌
 
+- 公共组件：`components/DirTreePanel.vue` 由 STRM 任务页与上传任务页共用（`v-model` 多选；上传页用 `single` 单选并以 `@pick` 回填远端目录）。
 - 方向：Next UI v2「暖调媒体」（暖紫 `#6B4EE6` + 蜜桃 `#FF8A5B` 点缀、奶油底 `#FAF7F5`；暗色为紫黑四层），完整方案与页面蓝图见 [docs/pending-design-and-plans/v4.19.0-ui-next-plan.md](../pending-design-and-plans/v4.19.0-ui-next-plan.md)。
 - 颜色一律使用 `var(--el-*)`（Element Plus 变量在 `styles/element-reset.scss` 中映射为设计色板）；壳层尺寸、间距、圆角、字号、阴影使用 `var(--up-strm-*)`（定义于 `styles/variables.scss`，暗色在 `styles/dark.scss` 覆盖）。字号档位：12 / 13 / 14 / 15 / 16 / 18 / 20 / 24 / 28 / 32；圆角 8 / 10 / 16 / 20 / 999；表面层为四级暖表面 `--up-surface-page / card / panel / overlay`（页面 / 卡片 / 内嵌 / 浮层），Element Plus 的 `--el-bg-color-page`、`--el-bg-color`、`--el-bg-color-overlay`、`--el-fill-color-blank/light/lighter` 与 dialog/drawer 背景全部派生自它们；侧栏 232（折叠 72）、顶栏 60（两行）、内容最大宽 1360、页面左右留白 32。
 - 表格统一：行高 44px、表头 12px、计数列右对齐 `font-variant-numeric: tabular-nums`、`0/0` 显示为 `—`。

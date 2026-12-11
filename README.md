@@ -14,14 +14,14 @@
 | 模块 | 说明 |
 |------|------|
 | 今天 | 默认首页：一屏看清生成 / 上传 / 追更三件事、需要处理的事与最近活动 |
-| 连接与格式 | 侧栏底部的单页模块：单台 OpenList / AList 服务器（地址、Token、启停），父级目录保存时校验并缓存一级子目录，可手动刷新缓存；视频/字幕格式；123 云盘凭据（加密存储）与连通性测试 |
+| 连接与格式 | 侧栏底部的单页模块：单台 OpenList / AList 服务器（地址、Token、启停），父级目录保存时校验并缓存一级子目录，可手动刷新缓存；视频/字幕格式 |
 | STRM 生成 · 任务 | 任务自动绑定唯一服务器；支持新建、复制、列表行与批量删除、「快速添加」（目录树勾选 / 搜索 / 下钻）；生成参数（并发度、限流、SSL 校验、输出目录前缀与根目录）在「连接与格式 · 生成设置」统一维护 |
 | STRM 生成 · 开始执行 | 多选任务批量执行、取消；支持执行参数覆盖 |
 | STRM 生成 · 运行详情 | WebSocket 实时推送进度与日志，多任务切换查看 |
 | STRM 生成 · 运行记录 | 每任务最近执行 + 全部记录、日志回放 / 打开日志文件夹 |
-| 云盘上传 | 面向 123 云盘的独立模块：上传任务（本地/云端目录、季数与起始集号）、命名规则（`SxxExx` 模板预览）、开始执行（冲突策略 / 并发 / 重试 / 试运行）、运行详情、运行记录（文件明细 / 打开日志文件夹 / 重跑） |
+| 云盘上传 | 上传目标为 OpenList（`fs/put`）：上传任务（本地目录 + OpenList 服务器 + 远端目录、季数与起始集号，本地子目录结构原样保留）、命名规则（`SxxExx` 模板预览）、开始执行（冲突策略 / 并发 / 重试 / 试运行）、运行详情、运行记录（文件明细 / 相对目录与远端路径 / 打开日志文件夹 / 重跑） |
 | 云盘上传 · 执行 | 六阶段流水线（扫描 → 过滤 → 重命名 → 预上传清单 → 重复检查 → 上传）；同目录字幕（`srt`/`ass`/`ssa`/`vtt` 等）按主干前缀或同集数配对后随视频一起上传并保留语言标记；同名冲突支持跳过 / 覆盖 / 追加后缀，进度与日志经 WebSocket 实时推送 |
-| 自动追更 | 把「上传任务」与「STRM 任务」串联为轮询链路——本地新增 → 上传到 123 云盘 → 校验 OpenList 可见性 → 触发 STRM 生成；含任务配置、开始执行、运行详情、运行记录与失败文件补偿 |
+| 自动追更 | 把「上传任务」与「STRM 任务」串联为轮询链路——本地新增 → 上传到 OpenList → 预热目标目录缓存 → 触发 STRM 生成；含任务配置、开始执行、运行详情与运行记录 |
 | 本地改名 | 独立的本地文件批量重命名模块（不需要服务器）：扫描剧集文件夹 → 识别集数 / 季数 / 语言标记并预览 `SxxExx` 目标名 → 勾选批量改名；支持一级 / 二级目录结构、`S00` / `Special` / `OVA` / `OAD` 等特别篇目录按 `S00Exx` 命名、按集数拆分季并移动文件、从头编号、冲突跳过 / 自动编号 / 覆盖、`.5` 特殊集手动确认与操作日志 |
 | 桌面版 | 原生 WebView2 窗口、系统托盘常驻、开机自启、启动/关闭最小化到托盘、单实例唤起 |
 | 界面交互 | 单列手风琴侧栏 + 60px 两行顶栏运行胶囊；行式任务列表与批量操作条；日志终端自动跟随、右键复制；`Ctrl + K` 命令面板搜索页面（兼容旧名称） |
@@ -106,7 +106,8 @@ npm run preview                   # 本地预览构建产物
 | [docs/pending-design-and-plans/v4.9.0-ui-review-round2.md](docs/pending-design-and-plans/v4.9.0-ui-review-round2.md) | 第二轮 UI 评审与修复方案（v4.9.0–4.9.1 已实施）：全局错误治理、运行状态聚合、列表筛选与布局一致性（历史记录） |
 | [docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md](docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md) | 前端复用重构方案（方案，待批准）：只抽纯函数与 headless composable，禁止中间商组件；含重复点实测、判据、验收与「明确不做」清单 |
 | [docs/pending-design-and-plans/v4.19.6-pending-items.md](docs/pending-design-and-plans/v4.19.6-pending-items.md) | 待定事项：已形成结论但未批准实施的改动计划与待确认取舍（当前：日志组件与日志管线抽取） |
-| [docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md](docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md) | 上传目标迁移方案（5.0.0，已确认待实施）：123 云盘直传 → OpenList fs/put、目录结构保留上传、自动追更链路收敛、retry-a 重跑入口 |
+| [docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md](docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md) | 上传目标迁移方案（5.0.0，已实施）：123 云盘直传 → OpenList `fs/put`、目录结构保留上传、自动追更改「预热目录 + 触发 A」 |
+| [docs/pending-design-and-plans/v5.0.0-progress-2026-12-11.md](docs/pending-design-and-plans/v5.0.0-progress-2026-12-11.md) | v5.0.0 实施进度记录：已完成 commit、暂停点、待改文件与风险清单 |
 | [docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md](docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md) | 早期界面重构方案（v2.1.0 已实施）：布局、导航、日志与响应式基线（历史记录） |
 | [AGENTS.md](AGENTS.md) | 开发规范与交付前检查清单 |
 | [LICENSE](LICENSE) | MIT 许可证 |

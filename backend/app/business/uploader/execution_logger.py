@@ -57,7 +57,7 @@ class ExecutionLogHandler(logging.Handler):
 
 
 class UploadLogPump:
-    """消费队列：广播 WS 帧、追加日志文件、推送上传进度。"""
+    """消费队列：广播 WS 帧、追加日志文件、推送上传进度（当前文件 / 当前目录 / 已上传字节）。"""
 
     def __init__(
         self,
@@ -88,6 +88,7 @@ class UploadLogPump:
                 "failed": self.progress.get("failed", 0),
                 "bytesUploaded": self.progress.get("bytesUploaded", 0),
                 "current": self.progress.get("current", ""),
+                "currentDir": self.progress.get("currentDir", ""),
             },
         }
 
@@ -99,6 +100,7 @@ class UploadLogPump:
             self.progress.get("failed", 0),
             self.progress.get("bytesUploaded", 0),
             self.progress.get("current", ""),
+            self.progress.get("currentDir", ""),
         )
         if key != self.last_progress_key:
             self.last_progress_key = key

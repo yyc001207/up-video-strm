@@ -1,8 +1,10 @@
-"""自动化任务（模块 C）业务服务：任务 CRUD、绑定选项、校验目录检测。
+"""自动化任务（模块 C）业务服务：任务 CRUD、绑定选项与运行管理。
 
-本模块只处理「配置」层；链式执行状态机在 ``execution_engine.py``（阶段③）。
-校验目录（``check_dir``）是模块 B ``remote_dir`` 经全局 ``openlist_remote_prefix``
-规范化后的**精确映射**，保存时强校验一致性，目录不可达只警告不阻止保存。
+本模块只处理「配置」层；链式执行状态机在 ``execution_engine.py``。
+
+v5.0.0 起取消「校验目录（check_dir）」：B 上传完成后直接预热目标目录并触发 A，
+因此绑定保存时只做一次简单映射校验——上传任务与 STRM 任务必须同服务器，
+且上传任务 ``remote_dir`` 位于 STRM 任务 ``process_path`` 之下。
 """
 
 from __future__ import annotations
@@ -13,21 +15,17 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.business.automation import registry
 from app.business.automation.schema import (
-    AutomationCheckDirRequest,
     AutomationTaskCreate,
     AutomationTaskUpdate,
 )
-from app.business.openlist.openlist_api import OpenListAPI
-from app.business.openlist.service import get_active_server
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.models.automation import AutomationRun, AutomationTask
-from app.core.models.openlist.config import OpenListConfig
 from app.core.models.openlist.execution import OpenListExecution
 from app.core.models.openlist.task import OpenListTask
 from app.core.models.uploader import UploadTask
@@ -54,32 +52,6 @@ def normalize_dir(path: Optional[str]) -> str:
     if len(text) > 1:
         text = text.rstrip("/") or "/"
     return text
-
-
-def expected_check_dir(remote_dir: str, remote_prefix: str = "") -> str:
-    """由 B ``remote_dir`` 与全局前缀推导 C 的校验目录。"""
-    return normalize_dir(f"{remote_prefix}/{remote_dir}")
-
-
-async def _load_remote_prefix(db: AsyncSession) -> str:
-    config = await db.scalar(select(OpenListConfig).limit(1))
-    return (config.openlist_remote_prefix or "") if config else ""
-
-
-async def _probe_dir(db: AsyncSession, check_dir: str) -> dict[str, Any]:
-    """尝试列出校验目录：返回是否可达、样例文件名与非目录文件数。"""
-    try:
-        server = await get_active_server(db, None)
-        config = await db.scalar(select(OpenListConfig).limit(1))
-        api = OpenListAPI(
-            server.server_url, server.token or "", verify_ssl=not bool(config and config.disable_ssl_verify)
-        )
-        result = await api.list_files(check_dir or "/", refresh=True, max_retries=1)
-    except Exception as exc:  # noqa: BLE001  目录不可达仅作为警告
-        return {"reachable": False, "files": [], "file_count": 0, "error": str(exc)}
-    content = result.get("content") or []
-    files = [item.get("name", "") for item in content if item and not item.get("is_dir", False)]
-    return {"reachable": True, "files": files[:_MAX_SAMPLE_FILES], "file_count": len(files), "error": None}
 
 
 # ---------------------------------------------------------------------------
@@ -134,13 +106,21 @@ async def _ensure_binding_unique(
             raise BadRequestException(f"STRM 任务已被自动化任务「{row.name}」绑定")
 
 
-async def _validate_mapping(db: AsyncSession, upload_task: UploadTask, check_dir: str) -> str:
-    prefix = await _load_remote_prefix(db)
-    expected = expected_check_dir(upload_task.remote_dir, prefix)
-    normalized = normalize_dir(check_dir)
-    if normalized != expected:
-        raise BadRequestException(f"校验目录与上传任务目标目录不一致，应填写：{expected or '/'}")
-    return normalized
+async def _validate_mapping(
+    db: AsyncSession, upload_task: UploadTask, openlist_task: OpenListTask
+) -> None:
+    """绑定校验：同服务器 + 上传目录在 STRM 扫描路径之下（不探测、不建目录）。"""
+    if upload_task.server_id is None:
+        raise BadRequestException("绑定的上传任务为旧配置，请先为它选择 OpenList 服务器与目录")
+    if openlist_task.server_id is not None and upload_task.server_id != openlist_task.server_id:
+        raise BadRequestException("上传任务与 STRM 任务不在同一 OpenList 服务器，无法串联")
+    process_path = normalize_dir(openlist_task.process_path)
+    remote_dir = normalize_dir(upload_task.remote_dir)
+    if process_path and process_path != "/":
+        if not (remote_dir == process_path or remote_dir.startswith(process_path + "/")):
+            raise BadRequestException(
+                f"上传任务目标目录（{remote_dir or '/'}）不在 STRM 任务扫描路径（{process_path}）下"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -170,12 +150,9 @@ def task_to_dict(
         "upload_task_name": upload_task_name or "",
         "openlist_task_id": task.openlist_task_id,
         "openlist_task_name": openlist_task_name or "",
-        "check_dir": task.check_dir,
         "upload_concurrency": task.upload_concurrency,
         "upload_retry_times": task.upload_retry_times,
         "openlist_mode": task.openlist_mode,
-        "wait_interval_seconds": task.wait_interval_seconds,
-        "openlist_wait_timeout": task.openlist_wait_timeout,
         "idle_wait_timeout": task.idle_wait_timeout,
         "stage_timeout": task.stage_timeout,
         "interval_seconds": task.interval_seconds,
@@ -226,12 +203,7 @@ async def list_tasks(
     stmt = select(AutomationTask).where(AutomationTask.is_deleted.is_(False))
     if keyword:
         like = f"%{keyword.strip()}%"
-        stmt = stmt.where(
-            or_(
-                AutomationTask.name.like(like),
-                AutomationTask.check_dir.like(like),
-            )
-        )
+        stmt = stmt.where(AutomationTask.name.like(like))
     total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     rows = (
         await db.scalars(stmt.order_by(AutomationTask.id.desc()).offset((page - 1) * page_size).limit(page_size))
@@ -254,10 +226,10 @@ async def get_task_detail(db: AsyncSession, task_id: int) -> dict[str, Any]:
 async def create_task(db: AsyncSession, data: AutomationTaskCreate) -> dict[str, Any]:
     _validate_mode(data.openlist_mode)
     upload_task = await _get_upload_task(db, data.upload_task_id)
-    await _get_openlist_task(db, data.openlist_task_id)
+    openlist_task = await _get_openlist_task(db, data.openlist_task_id)
     await _ensure_name_unique(db, data.name.strip())
     await _ensure_binding_unique(db, data.upload_task_id, data.openlist_task_id)
-    check_dir = await _validate_mapping(db, upload_task, data.check_dir)
+    await _validate_mapping(db, upload_task, openlist_task)
 
     task = AutomationTask(
         name=data.name.strip(),
@@ -266,7 +238,7 @@ async def create_task(db: AsyncSession, data: AutomationTaskCreate) -> dict[str,
         upload_concurrency=data.upload_concurrency,
         upload_retry_times=data.upload_retry_times,
         openlist_mode=data.openlist_mode,
-        check_dir=check_dir,
+        check_dir="",
     )
     db.add(task)
     try:
@@ -275,14 +247,7 @@ async def create_task(db: AsyncSession, data: AutomationTaskCreate) -> dict[str,
         await db.rollback()
         raise BadRequestException("任务名称或绑定任务已被占用，请刷新后重试")
     await db.refresh(task)
-
-    warnings: list[str] = []
-    probe = await _probe_dir(db, check_dir)
-    if not probe["reachable"]:
-        warnings.append(f"校验目录当前不可访问（{probe['error']}），任务仍可保存，但启动前需确保目录可达")
-    result = (await _to_dicts(db, [task]))[0]
-    result["warnings"] = warnings
-    return result
+    return (await _to_dicts(db, [task]))[0]
 
 
 async def update_task(db: AsyncSession, task_id: int, data: AutomationTaskUpdate) -> dict[str, Any]:
@@ -298,16 +263,15 @@ async def update_task(db: AsyncSession, task_id: int, data: AutomationTaskUpdate
     _validate_mode(mode)
 
     upload_task = await _get_upload_task(db, upload_task_id)
-    await _get_openlist_task(db, openlist_task_id)
+    openlist_task = await _get_openlist_task(db, openlist_task_id)
     await _ensure_name_unique(db, name, exclude_id=task_id)
     await _ensure_binding_unique(db, upload_task_id, openlist_task_id, exclude_id=task_id)
-    check_dir = await _validate_mapping(db, upload_task, changes.get("check_dir", task.check_dir))
+    await _validate_mapping(db, upload_task, openlist_task)
 
     task.name = name
     task.upload_task_id = upload_task_id
     task.openlist_task_id = openlist_task_id
     task.openlist_mode = mode
-    task.check_dir = check_dir
     for field in (
         "upload_concurrency",
         "upload_retry_times",
@@ -320,14 +284,14 @@ async def update_task(db: AsyncSession, task_id: int, data: AutomationTaskUpdate
         await db.rollback()
         raise BadRequestException("任务名称或绑定任务已被占用，请刷新后重试")
     await db.refresh(task)
+    return (await _to_dicts(db, [task]))[0]
 
-    warnings: list[str] = []
-    probe = await _probe_dir(db, check_dir)
-    if not probe["reachable"]:
-        warnings.append(f"校验目录当前不可访问（{probe['error']}），任务仍可保存，但启动前需确保目录可达")
-    result = (await _to_dicts(db, [task]))[0]
-    result["warnings"] = warnings
-    return result
+
+async def validate_binding(db: AsyncSession, task: AutomationTask) -> None:
+    """启动前复核绑定关系（上传任务待重配 / 服务器不一致 / 目录不在扫描路径）。"""
+    upload_task = await _get_upload_task(db, task.upload_task_id)
+    openlist_task = await _get_openlist_task(db, task.openlist_task_id)
+    await _validate_mapping(db, upload_task, openlist_task)
 
 
 async def apply_run_params(db: AsyncSession, task: AutomationTask, params: dict[str, Any]) -> None:
@@ -366,8 +330,7 @@ async def batch_delete_tasks(db: AsyncSession, ids: list[int]) -> dict[str, Any]
 
 
 async def bind_options(db: AsyncSession, include_task_id: Optional[int] = None) -> dict[str, Any]:
-    """可选 B/A 任务：排除已被其它自动化任务绑定的任务，并返回推导的校验目录。"""
-    prefix = await _load_remote_prefix(db)
+    """可选 B/A 任务：排除已被其它自动化任务绑定的任务。"""
     stmt = select(AutomationTask).where(AutomationTask.is_deleted.is_(False))
     if include_task_id is not None:
         stmt = stmt.where(AutomationTask.id != include_task_id)
@@ -382,13 +345,13 @@ async def bind_options(db: AsyncSession, include_task_id: Optional[int] = None) 
         )
     ).all()
     return {
-        "openlist_remote_prefix": prefix,
         "upload_tasks": [
             {
                 "id": task.id,
                 "name": task.name,
                 "remote_dir": task.remote_dir,
-                "derived_check_dir": expected_check_dir(task.remote_dir, prefix),
+                "server_id": task.server_id,
+                "needs_reconfigure": task.server_id is None,
                 "bound_by": upload_bound.get(task.id),
             }
             for task in upload_tasks
@@ -399,38 +362,11 @@ async def bind_options(db: AsyncSession, include_task_id: Optional[int] = None) 
                 "name": task.name,
                 "process_path": task.process_path,
                 "output_dir": task.output_dir,
+                "server_id": task.server_id,
                 "bound_by": openlist_bound.get(task.id),
             }
             for task in openlist_tasks
         ],
-    }
-
-
-async def check_dir(db: AsyncSession, data: AutomationCheckDirRequest) -> dict[str, Any]:
-    """检测目录映射：规范化输入、返回期望目录、目录样例文件与映射是否一致。"""
-    upload_task = await _get_upload_task(db, data.upload_task_id)
-    if data.task_id is not None:
-        await get_task(db, data.task_id)
-    prefix = await _load_remote_prefix(db)
-    expected = expected_check_dir(upload_task.remote_dir, prefix)
-    normalized = normalize_dir(data.check_dir) or expected
-    probe = await _probe_dir(db, normalized)
-    consistent = normalized == expected
-    if not consistent:
-        message = f"目录与上传任务目标目录不一致，建议使用：{expected or '/'}"
-    elif probe["reachable"]:
-        message = f"目录映射一致，当前可列出 {probe['file_count']} 个文件"
-    else:
-        message = f"目录映射一致，但当前不可访问：{probe['error']}"
-    return {
-        "check_dir": normalized,
-        "expected_check_dir": expected,
-        "consistent": consistent,
-        "reachable": probe["reachable"],
-        "file_count": probe["file_count"],
-        "files": probe["files"],
-        "error": probe["error"],
-        "message": message,
     }
 
 
@@ -604,56 +540,3 @@ async def reset_fingerprint(db: AsyncSession, task_id: int) -> dict[str, Any]:
     task.scan_time = None
     await db.commit()
     return await get_task_detail(db, task_id)
-
-
-async def clear_pending(db: AsyncSession, task_id: int, remote_names: Optional[list[str]] = None) -> dict[str, Any]:
-    """清空待校验文件：给定名单则只移除名单内文件，否则清空全部。"""
-    task = await get_task(db, task_id)
-    current: list[str] = []
-    if task.pending_files:
-        try:
-            parsed = json.loads(task.pending_files)
-            if isinstance(parsed, list):
-                current = [str(item) for item in parsed]
-        except (TypeError, ValueError):
-            current = []
-    if remote_names:
-        removing = set(remote_names)
-        remaining = [name for name in current if name not in removing]
-    else:
-        remaining = []
-    task.pending_files = json.dumps(remaining, ensure_ascii=False) if remaining else None
-    if not remaining:
-        task.pending_fingerprint = None
-    await db.commit()
-    return await get_task_detail(db, task_id)
-
-
-async def retry_failed(db: AsyncSession, run_id: int) -> dict[str, Any]:
-    """把一条失败运行的缺失文件写回任务 pending，供新一轮补偿（不自动启动）。"""
-    run = await db.get(AutomationRun, run_id)
-    if run is None:
-        raise NotFoundException("运行记录不存在")
-    task = await get_task(db, run.task_id)
-    missed: list[str] = []
-    if run.missed_files:
-        try:
-            parsed = json.loads(run.missed_files)
-            if isinstance(parsed, list):
-                missed = [str(item) for item in parsed]
-        except (TypeError, ValueError):
-            missed = []
-    if not missed and not task.pending_files:
-        raise BadRequestException("该运行没有可重试的失败文件")
-    existing: list[str] = []
-    if task.pending_files:
-        try:
-            parsed = json.loads(task.pending_files)
-            if isinstance(parsed, list):
-                existing = [str(item) for item in parsed]
-        except (TypeError, ValueError):
-            existing = []
-    merged = sorted(set(existing) | set(missed))
-    task.pending_files = json.dumps(merged, ensure_ascii=False) if merged else None
-    await db.commit()
-    return await get_task_detail(db, run.task_id)

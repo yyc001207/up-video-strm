@@ -2,7 +2,7 @@
 
 引擎只依赖本层，不直接碰 A/B 的 service 内部细节：
 - 创建并启动执行（冲突策略固定 skip、触发来源 automation）；
-- 查询执行终态与文件统计、新上传文件名单；
+- 查询执行终态与文件统计；
 - 取消执行。
 
 A/B 的启动闸门（同任务只允许一个活跃执行）由 service 层保证：这里把
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.business import execution_registry
@@ -23,7 +22,6 @@ from app.business.uploader import service as uploader_service
 from app.business.uploader.schema import UploadExecutionCreate
 from app.core.models.openlist.execution import OpenListExecution
 from app.core.models.uploader.execution import UploadExecution
-from app.core.models.uploader.file_record import UploadFileRecord
 
 #: openlist_mode -> (is_incremental, is_force, strm_only)，与 A 模块手动执行参数一致
 MODE_FLAGS: dict[str, tuple[bool, bool, bool]] = {
@@ -128,16 +126,6 @@ async def openlist_result(db: AsyncSession, execution_id: int) -> Optional[dict]
         "error_message": execution.error_message,
         "log_path": execution.log_path,
     }
-
-
-async def uploaded_names(db: AsyncSession, execution_id: int) -> list[str]:
-    """本轮 B 实际上传成功的远端文件名（用 remote_name 做可见性比对）。"""
-    stmt = (
-        select(UploadFileRecord.remote_name)
-        .where(UploadFileRecord.execution_id == execution_id, UploadFileRecord.status == "success")
-        .order_by(UploadFileRecord.id)
-    )
-    return [str(name) for name in (await db.scalars(stmt)).all() if name]
 
 
 async def cancel_upload(db: AsyncSession, execution_id: int) -> None:

@@ -8,7 +8,6 @@ from app.core.models.openlist.task import OpenListTask
 from app.core.models.uploader import (
     UploadExecution,
     UploadFileRecord,
-    UploadPlatformConfig,
     UploadRenameRule,
     UploadTask,
 )
@@ -22,7 +21,6 @@ __all__ = [
     "OpenListLog",
     "OpenListServer",
     "OpenListServerDir",
-    "UploadPlatformConfig",
     "UploadRenameRule",
     "UploadTask",
     "UploadExecution",

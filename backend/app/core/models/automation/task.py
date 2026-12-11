@@ -32,14 +32,15 @@ class AutomationTask(Base):
     openlist_mode: Mapped[str] = mapped_column(
         String(16), nullable=False, default="incremental", comment="A 模式：incremental/full/strm_only"
     )
+    # v5.0.0 起「校验目录 / 可见性等待」已下线：列保留兼容旧数据，新任务写空串，不再读写
     check_dir: Mapped[str] = mapped_column(
-        String(512), nullable=False, comment="OpenList 校验目录（B remote_dir 的精确映射）"
+        String(512), nullable=False, default="", comment="（已废弃）原 OpenList 校验目录，保留为空串"
     )
     wait_interval_seconds: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=15, comment="OpenList 校验等待退避基数（5-120 秒）"
+        Integer, nullable=False, default=15, comment="（已废弃）原可见性等待退避基数"
     )
     openlist_wait_timeout: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=600, comment="OpenList 可见性等待超时（秒）"
+        Integer, nullable=False, default=600, comment="（已废弃）原可见性等待超时（秒）"
     )
     idle_wait_timeout: Mapped[int] = mapped_column(
         Integer, nullable=False, default=600, comment="等待绑定任务空闲超时（秒）"
@@ -50,11 +51,12 @@ class AutomationTask(Base):
     interval_seconds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=60, comment="轮次间隔（10-3600 秒）"
     )
+    # v5.0.0 起待校验名单不再维护：列保留兼容旧数据，停止读写
     pending_files: Mapped[Optional[str]] = mapped_column(
-        Text, nullable=True, comment="待校验文件 JSON 数组（remote_name 列表）"
+        Text, nullable=True, comment="（已废弃）原待校验文件 JSON 数组，停止读写"
     )
     pending_fingerprint: Mapped[Optional[str]] = mapped_column(
-        String(64), nullable=True, comment="产生 pending 时的扫描指纹；A 成功清 pending 时提交为 scan_fingerprint"
+        String(64), nullable=True, comment="（已废弃）原 pending 指纹，停止读写"
     )
     scan_fingerprint: Mapped[Optional[str]] = mapped_column(
         String(64), nullable=True, comment="上次完整成功时的扫描指纹"

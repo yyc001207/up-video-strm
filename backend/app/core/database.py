@@ -199,6 +199,21 @@ _RUNNING_STATUS_TABLES: tuple[str, ...] = (
 )
 
 
+#: v5.0.0 下线 123 云盘直传后不再使用的表（凭据与 Token 缓存，一次性销毁）
+_DROPPED_TABLES: tuple[str, ...] = ("upload_platform_config",)
+
+
+async def _drop_removed_tables() -> None:
+    """删除已下线功能的表（幂等）。
+
+    这是升级过程中唯一的数据销毁动作：``upload_platform_config`` 只存失效的
+    clientID/clientSecret 与缓存 Token，回退 4.21.0 需还原数据库备份。
+    """
+    async with engine.begin() as conn:
+        for table in _DROPPED_TABLES:
+            await conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+
+
 def stale_running_statements(tables: set[str], finished_time: str) -> list[str]:
     """生成「进程重启中断」清理语句（纯函数，便于单元测试）。"""
     statements: list[str] = []
@@ -271,6 +286,7 @@ async def init_db() -> None:
     await _ensure_upload_columns()
     await _ensure_execution_runtime_columns()
     await _drop_obsolete_columns()
+    await _drop_removed_tables()
     await _reset_stale_running_executions()
     async with AsyncSessionLocal() as session:
         await seed_default_openlist_config(session)

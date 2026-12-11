@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import weakref
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -18,198 +16,24 @@ from app.business.automation import refs
 from app.business.uploader import rename_engine
 from app.business.uploader import paths as upload_paths
 from app.business.uploader.rename_engine import DEFAULT_TEMPLATE
-from app.business.uploader.pan123_client import Pan123Client, get_file_id
 from app.business.uploader.schema import (
     UploadExecutionBatchCreate,
     UploadExecutionCreate,
-    UploadPlatformConfigUpdate,
     UploadRenamePreviewRequest,
     UploadRenameRuleCreate,
     UploadRenameRuleUpdate,
     UploadTaskCreate,
     UploadTaskUpdate,
-    UploadTestConnectionRequest,
 )
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.models.openlist.server import OpenListServer
 from app.core.models.uploader import (
     UploadExecution,
     UploadFileRecord,
-    UploadPlatformConfig,
     UploadRenameRule,
     UploadTask,
 )
-from app.core.secret_store import decrypt_secret, encrypt_secret, mask_secret
 from app.core.settings import settings
-
-# 提前 5 分钟判定过期，避免上传途中 token 失效
-TOKEN_REFRESH_MARGIN = timedelta(minutes=5)
-
-TOKEN_STATUS_NONE = "none"
-TOKEN_STATUS_VALID = "valid"
-TOKEN_STATUS_EXPIRED = "expired"
-
-# 并发保护：多个请求同时发现 token 失效时会各自申请新 token，
-# 123 云盘对 token 申请次数有限制（超限报 tokens number has exceeded the limit）。
-_TOKEN_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
-
-
-def _token_lock() -> asyncio.Lock:
-    loop = asyncio.get_running_loop()
-    lock = _TOKEN_LOCKS.get(loop)
-    if lock is None:
-        lock = asyncio.Lock()
-        _TOKEN_LOCKS[loop] = lock
-    return lock
-
-
-async def _load_config(db: AsyncSession) -> UploadPlatformConfig:
-    """读取唯一一行凭据配置，不存在时自动创建空行。"""
-    config = await db.scalar(select(UploadPlatformConfig).order_by(UploadPlatformConfig.id).limit(1))
-    if config is None:
-        config = UploadPlatformConfig()
-        db.add(config)
-        await db.commit()
-        await db.refresh(config)
-    return config
-
-
-def _token_status(config: UploadPlatformConfig) -> str:
-    if not config.access_token:
-        return TOKEN_STATUS_NONE
-    if config.token_expires_at is None:
-        return TOKEN_STATUS_VALID
-    if config.token_expires_at <= beijing_now() + TOKEN_REFRESH_MARGIN:
-        return TOKEN_STATUS_EXPIRED
-    return TOKEN_STATUS_VALID
-
-
-async def get_config(db: AsyncSession) -> dict:
-    """读取凭据配置：密钥只回显脱敏值，不返回明文。"""
-    config = await _load_config(db)
-    secret = decrypt_secret(config.client_secret)
-    return {
-        "client_id": config.client_id or "",
-        "has_secret": bool(secret),
-        "secret_masked": mask_secret(secret),
-        "token_status": _token_status(config),
-        "token_expires_at": config.token_expires_at,
-        "updated_time": config.updated_time,
-    }
-
-
-async def update_config(db: AsyncSession, data: UploadPlatformConfigUpdate) -> dict:
-    """保存凭据；clientSecret 留空表示保持不变。
-
-    只有凭据真正变化时才清空缓存的 Token：前端每次保存都会带上 clientID，
-    若无条件清空会导致每次保存后都重新申请 token（123 云盘对 token 申请次数有限制）。
-    """
-    config = await _load_config(db)
-    changed = False
-    if data.client_id is not None:
-        client_id = data.client_id.strip() or None
-        if client_id != config.client_id:
-            config.client_id = client_id
-            changed = True
-    if data.client_secret is not None and data.client_secret.strip():
-        secret = data.client_secret.strip()
-        if secret != decrypt_secret(config.client_secret):
-            config.client_secret = encrypt_secret(secret)
-            changed = True
-    if changed:
-        config.access_token = None
-        config.token_expires_at = None
-    await db.commit()
-    await db.refresh(config)
-    return await get_config(db)
-
-
-async def clear_config(db: AsyncSession) -> dict:
-    """清空 123 云盘凭据（删除配置）：clientID、clientSecret 与缓存的 Token 一并清空。"""
-    config = await _load_config(db)
-    config.client_id = None
-    config.client_secret = None
-    config.access_token = None
-    config.token_expires_at = None
-    await db.commit()
-    await db.refresh(config)
-    return await get_config(db)
-
-
-async def _resolve_credentials(
-    db: AsyncSession,
-    client_id: Optional[str] = None,
-    client_secret: Optional[str] = None,
-) -> tuple[str, str]:
-    """取凭据：优先使用本次传入值（测试连接场景），否则回退到已保存值。"""
-    config = await _load_config(db)
-    resolved_id = (client_id or "").strip() or (config.client_id or "")
-    resolved_secret = (client_secret or "").strip() or decrypt_secret(config.client_secret)
-    if not resolved_id:
-        raise BadRequestException("未配置 123 云盘 clientID，请先在全局配置中填写")
-    if not resolved_secret:
-        raise BadRequestException("未配置 123 云盘 clientSecret，请先在全局配置中填写")
-    return resolved_id, resolved_secret
-
-
-async def test_connection(db: AsyncSession, data: UploadTestConnectionRequest) -> dict:
-    """用当前凭据读取根目录，验证凭据与网络。
-
-    已保存的凭据优先复用缓存 token；仅在没有可用 token 时才申请新 token，
-    避免反复点「测试连接」消耗 123 云盘的 token 申请额度。
-    """
-    config = await _load_config(db)
-    use_saved = not (data.client_id or data.client_secret)
-    client_id, client_secret = await _resolve_credentials(db, data.client_id, data.client_secret)
-    cached_token = (
-        decrypt_secret(config.access_token)
-        if use_saved and config.access_token and _token_status(config) == TOKEN_STATUS_VALID
-        else ""
-    )
-    async with Pan123Client(client_id, client_secret) as client:
-        if cached_token:
-            try:
-                await client.list_files(cached_token, parent_file_id=0, page=1, limit=1)
-                return {"message": "连接成功"}
-            except BadRequestException as exc:
-                # 缓存 token 被提前失效时才回退到重新申请，其他错误直接抛出
-                if "鉴权失败" not in str(exc):
-                    raise
-        token, expires_at = await client.get_access_token()
-        await client.list_files(token, parent_file_id=0, page=1, limit=1)
-    if use_saved:
-        config.access_token = encrypt_secret(token)
-        config.token_expires_at = expires_at
-        await db.commit()
-        await db.refresh(config)
-    return {"message": "连接成功"}
-
-
-async def get_access_token(db: AsyncSession, *, force_refresh: bool = False) -> str:
-    """获取可用 access_token（带缓存与提前刷新；并发请求只申请一次）。"""
-    config = await _load_config(db)
-    if not force_refresh and config.access_token and _token_status(config) == TOKEN_STATUS_VALID:
-        return decrypt_secret(config.access_token)
-    async with _token_lock():
-        # 等锁期间可能已有其他请求刷新成功，拿到锁后先复查缓存
-        await db.refresh(config)
-        if not force_refresh and config.access_token and _token_status(config) == TOKEN_STATUS_VALID:
-            return decrypt_secret(config.access_token)
-        client_id, client_secret = await _resolve_credentials(db)
-        async with Pan123Client(client_id, client_secret) as client:
-            token, expires_at = await client.get_access_token()
-        config.access_token = encrypt_secret(token)
-        config.token_expires_at = expires_at
-        await db.commit()
-        await db.refresh(config)
-        return token
-
-
-async def build_client(db: AsyncSession) -> Pan123Client:
-    """构建已配置凭据的客户端（调用方负责 ``async with`` / ``aclose``）。"""
-    client_id, client_secret = await _resolve_credentials(db)
-    return Pan123Client(client_id, client_secret)
-
 
 # ---------------------------------------------------------------------------
 # 重命名规则
@@ -548,30 +372,6 @@ async def batch_delete_upload_tasks(db: AsyncSession, ids: list[int]) -> dict:
         await db.delete(task)
     await db.commit()
     return {"deleted": len(tasks)}
-
-
-# ---------------------------------------------------------------------------
-# 123 云盘目录浏览（任务配置选择目标目录用）
-# ---------------------------------------------------------------------------
-
-
-async def list_remote_dirs(db: AsyncSession, parent_id: int = 0, path: str = "/") -> dict:
-    """列出 123 云盘某个目录下的子目录（不自动创建，缺失时由调用方提示）。"""
-    token = await get_access_token(db)
-    async with await build_client(db) as client:
-        files = await client.list_all_files(token, parent_file_id=parent_id)
-    items = [
-        {
-            "file_id": get_file_id(item),
-            "file_name": str(item.get("filename") or ""),
-            "type": int(item.get("type") or 0),
-            "is_dir": int(item.get("type") or 0) == 1,
-        }
-        for item in files
-        if int(item.get("type") or 0) == 1
-    ]
-    items.sort(key=lambda item: item["file_name"].lower())
-    return {"parent_id": parent_id, "path": path, "items": items}
 
 
 # ---------------------------------------------------------------------------

@@ -12,8 +12,6 @@ from app.business.automation.execution_logger import channel, recent_frames
 from app.business.automation.schema import (
     AutomationBatchDeleteRequest,
     AutomationBatchStartRequest,
-    AutomationCheckDirRequest,
-    AutomationPendingClearRequest,
     AutomationStartRequest,
     AutomationTaskCreate,
     AutomationTaskUpdate,
@@ -66,12 +64,7 @@ async def batch_delete_tasks(data: AutomationBatchDeleteRequest, db: AsyncSessio
     return success_response(data=await service.batch_delete_tasks(db, data.ids))
 
 
-@router.post("/tasks/check-dir", summary="检测校验目录映射")
-async def check_dir(data: AutomationCheckDirRequest, db: AsyncSession = Depends(get_db)):
-    return success_response(data=await service.check_dir(db, data))
-
-
-@router.get("/bind-options", summary="可选绑定任务与推导的校验目录")
+@router.get("/bind-options", summary="可选绑定的上传/STRM 任务")
 async def bind_options(
     include_task_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
@@ -85,16 +78,8 @@ async def bind_options(
 async def _ensure_startable(db: AsyncSession, task: AutomationTask, params: dict) -> None:
     if engine.is_running(task.id):
         raise BadRequestException("任务正在运行")
-    probe = await service.check_dir(
-        db,
-        AutomationCheckDirRequest(
-            upload_task_id=task.upload_task_id,
-            check_dir=task.check_dir,
-            task_id=task.id,
-        ),
-    )
-    if not probe["reachable"]:
-        raise BadRequestException(f"校验目录不可访问：{probe['error'] or '未知错误'}")
+    # 绑定关系再做一次轻校验：上传任务待重配 / 目录不在 STRM 扫描路径下都不能启动
+    await service.validate_binding(db, task)
     await service.apply_run_params(db, task, params)
     await engine.start_task(task.id, force_round=True)
 
@@ -152,16 +137,6 @@ async def reset_fingerprint(task_id: int, db: AsyncSession = Depends(get_db)):
     return success_response(data=await service.reset_fingerprint(db, task_id))
 
 
-@router.post("/tasks/{task_id}/pending/clear", summary="清空待校验文件")
-async def clear_pending(
-    task_id: int,
-    data: Optional[AutomationPendingClearRequest] = None,
-    db: AsyncSession = Depends(get_db),
-):
-    remote_names = data.remote_names if data else None
-    return success_response(data=await service.clear_pending(db, task_id, remote_names))
-
-
 # ---------- 运行历史 ----------
 
 
@@ -199,11 +174,6 @@ async def get_run_logs(
     limit: int = Query(default=200, ge=1, le=2000),
 ):
     return success_response(data=service.read_run_logs(run_id, offset=offset, limit=limit))
-
-
-@router.post("/runs/{run_id}/retry-failed", summary="重试失败文件（写回 pending，不自动启动）")
-async def retry_failed(run_id: int, db: AsyncSession = Depends(get_db)):
-    return success_response(data=await service.retry_failed(db, run_id))
 
 
 # ---------- 实时日志（WebSocket） ----------

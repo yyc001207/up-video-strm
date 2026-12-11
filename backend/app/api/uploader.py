@@ -1,4 +1,7 @@
-"""上传管理路由：``/api/upload/*``（123 云盘凭据、重命名规则、上传任务、执行与实时日志）。"""
+"""上传管理路由：``/api/upload/*``（重命名规则、上传任务、执行与实时日志）。
+
+123 云盘凭据与目录浏览接口已在 v5.0.0 下线，上传目标改为 OpenList。
+"""
 
 from typing import Optional
 
@@ -12,39 +15,17 @@ from app.business.uploader.schema import (
     UploadExecutionCancel,
     UploadExecutionCreate,
     UploadExecutionStart,
-    UploadPlatformConfigUpdate,
     UploadRenamePreviewRequest,
     UploadRenameRuleCreate,
     UploadRenameRuleUpdate,
     UploadTaskCreate,
     UploadTaskUpdate,
-    UploadTestConnectionRequest,
 )
 from app.core.database import get_db
 from app.utils.responses import success_response
 from app.websocket.manager import ws_manager
 
 router = APIRouter()
-
-
-@router.get("/config", summary="123 云盘凭据配置")
-async def get_platform_config(db: AsyncSession = Depends(get_db)):
-    return success_response(data=await service.get_config(db))
-
-
-@router.put("/config", summary="保存 123 云盘凭据")
-async def update_platform_config(data: UploadPlatformConfigUpdate, db: AsyncSession = Depends(get_db)):
-    return success_response(data=await service.update_config(db, data))
-
-
-@router.delete("/config", summary="清空 123 云盘凭据")
-async def clear_platform_config(db: AsyncSession = Depends(get_db)):
-    return success_response(data=await service.clear_config(db))
-
-
-@router.post("/config/test-connection", summary="测试 123 云盘凭据连通性")
-async def test_platform_connection(data: UploadTestConnectionRequest, db: AsyncSession = Depends(get_db)):
-    return success_response(data=await service.test_connection(db, data))
 
 
 # ---------------------------------------------------------------------------
@@ -115,15 +96,6 @@ async def update_upload_task(task_id: int, data: UploadTaskUpdate, db: AsyncSess
 @router.delete("/tasks/{task_id}", summary="删除上传任务")
 async def delete_upload_task(task_id: int, db: AsyncSession = Depends(get_db)):
     return success_response(data=await service.delete_upload_task(db, task_id))
-
-
-@router.get("/remote/dirs", summary="浏览 123 云盘目录")
-async def list_remote_dirs(
-    parent_id: int = 0,
-    path: str = "/",
-    db: AsyncSession = Depends(get_db),
-):
-    return success_response(data=await service.list_remote_dirs(db, parent_id, path))
 
 
 # ---------------------------------------------------------------------------

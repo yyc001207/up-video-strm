@@ -105,7 +105,7 @@ npm run preview                   # 本地预览构建产物
 | [docs/pending-design-and-plans/v4.9.0-ui-review-round2.md](docs/pending-design-and-plans/v4.9.0-ui-review-round2.md) | 第二轮 UI 评审与修复方案（v4.9.0–4.9.1 已实施）：全局错误治理、运行状态聚合、列表筛选与布局一致性（历史记录） |
 | [docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md](docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md) | 前端复用重构方案（方案，待批准）：只抽纯函数与 headless composable，禁止中间商组件；含重复点实测、判据、验收与「明确不做」清单 |
 | [docs/pending-design-and-plans/v4.19.6-pending-items.md](docs/pending-design-and-plans/v4.19.6-pending-items.md) | 待定事项：已形成结论但未批准实施的改动计划与待确认取舍（当前：日志组件与日志管线抽取） |
-| [docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md](docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md) | 上传目标迁移方案（5.0.0，待确认）：123 云盘直传 → OpenList fs/put、目录结构保留上传、自动追更链路收敛 |
+| [docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md](docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md) | 上传目标迁移方案（5.0.0，已确认待实施）：123 云盘直传 → OpenList fs/put、目录结构保留上传、自动追更链路收敛、retry-a 重跑入口 |
 | [docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md](docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md) | 早期界面重构方案（v2.1.0 已实施）：布局、导航、日志与响应式基线（历史记录） |
 | [AGENTS.md](AGENTS.md) | 开发规范与交付前检查清单 |
 | [LICENSE](LICENSE) | MIT 许可证 |

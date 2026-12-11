@@ -46,7 +46,7 @@ backend/
 
 | 文件 | 职责 |
 |------|------|
-| [service.py](../../backend/app/business/uploader/service.py) | 重命名规则、上传任务（绑定 OpenList 服务器与远端目录、`needs_reconfigure` 派生、旧任务重配拦截）、执行记录/历史/日志读取、配置 seed |
+| [service.py](../../backend/app/business/uploader/service.py) | 重命名规则、上传任务（单服务器自动绑定、任务名称缺省时由 `remote_dir` 派生）、执行记录/历史/日志读取、配置 seed |
 | [openlist_transfer.py](../../backend/app/business/uploader/openlist_transfer.py) | OpenList 上传客户端：`ensure_dirs`（`fs/mkdir` + `fs/list` 幂等复核）、`list_dir`、`put_file`（`PUT /api/fs/put`，同步 httpx + 带 `fileno()` 的读取器，显式 `Content-Length` 不产生 chunked）、`remove_file`；401/403 不重试、405 或只读文案映射 `B_STORAGE_READONLY`、404 重建目录后重试、429/5xx 退避重试、取消清理半截文件 |
 | [paths.py](../../backend/app/business/uploader/paths.py) | 远端路径工具：`normalize_remote_dir`（去重复斜杠/尾斜杠、拒根目录）、`validate_segment`（空段、`.`、`..`、分隔符、控制字符、Windows 非法字符）、`join_remote_path`（`remote_dir + relative_dir + 文件名`，长度 ≤1024、层级 ≤8）、`build_dir_chain`、`parent_remote_dir` |
 | [scanner.py](../../backend/app/business/uploader/scanner.py) | 本地目录扫描与视频过滤（扩展名来自全局「视频格式」），记录 `relative_dir`（相对本地根目录的子目录，根层为空串）并按 `(relative_dir, name.lower())` 排序；不再计算 MD5；跳过下载中/临时文件（`is_partial_file`：`.!qB`、`.part`、`.crdownload`、`.aria2` 等）并返回忽略数量供日志提示 |
@@ -60,7 +60,7 @@ backend/
 
 | 文件 | 职责 |
 |------|------|
-| [service.py](../../backend/app/business/automation/service.py) | 任务 CRUD、绑定唯一性校验（同一上传/STRM 任务只能绑定一个自动化任务）、绑定选项、绑定映射校验（同服务器 + 上传目录在 STRM 扫描路径下）、运行历史查询 |
+| [service.py](../../backend/app/business/automation/service.py) | 任务 CRUD（名称缺省时沿用绑定 STRM 任务名称）、绑定唯一性校验（同一上传/STRM 任务只能绑定一个自动化任务）、绑定选项、绑定映射校验（同服务器 + 上传目录在 STRM 扫描路径下）、运行历史查询 |
 | [schema.py](../../backend/app/business/automation/schema.py) | Pydantic 请求模型（创建/更新/批量删除/启动参数，`extra="forbid"`；时间参数 3 项：空闲等待上限 / 阶段超时 / 轮次间隔） |
 | [registry.py](../../backend/app/business/automation/registry.py) | 进程内运行登记：运行任务、停止事件、每任务锁、运行态快照（阶段 / 下一轮时间 / 当前运行 id） |
 | [execution_engine.py](../../backend/app/business/automation/execution_engine.py) | 每任务后台循环：指纹判断 → 等待 A/B 空闲 → 触发上传 → 预热目标目录及祖先链（`fs/list(refresh=True)`，重试 3 次）→ 触发 STRM → 收尾（指纹 / 连续失败计数）；超时、退避与停止 |
@@ -85,7 +85,7 @@ backend/
 
 ## 数据层
 
-- 无 Alembic；启动时 [database.py](../../backend/app/core/database.py) 用 `create_all` 建表 + `PRAGMA`/`ALTER TABLE` 轻量列级迁移，并写入默认全局配置。上传模块的列由 `_ensure_upload_columns()` 为旧库自动 `ADD COLUMN`：`upload_rename_rule.episode_pattern`、`upload_execution.episode_pattern/server_id`、`upload_task.server_id`、`upload_file_record.relative_dir/remote_path`；`_drop_removed_tables()` 幂等执行 `DROP TABLE IF EXISTS upload_platform_config`（v5.0.0 下线 123 云盘凭据，唯一的数据销毁动作）。
+- 无 Alembic；启动时 [database.py](../../backend/app/core/database.py) 用 `create_all` 建表 + `PRAGMA`/`ALTER TABLE` 轻量列级迁移，并写入默认全局配置。上传模块的列由 `_ensure_upload_columns()` 为旧库自动 `ADD COLUMN`：`upload_rename_rule.episode_pattern`、`upload_execution.episode_pattern/server_id`、`upload_task.server_id`、`upload_file_record.relative_dir/remote_path`；`_drop_removed_tables()` 幂等执行 `DROP TABLE IF EXISTS upload_platform_config`（v5.0.0 下线 123 云盘凭据）。`_purge_legacy_upload_config()` 在 v5.1.0 升级时删除 123 云盘时期遗留的上传任务/执行记录/文件明细及其绑定的自动化任务（单服务器改造后不再提供「待重新配置」）。
 - 废弃列清理：`obsolete_column_statements()` 会针对旧库中已不再映射的物理列（`open_list_execution.strip_series`/`server_name`、`open_list_config.log_to_db`、`open_list_server.name`）生成 `ALTER TABLE ... DROP COLUMN`，`init_db()` 在 SQLite ≥ 3.35 时执行，避免旧库 `NOT NULL` 列导致新代码 INSERT 失败（4.1.1 修复）。
 - 数据表：`open_list_config`、`open_list_server`、`open_list_server_dir`、`open_list_task`、`open_list_execution`、`open_list_log`；上传管理另有 `upload_rename_rule`、`upload_task`、`upload_execution`、`upload_file_record`（`upload_platform_config` 已于 v5.0.0 删除）；自动化任务另有 `automation_task`、`automation_run`。
 - 输出根目录：`open_list_config.output_root`（可空）。任务输出目录以 `/` 开头时由 [strm_generator.resolve_output_base()](../../backend/app/business/openlist/strm_generator.py) 相对其解析；为空回退 `CWD/output`（源码运行即 `backend/output`；冻结运行已 `chdir` 到数据目录，落在 `%LOCALAPPDATA%\up-video-strm\output`）。

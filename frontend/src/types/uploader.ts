@@ -43,7 +43,7 @@ export interface UploadTask {
   local_dir: string
   /** OpenList 远端目录绝对路径（以 `/` 开头，无尾斜杠），如 `/media/Show`。 */
   remote_dir: string
-  /** 绑定的 OpenList 服务器 ID；`null` 表示旧任务待重新配置。 */
+  /** 绑定的 OpenList 服务器 ID（单服务器项目自动绑定；历史数据可能为空）。 */
   server_id: number | null
   /** 服务器展示信息（后端返回 URL）。 */
   server_name: string | null

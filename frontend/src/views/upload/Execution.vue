@@ -8,7 +8,7 @@
  * 执行时序：本页只调用 batchCreateExecutions 落库，随后带参跳转运行详情页，
  * 由运行详情页在 WebSocket 连接成功后再逐个启动（排队串行），确保完整记录日志。
  * 差异点：上传模块的执行参数为「同名冲突 / 并发上传 / 失败重试 / 试运行」；
- * 旧任务（未绑定 OpenList 服务器）为「待重新配置」，选中即拦截并要求先去任务页重配。
+ * 升级时会清理未绑定服务器的旧任务，正常不会出现无法执行的任务。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'

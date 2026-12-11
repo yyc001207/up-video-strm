@@ -81,7 +81,7 @@ API 路由（backend/app/api/*.py）── 只做参数校验与调用
 | `B_SCAN_ERROR` | 上传引擎 | 扫描 / 重命名失败，没有可上传文件 |
 | `B_OPENLIST_ERROR` | 上传引擎 / 自动化 | OpenList 目录读取、建目录、`fs/put`、预热失败（原名 `B_CLOUD_ERROR`） |
 | `B_STORAGE_READONLY` | 上传引擎 | 存储不支持上传（HTTP 405 / 只读文案） |
-| `UPLOAD_TASK_RECONFIG_REQUIRED` | 上传引擎 | 旧任务未绑定 OpenList 服务器/目录，执行前必须重配 |
+| `UPLOAD_TASK_RECONFIG_REQUIRED` | 上传引擎 | 防御性错误：上传任务缺少服务器绑定（升级会清理旧任务，正常不可达） |
 | `B_NO_PROGRESS` | 上传引擎 | 全部文件上传失败，本轮无任何进展 |
 | `B_CANCELLED` | 上传引擎 / 自动化 | 用户取消上传 |
 | `IDLE_TIMEOUT` | 自动化 | 等待 A/B 空闲超时 |
@@ -224,7 +224,7 @@ asyncio.create_task(run_generation(...))
 
 | 页面 | 路由 | 作用 |
 |------|------|------|
-| 任务 | `/upload/tasks` | 上传任务（本地目录、云端目录、季数、起始集号、命名规则） |
+| 任务 | `/upload/tasks` | 上传任务（先选远端目录、再选本地目录；名称由远端目录自动生成；服务器全局唯一；季数、起始集号、命名规则） |
 | 命名规则 | `/upload/rename` | 模板 CRUD、集数正则、预览 |
 | 开始执行 | `/upload/execution` | 选任务 / 执行参数 / 启动、正在执行列表 |
 | 运行详情 | `/upload/realtime` | 六阶段进度、逐文件日志、批量排队 |
@@ -234,7 +234,8 @@ asyncio.create_task(run_generation(...))
 
 - （v5.0.0 已删除）`upload_platform_config`：原 123 云盘 Client ID / Secret 与缓存 Token，升级时 `DROP TABLE`。
 - `upload_rename_rule`：命名规则（模板、可选自定义集数正则）。
-- `upload_task`：`local_dir`、`remote_dir`、`season`、`start_episode`、`rename_rule_id`。
+- `upload_task`：`name`（缺省时由 `remote_dir` 按 STRM 命名规则派生）、`local_dir`、`remote_dir`、`server_id`（单服务器自动绑定）、`season`、`start_episode`、`rename_rule_id`。
+  升级时 `_purge_legacy_upload_config()` 会删除 `server_id` 为空或服务器已删除的旧任务及其执行记录。
 - `upload_execution`：执行参数快照（冲突策略、并发、重试、试运行）、统计、错误码、触发来源。
 - `upload_file_record`：每个文件一行（本地路径、远端名、大小、MD5、状态、阶段、原因、云端 fileId）。
 
@@ -343,14 +344,14 @@ run_upload → _run_pipeline：
 
 | 页面 | 路由 | 作用 |
 |------|------|------|
-| 任务 | `/automation/tasks` | 绑定上传/STRM 任务（保存时校验同服务器 + 目录在扫描路径下）、上传与生成参数 |
+| 任务 | `/automation/tasks` | 名称沿用所选 STRM 任务；绑定上传/STRM 任务（保存时校验同服务器 + 目录在扫描路径下）、上传与生成参数 |
 | 开始执行 | `/automation/execution` | 批量启动/停止、3 项时间参数 |
 | 运行详情 | `/automation/realtime` | 任务 / 本轮 / 连接三层状态、A/B 日志镜像 |
 | 运行记录 | `/automation/history` | 轮次记录、失败原因、A/B 执行摘要、日志回放 |
 
 ### 4.2 数据对象
 
-- `automation_task`：`name`、`upload_task_id`、`openlist_task_id`、`upload_concurrency`、`upload_retry_times`、`openlist_mode`（incremental / full / strm_only）、3 项时间参数（`idle_wait_timeout` / `stage_timeout` / `interval_seconds`）、`scan_fingerprint`、`scan_time`、`last_round_no`、`consecutive_failures`。
+- `automation_task`：`name`（直接沿用绑定 STRM 任务的名称）、`upload_task_id`、`openlist_task_id`、`upload_concurrency`、`upload_retry_times`、`openlist_mode`（incremental / full / strm_only）、3 项时间参数（`idle_wait_timeout` / `stage_timeout` / `interval_seconds`）、`scan_fingerprint`、`scan_time`、`last_round_no`、`consecutive_failures`。
   `check_dir` / `wait_interval_seconds` / `openlist_wait_timeout` / `pending_files` / `pending_fingerprint` 列在 v5.0.0 保留但**不再读写**（旧任务 `check_dir` 写空串）。
 - `automation_run`：一轮一行（轮次号、状态、阶段、B/A 执行 ID、新增/跳过文件数、空闲等待耗时、错误码、日志路径）。
 
@@ -358,10 +359,10 @@ run_upload → _run_pipeline：
 
 1. 一个上传任务 / STRM 任务同一时间只能被一个自动化任务绑定：创建/编辑时校验（部分唯一索引 + 400），绑定下拉会把已被占用的任务置灰并显示占用者。
 2. 保存时做一次简单映射校验（不探测、不建目录）：
-   - 上传任务必须已绑定 OpenList 服务器（旧任务 → 「该任务为旧配置，请重新选择…」）；
+   - 上传任务必须已绑定 OpenList 服务器（升级会清理旧任务；缺失时提示重新创建上传任务）；
    - 上传任务与 STRM 任务必须在同一服务器；
    - 上传任务 `remote_dir` 必须位于 STRM 任务 `process_path` 之下。
-3. 启动前 `service.validate_binding` 再复核一次，避免绑定后任务被改成待重配状态。
+3. 启动前 `service.validate_binding` 再复核一次，避免绑定后上传任务被改成未绑定状态。
 
 ### 4.4 启动与停止
 
@@ -538,7 +539,7 @@ run_upload → _run_pipeline：
 | 字幕没上传 | 上传日志「未匹配到视频的字幕」 | 字幕不在同目录、前缀/集数匹配不上 |
 | 自动追更一直不动 | `/automation/execution` 运行阶段、运行记录 | 等待 A/B 空闲、指纹未变化（本地无新增文件） |
 | 自动追更报 `B_OPENLIST_ERROR` | 轮次日志的「目录预热失败」行 | OpenList 不可达或目录被删；预热重试 3 次后仍失败 |
-| 上传任务无法启动 | 上传任务列表「待重新配置」标签 | 旧任务未绑定服务器/目录，需在任务页重选 |
+| 上传任务无法启动 | 上传任务列表的服务器列 / 执行日志 | 升级已清理旧任务；若服务器列显示「—」说明绑定缺失，重新创建上传任务 |
 | 自动追更停止 | 运行记录错误码、托盘通知 | 连续 3 轮失败或致命配置错误 |
 | 改名后文件名不对 | `/renamer` 重扫结果、`rename_logs/rename.log` | 集数解析、语言标记、拆分季设置 |
 | 安装升级后看不到新页面 | WebView2 缓存、`index.html` 缓存头 | 旧入口 HTML 被缓存（4.20.1 已修，重新安装/刷新） |

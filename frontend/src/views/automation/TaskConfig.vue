@@ -87,8 +87,9 @@
 
     <el-drawer v-model="drawerVisible" :title="drawerTitle" size="560px">
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
-        <el-form-item label="任务名称" prop="name">
-          <el-input v-model="form.name" placeholder="例如：某剧 自动上传 + 生成" maxlength="128" />
+        <el-form-item label="任务名称">
+          <el-input :model-value="derivedName" disabled placeholder="选择 STRM 任务后自动沿用其名称" />
+          <div class="form-tip">任务名称直接沿用所选 STRM 任务的名称，无需单独填写</div>
         </el-form-item>
 
         <el-form-item label="上传任务" prop="upload_task_id">
@@ -108,20 +109,11 @@
               <div class="option-row">
                 <span>{{ option.name }}</span>
                 <span class="option-row__hint">
-                  {{
-                    option.bound_by
-                      ? `已绑定：${option.bound_by}`
-                      : option.needs_reconfigure
-                        ? '待重新配置（未绑定服务器）'
-                        : option.remote_dir || '未设置远端目录'
-                  }}
+                  {{ option.bound_by ? `已绑定：${option.bound_by}` : option.remote_dir || '未设置远端目录' }}
                 </span>
               </div>
             </el-option>
           </el-select>
-          <div v-if="selectedUploadNeedsReconfigure" class="form-tip form-tip--warn">
-            该上传任务待重新配置：请先到「上传任务」页为它选择 OpenList 服务器与目录，否则无法执行
-          </div>
         </el-form-item>
 
         <el-form-item label="STRM 任务" prop="openlist_task_id">
@@ -186,7 +178,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import {
   ElMessage,
@@ -235,11 +227,10 @@ const emptyDescription = computed(() =>
   keyword.value.trim() ? '没有匹配的自动追更' : '暂无自动追更，创建后将串联「上传」与「STRM 生成」'
 )
 const drawerTitle = computed(() => (editingId.value ? '编辑自动追更' : '新建自动追更'))
-/** 选中的上传任务是否待重新配置（旧任务未绑定服务器）。 */
-const selectedUploadNeedsReconfigure = computed(() => {
-  const option = uploadOptions.value.find(item => item.id === form.upload_task_id)
-  return Boolean(option?.needs_reconfigure)
-})
+/** 任务名称：直接沿用所选 STRM 任务的名称。 */
+const derivedName = computed(
+  () => openlistOptions.value.find(item => item.id === form.openlist_task_id)?.name ?? ''
+)
 
 function createDefaultForm(): AutomationTaskPayload {
   return {
@@ -254,8 +245,12 @@ function createDefaultForm(): AutomationTaskPayload {
 
 const form = reactive<AutomationTaskPayload>(createDefaultForm())
 
+/** STRM 任务变化时同步名称（名称不是独立字段）。 */
+watch(derivedName, value => {
+  form.name = value
+})
+
 const formRules: FormRules = {
-  name: [{ required: true, message: '请输入任务名称', trigger: 'blur' }],
   upload_task_id: [{ required: true, message: '请选择上传任务', trigger: 'change' }],
   openlist_task_id: [{ required: true, message: '请选择 STRM 任务', trigger: 'change' }]
 }
@@ -323,6 +318,7 @@ async function openEdit(task: AutomationTask): Promise<void> {
     openlist_mode: task.openlist_mode
   } satisfies AutomationTaskPayload)
   await loadOptions(task.id)
+  form.name = derivedName.value
   drawerVisible.value = true
   formRef.value?.clearValidate()
 }
@@ -331,9 +327,10 @@ async function handleSave(): Promise<void> {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
   if (form.upload_task_id === null || form.openlist_task_id === null) return
+  if (!derivedName.value) return
   saving.value = true
   try {
-    const payload: AutomationTaskPayload = { ...form, name: form.name.trim() }
+    const payload: AutomationTaskPayload = { ...form, name: derivedName.value }
     if (editingId.value) {
       await automationApi.updateTask(editingId.value, payload)
     } else {

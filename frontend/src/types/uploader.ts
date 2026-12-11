@@ -47,8 +47,6 @@ export interface UploadTask {
   server_id: number | null
   /** 服务器展示信息（后端返回 URL）。 */
   server_name: string | null
-  /** 派生标记：未绑定服务器或服务器已删除，执行前必须重选服务器与目录。 */
-  needs_reconfigure: boolean
   season: number
   start_episode: number
   rename_rule_id: number | null

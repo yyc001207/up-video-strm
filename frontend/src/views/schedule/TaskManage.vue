@@ -7,6 +7,7 @@ import { openlistApi } from '@/api/openlist'
 import BulkBar from '@/components/BulkBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { useOpenlistStore } from '@/stores/openlist'
+import { buildTaskName } from '@/utils/openlistPath'
 import type { OpenListTask } from '@/types/openlist'
 import DirTreePanel from '@/components/DirTreePanel.vue'
 
@@ -189,19 +190,6 @@ const quickNewDirs = ref('')
 
 // 单服务器模式：父级目录直接取全局唯一服务器的配置
 const quickParentOptions = computed(() => store.server?.parent_dirs ?? [])
-
-/** 任务名称：季文件夹（Season 01 / S01 / Season 1 等）→「上级文件夹名S季号」，其余取目录名。 */
-function buildTaskName(path: string): string {
-  const parts = path.split('/').filter(Boolean)
-  const base = parts[parts.length - 1] ?? ''
-  // 匹配季文件夹：Season 01 / season2 / S01 / s3（不区分大小写），季号原样保留
-  const seasonMatch = /^(?:season\s*|s)(\d+)$/i.exec(base)
-  if (seasonMatch) {
-    const parent = parts[parts.length - 2]
-    if (parent) return `${parent}S${seasonMatch[1]}`
-  }
-  return base
-}
 
 /** 输出目录推导：全局「输出目录前缀」+（可选父级目录 + ）相对父级目录的路径。
  * 带父级目录：以父级目录开头（如 /emby/电视剧）；不带：以一级子目录开头（如 /电视剧）。

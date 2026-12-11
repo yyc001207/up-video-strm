@@ -43,8 +43,6 @@ export interface AutomationUploadTaskOption {
   name: string
   remote_dir: string
   server_id: number | null
-  /** 上传任务待重配（未绑定服务器）时为 true，需先在上传页重选服务器与目录。 */
-  needs_reconfigure: boolean
   bound_by: string | null
 }
 

@@ -115,13 +115,10 @@ function toggleSelectAll(): void {
 
 function taskMeta(task: UploadTask): string {
   const season = `S${String(task.season).padStart(2, '0')}`
-  const server = task.server_name || '未绑定服务器'
+  const server = task.server_name || '—'
   const dir = task.remote_dir || '（未设置远端目录）'
   return `${server} · ${dir} · ${season} 起第 ${task.start_episode} 集`
 }
-
-/** 旧任务（待重新配置）不允许执行：需先回任务页选 OpenList 服务器与目录。 */
-const reconfigureTasks = computed(() => selectedTasks.value.filter(task => task.needs_reconfigure))
 
 async function loadTasks(): Promise<void> {
   const res = await uploaderApi.listTasks()
@@ -156,12 +153,6 @@ async function load(): Promise<void> {
 async function execute(): Promise<void> {
   if (selectedIds.value.length === 0) {
     ElMessage.warning('请先在左侧勾选要执行的任务')
-    return
-  }
-  if (reconfigureTasks.value.length > 0) {
-    ElMessage.error(
-      `所选任务中有 ${reconfigureTasks.value.length} 个为旧配置（UPLOAD_TASK_RECONFIG_REQUIRED），请先在上传任务页重新选择 OpenList 服务器与目录`
-    )
     return
   }
   if (executing.value) return
@@ -309,15 +300,6 @@ onBeforeUnmount(() => {
                 <span class="task-row__info">
                   <span class="task-row__name">{{ task.name }}</span>
                   <span class="task-row__path" :title="taskMeta(task)">{{ taskMeta(task) }}</span>
-                  <el-tag
-                    v-if="task.needs_reconfigure"
-                    size="small"
-                    type="warning"
-                    effect="plain"
-                    class="task-row__tag"
-                  >
-                    待重新配置
-                  </el-tag>
                 </span>
               </div>
             </div>
@@ -704,10 +686,6 @@ onBeforeUnmount(() => {
     white-space: nowrap;
   }
 
-  &__tag {
-    flex-shrink: 0;
-    margin-left: var(--up-strm-space-2);
-  }
 }
 
 // 执行参数

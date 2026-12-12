@@ -43,7 +43,7 @@
 - **自动追更 · 开始执行**：采用三栏工作区；左栏勾选与锁定、底部「全选可选 / 重置指纹」；中栏 3 项时间参数固定 180px 宽并保留「多任务取值不同」提示；右栏摘要与启动；「正在执行」改为行式面板，头部提供全选 / 已选计数 / 批量停止；支持 `?tasks=` 带入任务；轮询改用 `usePolling`，无运行任务时不发请求。
 - **自动追更 · 运行详情**：改用 `.rt-page` 骨架；工具条并排任务 / 本轮 / 连接三枚胶囊；摘要卡展示当前轮次、当前阶段、本轮状态、用时与侧栏执行状态 / 当前任务 / 连接；失败提示改为页内错误条；三层状态推导与自动重连逻辑不变。
 - **自动追更 · 运行记录**：改为 `QueryTable`（任务 / 状态 / 时间范围筛选，服务端分页；工具栏日志文件夹与刷新）；行内「详情」抽屉改为摘要 + 三项统计 + 键值 + A/B 执行摘要，「日志」抽屉改用 `LogViewer` 回放。
-- **通用样式**：`styles/ui.scss` 新增三个模块共用的执行工作区（`.page--exec / .exec-grid / .exec-panel / .pick-row / .sel-row / .run-row`）、运行详情（`.rt-page / .rt-stats / .rt-side / .conn / .q-chip / .log-shell`）与运行记录抽屉（`.exec-detail / .detail-hero / .stat-grid / .kv-list / .drawer-footer`）原语；删除 `styles/global.scss` 已无引用的 `.toolbar / .list-page / .list-card` 历史列表骨架，删除不再使用的 `BulkBar.vue` / `StatusDot.vue`。
+- **通用样式**：`styles/ui.scss` 新增三个模块共用的执行工作区（`.page--exec / .exec-grid / .exec-panel / .pick-row / .sel-row / .run-row`）、运行详情（`.rt-page / .rt-stats / .rt-side / .conn / .q-chip / .log-shell`）与运行记录抽屉（`.exec-detail / .detail-hero / .stat-grid / .kv-list / .drawer-footer`）原语；STRM 开始执行 / 运行详情删除与全局原语重复的 794 行 scoped 样式，改为直接复用；删除 `styles/global.scss` 已无引用的 `.toolbar / .list-page / .list-card` 历史列表骨架，删除不再使用的 `BulkBar.vue` / `StatusDot.vue`。
 - **兼容性**：接口、数据库结构、配置项与执行时序均未变化；执行记录、日志文件与参数快照格式不变，升级无需迁移。
 - **文档**：`docs/rules/frontend.md`、`docs/module-workflows.md`、`manual/用户手册.md` 同步页面结构与操作说明。
 - **测试**：`vue-tsc -b --force` 通过、前端单测 78 项全部通过、`npm run build` 通过；云盘上传任务 / 开始执行与自动追更运行详情页面在浏览器中人工验证通过。

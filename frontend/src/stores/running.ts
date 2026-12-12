@@ -12,7 +12,7 @@ import type { AutomationActiveTask } from '@/types/automation'
 import { percentOf, scheduleProgress, uploadProgress } from '@/utils/execution'
 
 /** 顶栏轮询间隔（壳层统一轮询；页面可见时才执行，避免后台无意义请求）。 */
-export const RUNNING_POLL_MS = 30000
+export const RUNNING_POLL_MS = 5000
 /** 最近一次失败后视为「连接失败」的窗口。 */
 export const OFFLINE_WINDOW_MS = 30000
 /** 顶栏运行胶囊最多取多少条运行中执行来算加权进度；超过则只显示数量。 */

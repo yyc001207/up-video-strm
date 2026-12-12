@@ -56,7 +56,7 @@ const showModule = computed(() => moduleLabel.value !== pageLabel.value)
         :title="runCount > 0 ? '查看运行详情' : '当前没有正在执行的任务'"
         @click="drawerOpen = true"
       >
-        <span class="ring" />
+        <span v-if="runCount > 0" class="run-dot" aria-hidden="true" />
         <template v-if="runCount > 0"><b>{{ runCount }}</b> 个任务运行中</template>
         <template v-else>当前空闲</template>
       </button>
@@ -177,13 +177,14 @@ const showModule = computed(() => moduleLabel.value !== pageLabel.value)
   font-weight: 600;
 }
 
-.run-capsule .ring {
-  width: 12px;
-  height: 12px;
-  border: 2px solid rgba(10, 89, 247, 0.2);
-  border-top-color: var(--brand);
+// 运行中只用一个呼吸圆点表达，不再使用旋转进度环；空闲时不显示圆点
+.run-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  animation: uv-spin 0.9s linear infinite;
+  background: currentcolor;
+  animation: uv-pulse 1.6s infinite;
 }
 
 .run-capsule.is-idle {
@@ -191,12 +192,9 @@ const showModule = computed(() => moduleLabel.value !== pageLabel.value)
   color: var(--t3);
 }
 
-.run-capsule.is-idle .ring {
-  border-color: rgba(24, 36, 49, 0.18);
-  animation: none;
-}
-
-html.dark .run-capsule.is-idle .ring {
-  border-color: rgba(255, 255, 255, 0.22);
+@media (prefers-reduced-motion: reduce) {
+  .run-dot {
+    animation: none;
+  }
 }
 </style>

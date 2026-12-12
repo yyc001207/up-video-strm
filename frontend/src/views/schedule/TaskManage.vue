@@ -17,6 +17,7 @@ import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import DirTreePanel from '@/components/DirTreePanel.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
+import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
 import { buildTaskName } from '@/utils/openlistPath'
 import { beijingMillis, formatRelativeTime } from '@/utils/date'
@@ -424,9 +425,31 @@ async function handleRefresh(): Promise<void> {
   await tableRef.value?.refresh()
 }
 
+// 运行中任务每 5s 刷新一次：任务结束后「执行中」圆点、最近执行状态与编辑锁定能及时解除
+const runningPoll = usePolling(
+  async () => {
+    const before = new Set(store.runningTaskIds)
+    try {
+      await store.fetchRunning(true)
+    } catch {
+      /* 拦截器已提示 */
+      return
+    }
+    const after = store.runningTaskIds
+    const changed =
+      before.size !== after.size || [...before].some(id => !after.has(id))
+    if (!changed) return
+    // 运行态发生变化（启动 / 结束）：重拉任务列表，让「最近执行」胶囊同步到最新状态
+    await refreshList()
+    await tableRef.value?.refresh()
+  },
+  { interval: 5000, visibleOnly: true }
+)
+
 onMounted(async () => {
   await refreshList()
   await store.fetchTasks()
+  runningPoll.start()
 })
 </script>
 

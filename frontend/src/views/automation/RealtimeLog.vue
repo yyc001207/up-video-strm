@@ -26,6 +26,7 @@ import { beijingMillis } from '@/utils/date'
 import { clockText } from '@/utils/format'
 import { deriveRunDetailView } from '@/utils/automationState'
 import type { StatusTone } from '@/utils/status'
+import { useRunningStore } from '@/stores/running'
 import type { AutomationRunStatus, AutomationRuntimeState, AutomationTask, AutomationWsFrame } from '@/types/automation'
 
 interface LogLine {
@@ -52,6 +53,7 @@ const TONE_CLASS: Record<StatusTone, string> = {
 
 const route = useRoute()
 const router = useRouter()
+const runningStore = useRunningStore()
 
 const tasks = ref<AutomationTask[]>([])
 const taskId = ref<number | null>(null)
@@ -382,6 +384,8 @@ watch(taskId, id => {
 watch(runtime, value => {
   if (value === null && connectionState.value === 'connected') {
     disconnectSocket()
+    // 任务已停止：立即刷新顶栏运行胶囊
+    void runningStore.fetchCounts()
   }
 })
 

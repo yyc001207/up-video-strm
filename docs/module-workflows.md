@@ -226,7 +226,7 @@ asyncio.create_task(run_generation(...))
 |------|------|------|
 | 任务 | `/upload/tasks` | 上传任务（先选远端目录、再选本地目录；名称由远端目录自动生成；服务器全局唯一；季数、起始集号、命名规则）；行内执行 / 批量执行跳转开始执行并带入已选 |
 | 命名规则 | `/upload/rename` | 模板 CRUD、集数正则、预览 |
-| 开始执行 | `/upload/execution` | 选任务 / 执行参数 / 启动、正在执行面板；支持 `?tasks=1,2` 从任务页带入 |
+| 开始执行 | `/upload/execution` | 选任务 / 执行参数 / 启动；支持 `?tasks=1,2` 从任务页带入 |
 | 运行详情 | `/upload/realtime` | 文件进度与逐文件日志、批量排队（与 STRM 运行详情同骨架） |
 | 运行记录 | `/upload/history` | 按任务汇总 → 执行记录 → 文件明细、日志回放、重跑 |
 
@@ -347,7 +347,7 @@ run_upload → _run_pipeline：
 | 任务 | `/automation/tasks` | 名称沿用所选 STRM 任务；绑定上传/STRM 任务（保存时校验同服务器 + 目录在扫描路径下）、上传与生成参数；行内 / 批量执行跳转开始执行 |
 | 开始执行 | `/automation/execution` | 批量启动/停止、3 项时间参数；支持 `?tasks=1,2` 从任务页带入 |
 | 运行详情 | `/automation/realtime` | 任务 / 本轮 / 连接三层状态、A/B 日志镜像（与 STRM 运行详情同骨架） |
-| 运行记录 | `/automation/history` | 轮次记录、失败原因、A/B 执行摘要、日志回放 |
+| 运行记录 | `/automation/history` | 任务概览 → 该任务执行记录（服务端分页），日志抽屉含摘要、统计、键值、A/B 执行摘要与完整日志 |
 
 ### 4.2 数据对象
 
@@ -501,7 +501,7 @@ run_upload → _run_pipeline：
 
 ### 6.3 壳层与运行状态
 
-- `App.vue`：壳层、离线细横幅、30s 运行状态轮询（页面隐藏时跳过）。
+- `App.vue`：壳层、离线细横幅、5s 运行状态轮询（页面隐藏时跳过，回到前台立即刷新）。
 - `stores/running.ts`：聚合三模块运行中数量、运行条目 `items`、加权进度 `progress`、`lastUpdatedAt`；顶栏运行胶囊与 ActivityDrawer 使用。
 - 侧栏 / 顶栏 / 命令面板（Ctrl+K）只做导航与展示，不直接调用业务接口。
 

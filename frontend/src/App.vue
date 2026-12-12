@@ -2,7 +2,7 @@
 /**
  * 应用壳层：232px 侧栏 + 56px 顶栏 + 内容区。
  * 页面标题与简述统一放在顶栏面包屑，内容区不再重复标题。
- * 全局每 30s 轮询运行状态（页面隐藏时跳过）；离线时内容区顶部出现一条细横幅。
+ * 全局每 5s 轮询运行状态（页面隐藏时跳过，回到前台立即刷新）；离线时内容区顶部出现一条细横幅。
  * 顶栏「刷新」通过 bump 渲染键重建当前页面，等价于原型里的刷新按钮。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
@@ -67,6 +67,11 @@ function handleRefresh(): void {
 // 运行状态轮询：页面隐藏时跳过（与旧实现一致），卸载时由 usePolling 自动停止
 const runningPoll = usePolling(refreshRunning, { interval: RUNNING_POLL_MS })
 
+/** 回到前台立即刷新一次，避免页面隐藏期间结束的任务在顶栏多停留一轮轮询。 */
+function handleVisibilityChange(): void {
+  if (!document.hidden) void refreshRunning()
+}
+
 /** 全局快捷键：Ctrl/Cmd + K 打开命令面板，Esc 关闭。 */
 function handleGlobalKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -91,11 +96,13 @@ onMounted(() => {
   LEGACY_STORAGE_KEYS.forEach(key => localStorage.removeItem(key))
   void refreshRunning()
   document.addEventListener('keydown', handleGlobalKeydown)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   runningPoll.start()
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleGlobalKeydown)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 

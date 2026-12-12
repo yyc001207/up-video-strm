@@ -24,6 +24,7 @@ import { clockText } from '@/utils/format'
 import { percentOf } from '@/utils/execution'
 import { CONNECTION_META } from '@/utils/status'
 import { connectUploadWs, disconnectWs, type WsState } from '@/utils/ws'
+import { useRunningStore } from '@/stores/running'
 import type {
   UploadExecution,
   UploadExecutionStatus,
@@ -53,6 +54,7 @@ const CLOCK_INTERVAL_MS = 1000
 
 const route = useRoute()
 const router = useRouter()
+const runningStore = useRunningStore()
 const { open: openLogDir } = useLogDir('upload')
 
 const socket = ref<WebSocket | null>(null)
@@ -217,6 +219,8 @@ async function maybeStart(target: RealtimeTarget): Promise<void> {
     finalStatus.value = execution.status
     finishedAt.value = finishedAt.value ?? Date.now()
     disconnectSocket()
+    // 连接时执行已结束：同步纠正顶栏运行胶囊
+    void runningStore.fetchCounts()
     return
   }
   if (execution.started_time) return
@@ -234,6 +238,8 @@ async function handleFinishedFrame(frame: UploadWsStatusFrame): Promise<void> {
   finalStatus.value = frame.status
   finishedAt.value = Date.now()
   disconnectSocket()
+  // 终态到达后立即刷新顶栏运行胶囊，避免多等一轮全局轮询
+  void runningStore.fetchCounts()
   if (!finishedIds.value.includes(selectedExecutionId.value ?? -1)) {
     finishedIds.value.push(selectedExecutionId.value ?? -1)
   }

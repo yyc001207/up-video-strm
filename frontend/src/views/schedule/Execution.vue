@@ -18,6 +18,7 @@ import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
+import { useRunningStore } from '@/stores/running'
 import type { OpenListExecution, OpenListTask } from '@/types/openlist'
 import { formatDateTime } from '@/utils/date'
 import { parseTaskIds } from '@/utils/execution'
@@ -65,6 +66,7 @@ const POLL_INTERVAL_MS = 5000
 const router = useRouter()
 const route = useRoute()
 const store = useOpenlistStore()
+const runningStore = useRunningStore()
 const { confirmDanger } = useConfirmAction()
 
 const loading = ref(false)
@@ -295,6 +297,8 @@ async function handleCancel(execution: OpenListExecution): Promise<void> {
   try {
     await store.cancelExecution(execution.id)
     ElMessage.success('已请求取消')
+    // 取消后立即刷新顶栏运行胶囊
+    void runningStore.fetchCounts()
   } catch {
     /* 拦截器已提示 */
   } finally {

@@ -33,6 +33,7 @@ import type {
   WsStatusFrame
 } from '@/types/openlist'
 import { useOpenlistStore } from '@/stores/openlist'
+import { useRunningStore } from '@/stores/running'
 
 /** 单条日志（与 LogViewer 的 LogLine 契约一致）。 */
 interface LogLine {
@@ -80,6 +81,7 @@ const LAUNCHED_STORAGE_KEY = 'up-strm:launched-executions'
 
 const route = useRoute()
 const store = useOpenlistStore()
+const runningStore = useRunningStore()
 const router = useRouter()
 
 const socket = ref<WebSocket | null>(null)
@@ -368,6 +370,8 @@ function handleStatusFrame(frame: WsStatusFrame): void {
   void store.fetchRunning().catch(() => {
     /* 请求拦截器已提示 */
   })
+  // 终态到达后立即刷新顶栏运行胶囊，避免多等一轮全局轮询
+  void runningStore.fetchCounts()
   ElMessage.info(
     frame.status === 'success' ? '任务执行完成，可前往「运行记录」查看日志' : '任务执行已结束，可前往「运行记录」查看日志'
   )

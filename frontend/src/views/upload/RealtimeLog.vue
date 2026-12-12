@@ -1,21 +1,27 @@
 <script setup lang="ts">
 /**
- * 云盘上传 · 运行详情：
- * - 通过 WS 连接当前执行，连接成功后由本页调用「启动执行」（避免启动后漏掉开头日志）；
- * - 支持批量排队：一个执行结束后自动连下一个；
- * - 日志只写文件并由 WS 实时推送，本页可切换到任意执行回放最近日志。
+ * 云盘上传 · 运行详情（/upload/realtime）。
+ *
+ * 页面骨架与 STRM 运行详情一致：工具条（执行记录 / 连接 / 状态 / 操作）→ 队列 →
+ * 进度摘要（文件进度环 + 四项计数 + 当前文件信息）→ 日志终端。
+ *
+ * 启动时序不变：先按路由 `execs` 建立 WebSocket，连接成功后再调用「启动执行」，
+ * 避免漏掉开头日志；批量排队时一个执行结束后自动连下一个。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, FolderOpened, Refresh, Search } from '@element-plus/icons-vue'
+import { Delete, FolderOpened, Refresh } from '@element-plus/icons-vue'
 
-import { desktopApi } from '@/api/desktop'
-import LogViewer from '@/components/LogViewer.vue'
-import StatusDot from '@/components/StatusDot.vue'
 import { uploaderApi } from '@/api/uploader'
+import LogViewer from '@/components/LogViewer.vue'
+import SearchInput from '@/components/SearchInput.vue'
+import StatusPill from '@/components/StatusPill.vue'
+import { useLogDir } from '@/composables/useLogDir'
+import { usePolling } from '@/composables/usePolling'
 import { beijingMillis, parseBeijing } from '@/utils/date'
 import { clockText } from '@/utils/format'
+import { percentOf } from '@/utils/execution'
 import { CONNECTION_META } from '@/utils/status'
 import { connectUploadWs, disconnectWs, type WsState } from '@/utils/ws'
 import type {
@@ -43,9 +49,11 @@ interface RealtimeTarget {
 type FilterLevel = 'all' | 'info' | 'warn' | 'error'
 
 const MAX_LOG_LINES = 3000
+const CLOCK_INTERVAL_MS = 1000
 
 const route = useRoute()
 const router = useRouter()
+const { open: openLogDir } = useLogDir('upload')
 
 const socket = ref<WebSocket | null>(null)
 const connectionState = ref<WsState>('disconnected')
@@ -73,8 +81,6 @@ const finishedAt = ref<number | null>(null)
 const now = ref(Date.now())
 const finishedIds = ref<number[]>([])
 
-let clockTimer: ReturnType<typeof setInterval> | null = null
-
 const selectedTarget = computed(
   () => targets.value.find(item => item.executionId === selectedExecutionId.value) ?? null
 )
@@ -84,9 +90,7 @@ const hasTargets = computed(() => targets.value.length > 0)
 
 const connectionMeta = computed(() => CONNECTION_META[connectionState.value])
 
-const currentStatus = computed<UploadExecutionStatus>(
-  () => finalStatus.value ?? 'running'
-)
+const currentStatus = computed<UploadExecutionStatus>(() => finalStatus.value ?? 'running')
 
 const executionOptions = computed(() =>
   targets.value.map((item, index) => ({
@@ -101,6 +105,9 @@ const elapsedText = computed(() => {
   const seconds = Math.max(0, Math.floor((end - startedAt.value) / 1000))
   return clockText(seconds)
 })
+
+/** 文件进度：（成功 + 跳过）/ 文件总数。 */
+const filePercent = computed(() => percentOf(progress.value.success + progress.value.skipped, progress.value.total) ?? 0)
 
 const bytesText = computed(() => {
   const bytes = progress.value.bytesUploaded
@@ -130,7 +137,7 @@ const canReconnect = computed(
 
 const emptyText = computed(() => {
   if (!hasTargets.value) return '当前没有执行中的上传，请到开始执行发起执行'
-  if (selectedExecutionId.value === null) return '请选择左侧执行记录'
+  if (selectedExecutionId.value === null) return '请选择执行记录'
   if (connectionState.value === 'connecting') return '正在连接运行详情…'
   if (currentStatus.value !== 'running') return '执行已结束，日志已回放完毕'
   return '等待执行开始输出日志…'
@@ -166,14 +173,14 @@ function resetLogs(): void {
   logLines.value = []
   nextSeq.value = 1
   progress.value = {
-        total: 0,
-        success: 0,
-        skipped: 0,
-        failed: 0,
-        bytesUploaded: 0,
-        current: '',
-        currentDir: ''
-      }
+    total: 0,
+    success: 0,
+    skipped: 0,
+    failed: 0,
+    bytesUploaded: 0,
+    current: '',
+    currentDir: ''
+  }
   finalStatus.value = null
   startedAt.value = null
   finishedAt.value = null
@@ -238,9 +245,7 @@ async function handleFinishedFrame(frame: UploadWsStatusFrame): Promise<void> {
       failed: toNumber(frame.failed ?? progress.value.failed)
     }
   }
-  const next = targets.value.find(
-    item => !finishedIds.value.includes(item.executionId)
-  )
+  const next = targets.value.find(item => !finishedIds.value.includes(item.executionId))
   if (next) {
     await connectTarget(next)
   }
@@ -295,6 +300,13 @@ function handleExecutionChange(executionId: number): void {
   if (target) void connectTarget(target)
 }
 
+/** 原生下拉 → 执行记录切换（value 为字符串，需要转成数字）。 */
+function handleSelectChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (!value) return
+  handleExecutionChange(Number(value))
+}
+
 async function handleReconnect(): Promise<void> {
   if (selectedTarget.value) await connectTarget(selectedTarget.value)
 }
@@ -308,13 +320,14 @@ async function handleOpenLogDir(): Promise<void> {
   if (opening.value) return
   opening.value = true
   try {
-    await desktopApi.openLogDir('upload')
-    ElMessage.success('已打开日志文件夹')
-  } catch {
-    /* 拦截器已提示（非桌面环境时会提示不支持） */
+    await openLogDir()
   } finally {
     opening.value = false
   }
+}
+
+function handleBackToExecution(): void {
+  void router.push('/upload/execution')
 }
 
 async function init(): Promise<void> {
@@ -335,231 +348,164 @@ async function init(): Promise<void> {
   await connectTarget(targets.value[0])
 }
 
+// 计时器与运行态刷新都走 usePolling（全站唯一允许计时的入口）
+const clockPoll = usePolling(
+  () => {
+    now.value = Date.now()
+  },
+  { interval: CLOCK_INTERVAL_MS, visibleOnly: false }
+)
+
 onMounted(() => {
   void init().catch(error => ElMessage.error((error as Error).message || '运行详情初始化失败'))
-  clockTimer = setInterval(() => {
-    now.value = Date.now()
-  }, 1000)
+  clockPoll.start()
 })
 
 onBeforeUnmount(() => {
-  if (clockTimer) clearInterval(clockTimer)
+  clockPoll.stop()
   disconnectSocket()
 })
 </script>
 
 <template>
-  <div class="page upload-realtime">
-    <p class="upload-realtime__desc">
-      本页实时显示所选上传执行的日志与 6 阶段进度；批量排队时按队列串行启动并自动切换。可通过日志级别与关键字过滤日志；当前没有运行中的上传时，请到「开始执行」发起执行。
-    </p>
+  <div class="page rt-page">
+    <div class="rt-toolbar">
+      <h1 class="rt-title">运行详情</h1>
+      <select
+        class="input rt-select"
+        :value="selectedExecutionId ?? ''"
+        :disabled="executionOptions.length === 0"
+        aria-label="选择执行记录"
+        @change="handleSelectChange"
+      >
+        <option v-if="executionOptions.length === 0" value="">无执行记录</option>
+        <option v-for="option in executionOptions" :key="option.id" :value="option.id">
+          {{ option.label }}
+        </option>
+      </select>
+      <span
+        class="conn"
+        :class="`conn--${connectionMeta.tone === 'success' ? 'on' : connectionMeta.tone === 'warning' ? 'wait' : 'off'}`"
+      >
+        <i />
+        {{ connectionMeta.label }}
+      </span>
+      <span v-if="launching" class="conn conn--wait"><i />启动中</span>
+      <StatusPill v-if="hasTargets" :status="currentStatus" :breathe="false" />
+      <span v-else class="chip chip--sm">无运行中任务</span>
 
-    <div class="realtime-toolbar">
-      <div class="realtime-toolbar__left">
-        <el-select
-          :model-value="selectedExecutionId"
-          placeholder="选择执行"
-          style="width: 260px"
-          :disabled="targets.length === 0"
-          @change="handleExecutionChange"
+      <div class="right">
+        <button v-if="canReconnect" class="btn btn--sm btn--ghost" type="button" @click="handleReconnect">
+          <el-icon :size="14"><Refresh /></el-icon>
+          重连
+        </button>
+        <button class="btn btn--sm btn--ghost" type="button" @click="handleClear">
+          <el-icon :size="14"><Delete /></el-icon>
+          清空
+        </button>
+        <button class="btn btn--sm btn--ghost" type="button" :disabled="opening" @click="handleOpenLogDir">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          打开日志文件夹
+        </button>
+      </div>
+    </div>
+
+    <div v-if="targets.length > 1" class="rt-queue">
+      <span>队列</span>
+      <div class="q-line">
+        <button
+          v-for="item in targets"
+          :key="item.executionId"
+          class="q-chip"
+          :class="{ 'is-active': item.executionId === selectedExecutionId }"
+          type="button"
+          @click="handleExecutionChange(item.executionId)"
         >
-          <el-option
-            v-for="option in executionOptions"
-            :key="option.id"
-            :label="option.label"
-            :value="option.id"
-          />
-        </el-select>
-        <el-tag :type="connectionMeta.tone" size="small" disable-transitions>
-          {{ connectionMeta.label }}
-        </el-tag>
-        <el-tag v-if="launching" type="warning" size="small" disable-transitions>启动中</el-tag>
-        <StatusDot v-if="hasTargets" :status="currentStatus" />
-        <el-tag v-else type="info" size="small" disable-transitions>无运行中任务</el-tag>
-      </div>
-      <div class="realtime-toolbar__right">
-        <el-button v-if="canReconnect" :icon="Refresh" @click="handleReconnect">重连</el-button>
-        <el-button :icon="Delete" @click="handleClear">清空</el-button>
-        <el-button :icon="FolderOpened" :loading="opening" @click="handleOpenLogDir">打开日志文件夹</el-button>
+          <i />
+          {{ item.taskName || `执行 #${item.executionId}` }}
+        </button>
       </div>
     </div>
 
-    <div class="progress-card">
-      <div class="progress-card__item">
-        <span class="progress-card__label">文件总数</span>
-        <span class="progress-card__value">{{ progress.total }}</span>
+    <section class="panel rt-stats">
+      <div class="rt-ring">
+        <div class="ring-wrap">
+          <div class="ring" :style="{ '--v': filePercent }" />
+          <span>{{ filePercent }}%</span>
+        </div>
+        <span class="rt-ring-label">文件进度</span>
       </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">成功</span>
-        <span class="progress-card__value progress-card__value--success">{{ progress.success }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">跳过</span>
-        <span class="progress-card__value">{{ progress.skipped }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">失败</span>
-        <span class="progress-card__value progress-card__value--danger">{{ progress.failed }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">已上传</span>
-        <span class="progress-card__value">{{ bytesText }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">用时</span>
-        <span class="progress-card__value">{{ elapsedText }}</span>
-      </div>
-      <div class="progress-card__item progress-card__item--wide">
-        <span class="progress-card__label">当前文件</span>
-        <span class="progress-card__value progress-card__value--mono">
-          {{ progress.current || '—' }}
-        </span>
-      </div>
-      <div class="progress-card__item progress-card__item--wide">
-        <span class="progress-card__label">当前目录</span>
-        <span class="progress-card__value progress-card__value--mono">
-          {{ progress.currentDir || '—' }}
-        </span>
-      </div>
-    </div>
 
-    <div class="log-toolbar">
-      <div class="log-toolbar__left">
-        <el-select v-model="levelFilter" size="small" style="width: 128px">
-          <el-option label="全部级别" value="all" />
-          <el-option label="信息" value="info" />
-          <el-option label="警告" value="warn" />
-          <el-option label="错误" value="error" />
-        </el-select>
-        <el-input
-          v-model="keyword"
-          size="small"
-          placeholder="筛选关键字"
-          clearable
-          style="width: 220px"
-          :prefix-icon="Search"
+      <div class="rt-figures">
+        <div class="figure">
+          <span class="k">文件总数</span>
+          <span class="v">{{ progress.total }}</span>
+          <span class="sub">{{ selectedTarget?.taskName || '—' }}</span>
+        </div>
+        <div class="figure">
+          <span class="k">成功</span>
+          <span class="v ok">{{ progress.success }}</span>
+          <span class="sub">已上传 {{ bytesText }}</span>
+        </div>
+        <div class="figure">
+          <span class="k">跳过</span>
+          <span class="v">{{ progress.skipped }}</span>
+          <span class="sub">{{ filePercent }}% 已处理</span>
+        </div>
+        <div class="figure">
+          <span class="k">失败</span>
+          <span class="v">{{ progress.failed }}</span>
+          <span class="sub">失败文件保留原因</span>
+        </div>
+      </div>
+
+      <div class="rt-side">
+        <div class="row">
+          <span class="k">已上传</span>
+          <span class="v">{{ bytesText }}</span>
+        </div>
+        <div class="row">
+          <span class="k">用时</span>
+          <span class="v">{{ elapsedText }}</span>
+        </div>
+        <div class="row">
+          <span class="k">当前文件</span>
+          <span class="v truncate" :title="progress.current || '—'">{{ progress.current || '—' }}</span>
+        </div>
+        <div class="row">
+          <span class="k">当前目录</span>
+          <span class="v truncate" :title="progress.currentDir || '—'">{{ progress.currentDir || '—' }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel log-shell">
+      <div class="log-toolbar">
+        <span class="log-title">实时日志</span>
+        <select v-model="levelFilter" class="input log-level" aria-label="日志级别">
+          <option value="all">全部级别</option>
+          <option value="info">信息</option>
+          <option value="warn">警告</option>
+          <option value="error">错误</option>
+        </select>
+        <div class="log-search">
+          <SearchInput v-model="keyword" size="small" placeholder="筛选关键字" />
+        </div>
+        <span class="sub-meta">{{ filteredLines.length }} 行</span>
+        <div class="right">
+          <button class="btn btn--sm btn--ghost" type="button" @click="handleBackToExecution">
+            返回开始执行
+          </button>
+        </div>
+      </div>
+      <div class="panel-body log-body">
+        <LogViewer
+          v-model:auto-scroll="autoScroll"
+          :lines="filteredLines"
+          :max-lines="MAX_LOG_LINES"
+          :empty-text="emptyText"
         />
-        <span class="log-toolbar__count">{{ filteredLines.length }} 行</span>
       </div>
-      <div class="log-toolbar__right">
-        <el-button v-if="selectedExecutionId" size="small" @click="router.push('/upload/execution')">
-          返回开始执行
-        </el-button>
-      </div>
-    </div>
-
-    <div class="log-area">
-      <LogViewer
-        v-model:auto-scroll="autoScroll"
-        :lines="filteredLines"
-        :max-lines="MAX_LOG_LINES"
-        :empty-text="emptyText"
-      />
-    </div>
+    </section>
   </div>
 </template>
-
-<style scoped lang="scss">
-.upload-realtime {
-  display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-3, 12px);
-  min-height: 0;
-  height: 100%;
-}
-
-.upload-realtime__desc {
-  flex: none;
-  margin: 0;
-  font-size: var(--up-strm-font-size-xs, 12px);
-  line-height: 1.6;
-  color: var(--el-text-color-secondary);
-}
-
-.realtime-toolbar,
-.log-toolbar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--up-strm-space-2, 8px);
-  flex-wrap: wrap;
-
-  &__left,
-  &__right {
-    display: flex;
-    align-items: center;
-    gap: var(--up-strm-space-2, 8px);
-    flex-wrap: wrap;
-  }
-}
-
-.progress-card {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 1.6fr);
-  gap: var(--up-strm-space-2, 8px);
-  padding: var(--up-strm-space-3, 12px) var(--up-strm-space-4, 16px);
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--up-strm-radius-md, 8px);
-
-  &__item {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  &__label {
-    font-size: var(--up-strm-font-size-xs, 12px);
-    color: var(--el-text-color-secondary);
-  }
-
-  &__value {
-    font-size: var(--up-strm-font-size-lg, 16px);
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-    font-variant-numeric: tabular-nums;
-
-    &--success {
-      color: var(--el-color-success);
-    }
-
-    &--danger {
-      color: var(--el-color-danger);
-    }
-
-    &--mono {
-      font-family: 'JetBrains Mono', Consolas, monospace;
-      font-size: var(--up-strm-font-size-xs, 12px);
-      font-weight: 500;
-      color: var(--el-text-color-regular);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  }
-}
-
-.log-toolbar__count {
-  font-size: var(--up-strm-font-size-xs, 12px);
-  color: var(--el-text-color-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.log-area {
-  flex: 1;
-  min-height: 0;
-}
-
-@media (max-width: 1100px) {
-  .progress-card {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .progress-card__item--wide {
-    grid-column: span 3;
-  }
-}
-</style>

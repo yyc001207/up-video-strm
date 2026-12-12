@@ -2,36 +2,28 @@
 /**
  * 自动追更 · 开始执行（/automation/execution）。
  *
- * 结构与「STRM 生成 · 开始执行」保持一致：三张卡片一行工作区
- * （左「选择任务」、中「执行参数」、右「已选任务」），下方「正在执行」表 5s 轮询。
+ * 与 STRM 生成 / 云盘上传共用同一套三栏工作区（选择任务 / 执行参数 / 已选任务），
+ * 下方「正在执行」面板 5s 轮询，并支持勾选后批量停止。
  *
- * 与STRM 生成的差异仅在业务语义：本页执行的是自动追更的一轮链路，
- * 执行参数为 5 项时间参数（写入所选任务并持续生效）；
- * 启动成功后自动跳转到该任务的运行详情页，便于立即观察链路日志。
+ * 业务语义差异仅在参数：3 项时间参数默认取所选任务的当前配置，
+ * 多选且取值不一致时置空（留空表示不修改），提交后写回任务并持续生效。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
-import {
-  Close,
-  Refresh,
-  RefreshLeft,
-  Search,
-  Select,
-  Timer,
-  VideoPause,
-  VideoPlay
-} from '@element-plus/icons-vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Check, Close, InfoFilled, List, Refresh, Timer, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 
 import { automationApi, automationRunApi } from '@/api/automation'
+import SearchInput from '@/components/SearchInput.vue'
+import StatusPill from '@/components/StatusPill.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
+import { usePolling } from '@/composables/usePolling'
+import type { AutomationActiveTask, AutomationStartPayload, AutomationTask } from '@/types/automation'
+import { parseTaskIds } from '@/utils/execution'
 import { PHASE_LABELS } from '@/utils/status'
-import type {
-  AutomationActiveTask,
-  AutomationStartPayload,
-  AutomationTask
-} from '@/types/automation'
 
 const ROUTE_REALTIME = '/automation/realtime'
+const ROUTE_HISTORY = '/automation/history'
 const ROUTE_TASKS = '/automation/tasks'
 const POLL_INTERVAL_MS = 5000
 
@@ -45,24 +37,26 @@ const DEFAULT_RUN_PARAMS = {
 /** 执行参数与任务字段的映射，选中任务时同步展示任务当前配置。 */
 const RUN_PARAM_FIELDS = ['idle_wait_timeout', 'stage_timeout', 'interval_seconds'] as const
 
+/** 轮次结束时刷新一次任务行（运行状态、最近扫描），避免额外轮询任务列表。 */
+const ROUND_END_PHASES = new Set(['interval', 'backoff', 'idle', 'stopped', 'done'])
+
 const router = useRouter()
+const route = useRoute()
+const { confirmDanger } = useConfirmAction()
 
 const loading = ref(false)
 const activeLoading = ref(false)
 const starting = ref(false)
 const stoppingId = ref<number | null>(null)
-const activeTableRef = ref<TableInstance>()
-const activeSelectedIds = ref<number[]>([])
 const batchStopping = ref(false)
 const maintaining = ref(false)
 
 const tasks = ref<AutomationTask[]>([])
 const active = ref<AutomationActiveTask[]>([])
-const allActiveSelected = computed(
-  () => active.value.length > 0 && activeSelectedIds.value.length === active.value.length
-)
 const selectedTaskIds = ref<number[]>([])
+const activeSelectedIds = ref<number[]>([])
 const keyword = ref('')
+
 /** 执行参数：默认取后端默认值；选中任务后同步为该任务当前配置，可修改（写回任务并持续生效）。 */
 const idleWaitTimeout = ref<number | undefined>(DEFAULT_RUN_PARAMS.idle_wait_timeout)
 const stageTimeout = ref<number | undefined>(DEFAULT_RUN_PARAMS.stage_timeout)
@@ -70,9 +64,6 @@ const intervalSeconds = ref<number | undefined>(DEFAULT_RUN_PARAMS.interval_seco
 /** 多选任务且各任务参数不一致时置空并提示，留空表示不修改该任务的对应参数。 */
 const mixedRunParams = ref(false)
 
-let pollTimer: ReturnType<typeof setInterval> | null = null
-/** 轮次结束时刷新一次任务行（待校验 / 运行状态），避免额外轮询任务列表。 */
-const ROUND_END_PHASES = new Set(['interval', 'backoff', 'idle', 'stopped', 'done'])
 let lastPhases = new Map<number, string>()
 
 const activeMap = computed(() => new Map(active.value.map(item => [item.task_id, item])))
@@ -90,12 +81,8 @@ const filteredTasks = computed(() => {
   })
 })
 
-const selectedTasks = computed(() =>
-  tasks.value.filter(task => selectedTaskIds.value.includes(task.id))
-)
-const canStart = computed(
-  () => selectedTaskIds.value.length > 0 && !starting.value
-)
+const selectedTasks = computed(() => tasks.value.filter(task => selectedTaskIds.value.includes(task.id)))
+const canStart = computed(() => selectedTaskIds.value.length > 0 && !starting.value)
 
 /** 全选仅作用于当前筛选结果里可选的任务：运行中的任务不可重复选择。 */
 const selectableTasks = computed(() => filteredTasks.value.filter(task => !isLocked(task.id)))
@@ -103,6 +90,14 @@ const allSelectableSelected = computed(
   () =>
     selectableTasks.value.length > 0 &&
     selectableTasks.value.every(task => selectedTaskIds.value.includes(task.id))
+)
+const allActiveSelected = computed(
+  () => active.value.length > 0 && activeSelectedIds.value.length === active.value.length
+)
+
+/** 参数输入框占位文案：多选取值不一致时提示留空含义。 */
+const paramPlaceholder = computed(() =>
+  mixedRunParams.value ? '多任务取值不同，留空不修改' : '请填写'
 )
 
 function phaseText(taskId: number): string {
@@ -199,11 +194,6 @@ function syncRunParams(): void {
 
 watch(selectedTasks, syncRunParams)
 
-/** 参数输入框占位文案：多选取值不一致时提示留空含义。 */
-const paramPlaceholder = computed(() =>
-  mixedRunParams.value ? '多任务取值不同，留空不修改' : '请填写'
-)
-
 async function loadTasks(silent = false): Promise<void> {
   if (!silent) loading.value = true
   try {
@@ -217,16 +207,17 @@ async function loadTasks(silent = false): Promise<void> {
   }
 }
 
-async function loadActive(): Promise<void> {
-  activeLoading.value = true
+async function loadActive(silent = false): Promise<void> {
+  if (!silent) activeLoading.value = true
   try {
     const res = await automationRunApi.active()
     active.value = res.data ?? []
     lastPhases = new Map(active.value.map(item => [item.task_id, item.phase ?? '']))
     pruneActiveSelection()
-    syncTimer()
+  } catch {
+    /* 拦截器已提示 */
   } finally {
-    activeLoading.value = false
+    if (!silent) activeLoading.value = false
   }
 }
 
@@ -236,7 +227,7 @@ function pruneActiveSelection(): void {
   activeSelectedIds.value = activeSelectedIds.value.filter(id => valid.has(id))
 }
 
-/** 轮次结束/任务停止时刷新一次任务行（待校验计数、运行状态），不额外轮询。 */
+/** 轮次结束/任务停止时刷新一次任务行，不额外轮询任务列表。 */
 async function refreshAfterRoundEnd(next: AutomationActiveTask[], previousActive: AutomationActiveTask[]): Promise<void> {
   const finishedRound = next.some(item => {
     const previous = lastPhases.get(item.task_id)
@@ -247,6 +238,8 @@ async function refreshAfterRoundEnd(next: AutomationActiveTask[], previousActive
 }
 
 async function pollActive(): Promise<void> {
+  // 与旧实现一致：没有运行中的任务时完全停止请求，避免空转轮询
+  if (active.value.length === 0) return
   try {
     const res = await automationRunApi.active()
     const previous = active.value
@@ -257,27 +250,6 @@ async function pollActive(): Promise<void> {
     await refreshAfterRoundEnd(next, previous)
   } catch {
     /* 拦截器已提示 */
-  } finally {
-    syncTimer()
-  }
-}
-
-/** 仅当存在运行中的任务且页面可见时轮询；否则完全停止轮询。 */
-function syncTimer(): void {
-  const need = active.value.length > 0 && typeof document !== 'undefined' && !document.hidden
-  if (need && !pollTimer) {
-    pollTimer = setInterval(() => void pollActive(), POLL_INTERVAL_MS)
-  } else if (!need && pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-function onVisibilityChange(): void {
-  if (!document.hidden && active.value.length > 0) {
-    void pollActive()
-  } else {
-    syncTimer()
   }
 }
 
@@ -289,6 +261,22 @@ async function load(): Promise<void> {
   }
 }
 
+/** 任务页「执行 / 批量执行」带 `?tasks=1,2` 进入：加载后并入已选并清掉 query。 */
+async function applyPresetSelection(): Promise<void> {
+  const preset = parseTaskIds(route.query.tasks)
+  if (preset.length === 0) return
+  const selectable = new Set(tasks.value.filter(task => !isRunning(task)).map(task => task.id))
+  const merged = new Set(selectedTaskIds.value)
+  let skipped = 0
+  for (const id of preset) {
+    if (selectable.has(id)) merged.add(id)
+    else skipped += 1
+  }
+  selectedTaskIds.value = [...merged]
+  await router.replace({ query: {} })
+  if (skipped > 0) ElMessage.info(`已跳过 ${skipped} 个运行中的任务`)
+}
+
 async function handleStart(): Promise<void> {
   if (selectedTaskIds.value.length === 0) {
     ElMessage.warning('请至少选择一个任务')
@@ -296,7 +284,7 @@ async function handleStart(): Promise<void> {
   }
   if (starting.value) return
 
-  // 轮询可能发现已选任务被其他入口启动：跳过执行中的任务，避免重复执行。
+  // 轮询可能发现已选任务被其他入口启动：跳过运行中的任务，避免重复执行。
   const requestedIds = selectedTaskIds.value.filter(taskId => !isLocked(taskId))
   const skippedCount = selectedTaskIds.value.length - requestedIds.length
   if (requestedIds.length === 0) {
@@ -330,15 +318,13 @@ async function handleStart(): Promise<void> {
 
 async function stopTask(taskId: number): Promise<void> {
   if (stoppingId.value !== null) return
-  try {
-    await ElMessageBox.confirm(`确认停止自动追更「${taskName(taskId)}」的当前轮次？`, '停止运行', {
-      type: 'warning',
-      confirmButtonText: '停止运行',
-      cancelButtonText: '继续运行'
-    })
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: '停止运行',
+    message: `确认停止自动追更「${taskName(taskId)}」的当前轮次？`,
+    confirmText: '停止运行',
+    cancelText: '继续运行'
+  })
+  if (!ok) return
   stoppingId.value = taskId
   try {
     await automationRunApi.stop(taskId)
@@ -351,25 +337,23 @@ async function stopTask(taskId: number): Promise<void> {
   }
 }
 
-/** 「正在执行」表：选择变化 / 全选 / 取消全选。 */
-function handleActiveSelectionChange(rows: AutomationActiveTask[]): void {
-  activeSelectedIds.value = rows.map(row => row.task_id)
+/** 「正在执行」行选择 / 全选 / 取消全选。 */
+function isActiveSelected(taskId: number): boolean {
+  return activeSelectedIds.value.includes(taskId)
 }
 
-function selectAllActive(): void {
-  for (const row of active.value) {
-    activeTableRef.value?.toggleRowSelection(row, true)
+function toggleActiveSelected(taskId: number): void {
+  const index = activeSelectedIds.value.indexOf(taskId)
+  if (index >= 0) activeSelectedIds.value.splice(index, 1)
+  else activeSelectedIds.value.push(taskId)
+}
+
+function toggleAllActive(): void {
+  if (allActiveSelected.value) {
+    activeSelectedIds.value = []
+    return
   }
-}
-
-function clearActiveSelection(): void {
-  activeTableRef.value?.clearSelection()
-  activeSelectedIds.value = []
-}
-
-function onToggleAllActive(value: boolean | string | number): void {
-  if (value === true) selectAllActive()
-  else clearActiveSelection()
+  activeSelectedIds.value = active.value.map(item => item.task_id)
 }
 
 /** 批量停止：逐个调用停止接口，全部结束后刷新列表。 */
@@ -380,15 +364,12 @@ async function stopSelected(): Promise<void> {
     return
   }
   if (batchStopping.value) return
-  try {
-    await ElMessageBox.confirm(`确认停止选中的 ${ids.length} 个任务的当前轮次？`, '批量停止', {
-      type: 'warning',
-      confirmButtonText: '批量停止',
-      cancelButtonText: '取消'
-    })
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: '批量停止',
+    message: `确认停止选中的 ${ids.length} 个任务的当前轮次？`,
+    confirmText: '批量停止'
+  })
+  if (!ok) return
   batchStopping.value = true
   let stopped = 0
   let failed = 0
@@ -406,7 +387,7 @@ async function stopSelected(): Promise<void> {
   } else {
     ElMessage.warning(`已停止 ${stopped} 个，失败 ${failed} 个`)
   }
-  clearActiveSelection()
+  activeSelectedIds.value = []
   await load()
 }
 
@@ -417,15 +398,12 @@ async function handleResetFingerprint(): Promise<void> {
     return
   }
   if (maintaining.value) return
-  try {
-    await ElMessageBox.confirm(
-      `确认重置 ${selectedTaskIds.value.length} 个任务的扫描指纹？下一轮将重新检测本地目录变化。`,
-      '重置指纹',
-      { type: 'warning' }
-    )
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: '重置指纹',
+    message: `确认重置 ${selectedTaskIds.value.length} 个任务的扫描指纹？下一轮将重新检测本地目录变化。`,
+    confirmText: '重置'
+  })
+  if (!ok) return
   maintaining.value = true
   try {
     for (const taskId of selectedTaskIds.value) {
@@ -440,7 +418,7 @@ async function handleResetFingerprint(): Promise<void> {
   }
 }
 
-function goTaskConfig(): void {
+function goTasks(): void {
   void router.push(ROUTE_TASKS)
 }
 
@@ -448,754 +426,332 @@ function openTaskRealtime(taskId: number): void {
   void router.push({ path: ROUTE_REALTIME, query: { task_id: String(taskId) } })
 }
 
+// 仅当存在运行中的任务且页面可见时轮询；任务行在轮次结束时按需刷新。
+const activePoll = usePolling(pollActive, { interval: POLL_INTERVAL_MS, visibleOnly: true })
+
 onMounted(async () => {
   await load()
-  document.addEventListener('visibilitychange', onVisibilityChange)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('visibilitychange', onVisibilityChange)
-  if (pollTimer !== null) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
+  await applyPresetSelection()
+  activePoll.start()
 })
 </script>
 
 <template>
-  <div class="page page--fill exec-page">
-    <div class="exec-body">
-      <div class="exec-workspace">
-        <!-- 左栏：选择任务 -->
-        <section v-loading="loading" class="exec-panel exec-panel--tasks">
-          <header class="exec-panel__head">
-            <div class="exec-panel__heading">
-              <h2 class="exec-panel__title">选择任务</h2>
-              <p class="exec-panel__sub">展示全部自动追更；运行中的任务不可重复选择</p>
-            </div>
-            <span class="exec-panel__count">已选 {{ selectedTaskIds.length }}</span>
-          </header>
-
-          <div class="exec-panel__body">
-            <div class="task-filters">
-              <el-input
-                v-model="keyword"
-                class="task-filters__search"
-                placeholder="搜索任务名称 / 校验目录"
-                clearable
-                :prefix-icon="Search"
-              />
-            </div>
-
-            <el-empty
-              v-if="tasks.length === 0"
-              class="exec-panel__empty"
-              description="还没有自动追更任务"
-              :image-size="72"
-            >
-              <el-button type="primary" plain @click="goTaskConfig">前往任务</el-button>
-            </el-empty>
-            <el-empty
-              v-else-if="filteredTasks.length === 0"
-              class="exec-panel__empty"
-              description="没有匹配的任务"
-              :image-size="72"
-            />
-            <div v-else class="task-list">
-              <div
-                v-for="task in filteredTasks"
-                :key="task.id"
-                class="task-row"
-                :class="{
-                  'is-selected': isSelected(task.id),
-                  'is-running': isRunning(task)
-                }"
-                role="checkbox"
-                :aria-checked="isSelected(task.id)"
-                :aria-disabled="isLocked(task.id)"
-                :aria-label="task.name"
-                tabindex="0"
-                @click="toggleTask(task)"
-                @keydown.enter="handleRowKeydown($event, task)"
-                @keydown.space="handleRowKeydown($event, task)"
-              >
-                <span class="task-row__check" @click.stop>
-                  <el-checkbox
-                    :model-value="isSelected(task.id)"
-                    :disabled="isLocked(task.id)"
-                    @change="toggleTask(task)"
-                  />
-                </span>
-                <span class="task-row__info">
-                  <span class="task-row__name">{{ task.name }}</span>
-                  <span class="task-row__path" :title="task.upload_task_name">
-                    {{ task.upload_task_name || '未命名上传任务' }} → {{ task.openlist_task_name || '未命名 STRM 任务' }}
-                  </span>
-                </span>
-                <span class="task-row__meta">
-                  <el-tag v-if="isRunning(task)" type="success" size="small" effect="light">
-                    {{ phaseText(task.id) }}
-                  </el-tag>
-                </span>
-              </div>
-            </div>
-
-            <div v-if="tasks.length > 0" class="exec-panel__footer">
-              <span class="exec-panel__footer-hint">
-                可选 {{ selectableTasks.length }} 个 · 已选 {{ selectedTaskIds.length }} 个
-              </span>
-              <div class="exec-panel__footer-ops">
-                <el-button
-                  link
-                  :icon="Timer"
-                  :disabled="selectedTaskIds.length === 0 || maintaining"
-                  @click="handleResetFingerprint"
-                >
-                  重置指纹
-                </el-button>
-                <el-button
-                  link
-                  type="primary"
-                  :icon="Select"
-                  :disabled="selectableTasks.length === 0 || starting"
-                  @click="toggleSelectAll"
-                >
-                  {{ allSelectableSelected ? '取消全选' : '全选' }}
-                </el-button>
-              </div>
-            </div>
+  <div class="page page--exec">
+    <div class="exec-grid">
+      <!-- 左栏：选择任务 -->
+      <section v-loading="loading" class="panel exec-panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            选择任务
+            <span class="panel-sub">运行中的任务不可重复选择</span>
           </div>
-        </section>
-
-        <!-- 中栏：执行参数 -->
-        <aside class="exec-panel exec-panel--params">
-          <header class="exec-panel__head">
-            <div class="exec-panel__heading">
-              <h2 class="exec-panel__title">执行参数</h2>
-              <p class="exec-panel__sub">默认取所选任务的当前配置；修改后写回任务并持续生效</p>
-            </div>
-          </header>
-
-          <div class="exec-panel__body">
-            <div class="param-block">
-              <span class="param-block__label">空闲等待超时（秒）</span>
-              <el-input-number
-                v-model="idleWaitTimeout"
-                :min="60"
-                :max="3600"
-                :disabled="starting"
-                :placeholder="paramPlaceholder"
-                controls-position="right"
-              />
-            </div>
-
-            <div class="param-block">
-              <span class="param-block__label">阶段超时（秒）</span>
-              <el-input-number
-                v-model="stageTimeout"
-                :min="60"
-                :max="7200"
-                :disabled="starting"
-                :placeholder="paramPlaceholder"
-                controls-position="right"
-              />
-            </div>
-
-            <div class="param-block">
-              <span class="param-block__label">轮次间隔（秒）</span>
-              <el-input-number
-                v-model="intervalSeconds"
-                :min="10"
-                :max="3600"
-                :disabled="starting"
-                :placeholder="paramPlaceholder"
-                controls-position="right"
-              />
-            </div>
-
-            <p class="param-note">
-              启动后立即执行一轮（跳过指纹检查）；进入运行详情页后随时可查看链路日志。
-            </p>
+          <div class="panel-head-side">
+            <span class="mono dim">已选 {{ selectedTaskIds.length }}</span>
+            <button class="btn btn--sm btn--ghost" type="button" @click="router.push(ROUTE_HISTORY)">
+              <el-icon :size="14"><List /></el-icon>
+              运行记录
+            </button>
           </div>
-        </aside>
-
-        <!-- 右栏：已选任务 -->
-        <section class="exec-panel exec-panel--selected">
-          <header class="exec-panel__head">
-            <div class="exec-panel__heading">
-              <h2 class="exec-panel__title">已选任务</h2>
-              <p class="exec-panel__sub">确认选中项后启动，参数应用到全部任务</p>
-            </div>
-            <span class="exec-panel__count">{{ selectedTaskIds.length }}</span>
-          </header>
-
-          <div class="exec-panel__body">
-            <el-empty
-              v-if="selectedTasks.length === 0"
-              class="exec-panel__empty"
-              description="在左侧勾选要启动的自动追更"
-              :image-size="64"
-            />
-            <div v-else class="selected-list">
-              <div v-for="task in selectedTasks" :key="task.id" class="selected-row">
-                <span class="selected-row__info">
-                  <span class="selected-row__name">{{ task.name }}</span>
-                  <span class="selected-row__path" :title="task.upload_task_name">
-                    {{ task.upload_task_name }} → {{ task.openlist_task_name }}
-                  </span>
-                </span>
-                <el-button
-                  link
-                  :icon="Close"
-                  :disabled="starting"
-                  aria-label="移除该任务"
-                  @click="removeSelected(task.id)"
-                />
-              </div>
-            </div>
-
-            <div class="selected-summary">
-              已选 <strong class="selected-summary__num">{{ selectedTaskIds.length }}</strong> 个任务
-            </div>
-
-            <div class="selected-actions">
-              <el-button
-                :icon="RefreshLeft"
-                :disabled="selectedTaskIds.length === 0 || starting"
-                @click="clearSelection"
-              >
-                清空选择
-              </el-button>
-              <el-button
-                type="primary"
-                :icon="VideoPlay"
-                :loading="starting"
-                :disabled="!canStart"
-                @click="handleStart"
-              >
-                启动任务
-              </el-button>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- 正在执行 -->
-      <section class="exec-running">
-        <header class="exec-running__head">
-          <div class="exec-running__heading">
-            <h2 class="exec-running__title">正在执行</h2>
-            <span class="exec-running__count">{{ active.length }}</span>
-          </div>
-          <el-button link :icon="Refresh" :loading="activeLoading" @click="loadActive">刷新</el-button>
-        </header>
-        <div class="exec-running__batch">
-          <el-checkbox
-            :model-value="allActiveSelected"
-            :indeterminate="activeSelectedIds.length > 0 && !allActiveSelected"
-            :disabled="active.length === 0"
-            @change="onToggleAllActive"
-          >
-            全选
-          </el-checkbox>
-          <span class="exec-running__batch-info">已选 {{ activeSelectedIds.length }} / {{ active.length }}</span>
-          <el-button
-            type="danger"
-            plain
-            size="small"
-            :icon="VideoPause"
-            :disabled="activeSelectedIds.length === 0 || batchStopping"
-            :loading="batchStopping"
-            @click="stopSelected"
-          >
-            批量停止
-          </el-button>
         </div>
-        <el-table
-          ref="activeTableRef"
-          v-loading="activeLoading"
-          :data="active"
-          row-key="task_id"
-          :max-height="320"
-          class="exec-running__table"
-          empty-text="暂无正在运行的自动追更"
-          @selection-change="handleActiveSelectionChange"
-        >
-          <el-table-column type="selection" width="48" :reserve-selection="true" />
-          <el-table-column label="任务" min-width="180" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.task_name || taskName(row.task_id) }}</template>
-          </el-table-column>
-          <el-table-column label="状态" width="180">
-            <template #default="{ row }">
-              <el-tag type="success" size="small" effect="light">{{ phaseText(row.task_id) }}</el-tag>
-              <div class="exec-running__sub">下一轮：{{ nextRoundText(row.task_id) }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="轮次" width="90" align="right">
-            <template #default="{ row }">
-              <span class="exec-running__num">{{ row.round_no ?? '—' }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="开始时间" width="172">
-            <template #default="{ row }">{{ row.started_time ?? '—' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="180" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" @click="openTaskRealtime(row.task_id)">查看日志</el-button>
-              <el-button
-                link
-                type="danger"
-                :icon="VideoPause"
-                :loading="stoppingId === row.task_id"
-                @click="stopTask(row.task_id)"
+
+        <div class="panel-body">
+          <div class="pick-search">
+            <SearchInput v-model="keyword" placeholder="搜索任务名称 / 上传任务 / STRM 任务" />
+          </div>
+
+          <div v-if="tasks.length === 0" class="pick-empty">
+            还没有自动追更任务。<br />
+            <button class="btn btn--sm btn--primary" type="button" style="margin-top: 9px" @click="goTasks">
+              前往任务
+            </button>
+          </div>
+          <div v-else-if="filteredTasks.length === 0" class="pick-empty">没有匹配的任务</div>
+          <div v-else class="pick-list">
+            <div
+              v-for="task in filteredTasks"
+              :key="task.id"
+              class="pick-row"
+              :class="{
+                'is-selected': isSelected(task.id),
+                'is-locked': isLocked(task.id) && !isSelected(task.id)
+              }"
+              role="checkbox"
+              :aria-checked="isSelected(task.id)"
+              :aria-disabled="isLocked(task.id)"
+              :aria-label="task.name"
+              tabindex="0"
+              @click="toggleTask(task)"
+              @keydown.enter="handleRowKeydown($event, task)"
+              @keydown.space="handleRowKeydown($event, task)"
+            >
+              <span class="cb" :class="{ 'is-checked': isSelected(task.id) }" aria-hidden="true">
+                <el-icon :size="12"><Check /></el-icon>
+              </span>
+              <span class="info">
+                <span class="nm">{{ task.name }}</span>
+                <span class="pt" :title="`${task.upload_task_name} → ${task.openlist_task_name}`">
+                  {{ task.upload_task_name || '未命名上传任务' }} → {{ task.openlist_task_name || '未命名 STRM 任务' }}
+                </span>
+              </span>
+              <span class="tail">
+                <span v-if="isRunning(task)" class="pill pill--running">
+                  <i />
+                  {{ phaseText(task.id) }}
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div v-if="tasks.length > 0" class="panel-foot exec-panel-foot">
+            <span>可选 {{ selectableTasks.length }} 个 · 已选 {{ selectedTaskIds.length }} 个</span>
+            <div class="foot-ops">
+              <button
+                class="btn btn--text"
+                type="button"
+                :disabled="selectedTaskIds.length === 0 || maintaining"
+                @click="handleResetFingerprint"
               >
-                停止
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+                <el-icon :size="14"><Timer /></el-icon>
+                重置指纹
+              </button>
+              <button
+                class="btn btn--text"
+                type="button"
+                :disabled="selectableTasks.length === 0 || starting"
+                @click="toggleSelectAll"
+              >
+                <el-icon :size="14"><Check /></el-icon>
+                {{ allSelectableSelected ? '取消全选' : '全选可选' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 中栏：执行参数 -->
+      <aside class="panel exec-panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            执行参数
+            <span class="panel-sub">写回所选任务并持续生效</span>
+          </div>
+        </div>
+
+        <div class="panel-body">
+          <div class="param-block">
+            <span class="lab">空闲等待超时（秒）</span>
+            <el-input-number
+              v-model="idleWaitTimeout"
+              class="param-number"
+              :min="60"
+              :max="3600"
+              :disabled="starting"
+              :placeholder="paramPlaceholder"
+              controls-position="right"
+            />
+            <p class="param-hint">等待绑定的上传 / STRM 任务空闲的最长时间。</p>
+          </div>
+
+          <div class="param-block">
+            <span class="lab">阶段超时（秒）</span>
+            <el-input-number
+              v-model="stageTimeout"
+              class="param-number"
+              :min="60"
+              :max="7200"
+              :disabled="starting"
+              :placeholder="paramPlaceholder"
+              controls-position="right"
+            />
+            <p class="param-hint">单个阶段（上传 / 预热 / STRM）的最长执行时间。</p>
+          </div>
+
+          <div class="param-block">
+            <span class="lab">轮次间隔（秒）</span>
+            <el-input-number
+              v-model="intervalSeconds"
+              class="param-number"
+              :min="10"
+              :max="3600"
+              :disabled="starting"
+              :placeholder="paramPlaceholder"
+              controls-position="right"
+            />
+            <p class="param-hint">上一轮结束到下一轮开始的等待时间。</p>
+          </div>
+
+          <p class="param-note">
+            <el-icon :size="14"><InfoFilled /></el-icon>
+            启动后立即执行一轮（跳过指纹检查）；进入运行详情页后随时可查看链路日志。
+          </p>
+        </div>
+      </aside>
+
+      <!-- 右栏：已选任务 -->
+      <section class="panel exec-panel exec-panel--selected">
+        <div class="panel-head">
+          <div class="panel-title">已选任务</div>
+          <span class="mono dim">{{ selectedTaskIds.length }}</span>
+        </div>
+
+        <div class="panel-body">
+          <div v-if="selectedTasks.length === 0" class="pick-empty">在左侧勾选要启动的自动追更</div>
+          <div v-else class="sel-list">
+            <div v-for="(task, index) in selectedTasks" :key="task.id" class="sel-row">
+              <span class="ord">{{ index + 1 }}</span>
+              <span class="nm" :title="`${task.upload_task_name} → ${task.openlist_task_name}`">{{ task.name }}</span>
+              <button
+                class="btn btn--icon btn--sm btn--ghost rm"
+                type="button"
+                :disabled="starting"
+                aria-label="移除该任务"
+                @click="removeSelected(task.id)"
+              >
+                <el-icon :size="13"><Close /></el-icon>
+              </button>
+            </div>
+          </div>
+
+          <div class="sel-summary">
+            已选 <b>{{ selectedTaskIds.length }}</b> 个任务
+          </div>
+
+          <div class="sel-actions">
+            <button
+              class="btn"
+              type="button"
+              :disabled="selectedTaskIds.length === 0 || starting"
+              @click="clearSelection"
+            >
+              清空
+            </button>
+            <button class="btn btn--primary" type="button" :disabled="!canStart || starting" @click="handleStart">
+              <el-icon :size="15"><VideoPlay /></el-icon>
+              {{ starting ? '正在启动…' : `启动 ${selectedTaskIds.length} 个任务` }}
+            </button>
+          </div>
+        </div>
       </section>
     </div>
+
+    <!-- 正在执行：仅在存在运行中任务时出现，支持勾选后批量停止 -->
+    <section v-if="active.length > 0" class="panel running-panel auto-running">
+      <div class="panel-head">
+        <div class="panel-title">
+          正在执行
+          <span class="panel-sub">{{ active.length }} 个任务运行中</span>
+        </div>
+        <div class="panel-head-side">
+          <span class="mono dim">已选 {{ activeSelectedIds.length }} / {{ active.length }}</span>
+          <button class="btn btn--sm btn--ghost" type="button" @click="toggleAllActive">
+            <el-icon :size="14"><Check /></el-icon>
+            {{ allActiveSelected ? '取消全选' : '全选' }}
+          </button>
+          <button
+            class="btn btn--sm btn--danger"
+            type="button"
+            :disabled="activeSelectedIds.length === 0 || batchStopping"
+            @click="stopSelected"
+          >
+            <el-icon :size="14"><VideoPause /></el-icon>
+            批量停止
+          </button>
+          <button class="btn btn--icon btn--sm btn--ghost" type="button" title="刷新" :disabled="activeLoading" @click="loadActive()">
+            <el-icon :size="15"><Refresh /></el-icon>
+          </button>
+        </div>
+      </div>
+      <div class="running-body">
+        <div v-for="execution in active" :key="execution.task_id" class="run-row auto-run-row">
+          <span class="cb" :class="{ 'is-checked': isActiveSelected(execution.task_id) }" aria-hidden="true" @click="toggleActiveSelected(execution.task_id)">
+            <el-icon :size="12"><Check /></el-icon>
+          </span>
+          <div class="meta">
+            <span class="nm" :title="execution.task_name || taskName(execution.task_id)">
+              {{ execution.task_name || taskName(execution.task_id) }}
+            </span>
+            <span class="pt">{{ execution.started_time || '—' }}</span>
+          </div>
+          <div class="phase">
+            <StatusPill status="running" :breathe="false" />
+            <span class="sub-meta">{{ phaseText(execution.task_id) }}</span>
+          </div>
+          <div class="cnt">
+            <b>{{ execution.round_no ?? '—' }}</b>
+            轮
+          </div>
+          <div class="next">
+            <span class="sub-meta">下一轮</span>
+            <span class="mono">{{ nextRoundText(execution.task_id) }}</span>
+          </div>
+          <div class="acts">
+            <button class="btn btn--sm btn--ghost" type="button" @click="openTaskRealtime(execution.task_id)">查看</button>
+            <button
+              class="btn btn--icon btn--sm btn--ghost"
+              type="button"
+              title="停止"
+              :disabled="stoppingId === execution.task_id"
+              @click="stopTask(execution.task_id)"
+            >
+              <el-icon :size="14"><VideoPause /></el-icon>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped lang="scss">
-.exec-body {
+.foot-ops {
   display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--up-strm-space-4);
-  min-height: 0;
-  padding-bottom: var(--up-strm-space-4);
-  overflow-y: auto;
-}
-
-.exec-workspace {
-  display: grid;
-  flex: none;
-  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 0.9fr) minmax(280px, 1fr);
-  gap: var(--up-strm-space-4);
-  align-items: stretch;
-  height: auto;
-  min-height: clamp(380px, 52vh, 560px);
-}
-
-// 面板通用骨架
-.exec-panel {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-light);
-  border-radius: var(--up-strm-radius-lg);
-  box-shadow: var(--up-strm-shadow-sm);
-
-  &__head {
-    display: flex;
-    flex: none;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--up-strm-space-3);
-    padding: var(--up-strm-space-4);
-    border-bottom: 1px solid var(--el-border-color-lighter);
-  }
-
-  &__heading {
-    min-width: 0;
-  }
-
-  &__title {
-    margin: 0;
-    color: var(--el-text-color-primary);
-    font-size: var(--up-strm-font-size-lg);
-    font-weight: 600;
-    line-height: 1.4;
-  }
-
-  &__sub {
-    margin: var(--up-strm-space-1) 0 0;
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 1.5;
-  }
-
-  &__count {
-    flex: none;
-    padding: 0 var(--up-strm-space-2);
-    border-radius: var(--up-strm-radius-lg);
-    background: var(--el-color-primary-light-9);
-    color: var(--el-color-primary);
-    font-size: var(--up-strm-font-size-xs);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.5;
-  }
-
-  &__body {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: var(--up-strm-space-3);
-    min-height: 0;
-    padding: var(--up-strm-space-4);
-  }
-
-  &__empty {
-    margin: auto 0;
-  }
-
-  &__footer {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--up-strm-space-3);
-    padding-top: var(--up-strm-space-3);
-    border-top: 1px solid var(--el-border-color-lighter);
-  }
-
-  &__footer-hint {
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 1.5;
-  }
-
-  &__footer-ops {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--up-strm-space-1);
-  }
-}
-
-// 任务搜索
-.task-filters {
-  display: flex;
-  flex: none;
-  gap: var(--up-strm-space-2);
-
-  &__search {
-    flex: 1;
-    min-width: 160px;
-  }
-}
-
-// 任务复选列表
-.task-list {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--up-strm-space-2);
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: var(--up-strm-space-1);
-}
-
-.task-row {
-  display: flex;
-  flex: none;
   align-items: center;
-  gap: var(--up-strm-space-3);
-  padding: var(--up-strm-space-3);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--up-strm-radius-md);
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-
-  &:hover {
-    background: var(--el-fill-color-light);
-  }
-
-  &.is-selected {
-    background: var(--el-color-primary-light-9);
-    border-color: var(--el-color-primary-light-5);
-  }
-
-  &.is-running {
-    background: var(--el-fill-color-light);
-    cursor: not-allowed;
-  }
-
-  &__check {
-    display: flex;
-    flex: none;
-    align-items: center;
-  }
-
-  &__info {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: var(--up-strm-space-1);
-    min-width: 0;
-  }
-
-  &__name {
-    overflow: hidden;
-    color: var(--el-text-color-primary);
-    font-size: var(--up-strm-font-size-base);
-    font-weight: 500;
-    line-height: 1.5;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__path {
-    overflow: hidden;
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 1.5;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__meta {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--up-strm-space-2);
-  }
-
-  &__count {
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.5;
-    white-space: nowrap;
-  }
+  gap: 4px;
 }
 
-// 执行参数
-.exec-panel--params {
-  .exec-panel__body {
-    padding-right: var(--up-strm-space-4);
-    padding-bottom: var(--up-strm-space-4);
-    overflow-y: auto;
-  }
-
-  .param-block {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--up-strm-space-2);
-
-    :deep(.el-input-number) {
-      width: 100%;
-    }
-
-    &__label {
-      color: var(--el-text-color-regular);
-      font-size: var(--up-strm-font-size-sm);
-      font-weight: 600;
-    }
-
-    &__hint {
-      margin: 0;
-      color: var(--el-text-color-secondary);
-      font-size: var(--up-strm-font-size-xs);
-      line-height: 1.6;
-    }
-  }
-
-  .param-note {
-    margin: var(--up-strm-space-3) 0 0;
-    padding: var(--up-strm-space-3) 0 0;
-    border-top: 1px solid var(--el-border-color-lighter);
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 1.6;
-  }
+.param-number {
+  width: 180px;
 }
 
-// 正在执行
-.exec-running {
+.auto-run-row {
+  grid-template-columns: 22px minmax(180px, 1.2fr) 120px 72px minmax(120px, 1fr) 108px;
+}
+
+.auto-run-row .phase {
   display: flex;
-  flex: none;
   flex-direction: column;
-  overflow: hidden;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-light);
-  border-radius: var(--up-strm-radius-lg);
-  box-shadow: var(--up-strm-shadow-sm);
-
-  &__head {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--up-strm-space-3);
-    padding: var(--up-strm-space-3) var(--up-strm-space-4);
-    border-bottom: 1px solid var(--el-border-color-lighter);
-  }
-
-  &__heading {
-    display: flex;
-    align-items: center;
-    gap: var(--up-strm-space-2);
-  }
-
-  &__title {
-    margin: 0;
-    color: var(--el-text-color-primary);
-    font-size: var(--up-strm-font-size-lg);
-    font-weight: 600;
-    line-height: 1.4;
-  }
-
-  &__count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 var(--up-strm-space-1);
-    border-radius: var(--up-strm-radius-sm);
-    background: var(--el-color-warning-light-9);
-    color: var(--el-color-warning);
-    font-size: var(--up-strm-font-size-xs);
-    font-variant-numeric: tabular-nums;
-  }
-
-  &__num {
-    color: var(--el-text-color-primary);
-    font-variant-numeric: tabular-nums;
-  }
-
-  &__batch {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--up-strm-space-3);
-    padding: var(--up-strm-space-2) var(--up-strm-space-4);
-    border-bottom: 1px solid var(--el-border-color-lighter);
-    background: var(--el-fill-color-lighter);
-  }
-
-  &__batch-info {
-    margin-right: auto;
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    font-variant-numeric: tabular-nums;
-  }
-
-  &__sub {
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 1.5;
-  }
-
-  &__table {
-    :deep(th.el-table__cell) {
-      height: 40px;
-      padding: 0 var(--up-strm-space-3);
-      background: var(--el-fill-color-light);
-      color: var(--el-text-color-secondary);
-      font-size: var(--up-strm-font-size-xs);
-      font-weight: 600;
-    }
-
-    :deep(td.el-table__cell) {
-      height: 40px;
-      padding: 0 var(--up-strm-space-3);
-      color: var(--el-text-color-regular);
-      font-size: var(--up-strm-font-size-base);
-    }
-  }
+  align-items: flex-start;
+  gap: 3px;
 }
 
-// 已选任务卡片
-.exec-panel--selected {
-  .selected-list {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: var(--up-strm-space-2);
-    min-height: 0;
-    overflow-y: auto;
-    padding-right: var(--up-strm-space-1);
-  }
+.auto-run-row .next {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 
-  .selected-row {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--up-strm-space-2);
-    padding: var(--up-strm-space-2) var(--up-strm-space-3);
-    border: 1px solid var(--el-border-color-lighter);
-    border-radius: var(--up-strm-radius-md);
-    background: var(--el-fill-color-lighter);
-  }
+.auto-run-row .next .mono {
+  font-size: 11.5px;
+}
 
-  .selected-row__info {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .selected-row__name {
-    overflow: hidden;
-    color: var(--el-text-color-primary);
-    font-size: var(--up-strm-font-size-sm);
-    font-weight: 500;
-    line-height: 1.5;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .selected-row__path {
-    overflow: hidden;
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 1.5;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .selected-summary {
-    flex: none;
-    padding-top: var(--up-strm-space-3);
-    border-top: 1px solid var(--el-border-color-lighter);
-    color: var(--el-text-color-regular);
-    font-size: var(--up-strm-font-size-sm);
-    line-height: 1.5;
-  }
-
-  .selected-summary__num {
-    color: var(--el-text-color-primary);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .selected-actions {
-    display: flex;
-    flex: none;
-    justify-content: flex-end;
-    gap: var(--up-strm-space-2);
-  }
+.auto-run-row .cb {
+  cursor: pointer;
 }
 
 @media (max-width: 1280px) {
-  .exec-workspace {
-    grid-template-columns: minmax(0, 1fr);
-    height: auto;
-    min-height: 0;
+  .param-number {
+    width: 100%;
+  }
+}
+
+@media (max-width: 860px) {
+  .auto-run-row {
+    grid-template-columns: 22px minmax(130px, 1fr) 110px 60px;
   }
 
-  .exec-panel {
-    height: auto;
-    min-height: 320px;
-  }
-
-  .task-list {
-    max-height: min(40vh, 320px);
-  }
-
-  .exec-panel--selected .selected-list {
-    max-height: 240px;
+  .auto-run-row .next {
+    display: none;
   }
 }
 </style>

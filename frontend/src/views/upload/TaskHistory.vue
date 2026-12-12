@@ -1,22 +1,49 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+/**
+ * 云盘上传 · 运行记录（/upload/history）。
+ *
+ * 两级结构对齐 STRM 运行记录：
+ *   一级「任务概览」：按任务汇总最近一次上传与累计执行次数（客户端筛选 / 分页）；
+ *   二级「执行记录」：某任务全部执行（服务端分页），行内可查看文件明细、日志与重跑；
+ *   文件明细与执行日志均为抽屉，日志统一使用 LogViewer 终端回放。
+ */
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, FolderOpened, Refresh, RefreshRight, Search, View } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowLeft, FolderOpened, Refresh, RefreshRight, Search, VideoPlay, View } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 
-import { desktopApi } from '@/api/desktop'
 import { uploaderApi } from '@/api/uploader'
-import StatusDot from '@/components/StatusDot.vue'
-import type { UploadConflictPolicy, UploadExecution, UploadFileRecord, UploadHistorySummaryItem } from '@/types/uploader'
-import { beijingMillis, formatDateTime, toBeijingDayRange } from '@/utils/date'
+import EmptyState from '@/components/EmptyState.vue'
+import LogViewer from '@/components/LogViewer.vue'
+import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
+import StatusPill from '@/components/StatusPill.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
+import { useLogDir } from '@/composables/useLogDir'
+import type {
+  UploadConflictPolicy,
+  UploadExecution,
+  UploadFileRecord,
+  UploadHistorySummaryItem
+} from '@/types/uploader'
+import type {
+  QueryTableColumn,
+  QueryTableExpose,
+  QueryTableParams,
+  QueryTableResult,
+  SearchField
+} from '@/components/QueryTable/types'
+import { beijingMillis, formatDateTime, formatRelativeTime, toBeijingDayRange } from '@/utils/date'
 import { countText, durationText, triggerText } from '@/utils/format'
+import { uploadProgress } from '@/utils/execution'
 
 const router = useRouter()
+const { confirmDanger } = useConfirmAction()
+const { open: openLogDir } = useLogDir('upload')
 
 const CONFLICT_LABELS: Record<UploadConflictPolicy, string> = {
   skip: '跳过',
   overwrite: '覆盖',
-  suffix: '追加后缀',
+  suffix: '追加后缀'
 }
 
 const RECORD_STATUS_LABELS: Record<string, string> = {
@@ -24,78 +51,91 @@ const RECORD_STATUS_LABELS: Record<string, string> = {
   uploading: '上传中',
   success: '成功',
   skipped: '跳过',
-  failed: '失败',
+  failed: '失败'
 }
 
-const list = ref<UploadHistorySummaryItem[]>([])
-const loading = ref(false)
+// ---------------------------------------------------------------- 一级：任务概览
 
-/** 列表筛选状态：未执行对应 last_execution 为空。 */
-type HistoryStatusFilter = 'all' | 'success' | 'fail' | 'cancelled' | 'none'
+const summaryList = ref<UploadHistorySummaryItem[]>([])
+const dataReady = ref(false)
+const listRef = ref<QueryTableExpose | null>(null)
+const filteredTotal = ref(0)
+const hasFilter = ref(false)
+const refreshing = ref(false)
 
-const STATUS_FILTER_OPTIONS: { label: string; value: HistoryStatusFilter }[] = [
-  { label: '全部状态', value: 'all' },
-  { label: '成功', value: 'success' },
-  { label: '失败', value: 'fail' },
-  { label: '已取消', value: 'cancelled' },
-  { label: '未执行', value: 'none' },
+const listColumns: QueryTableColumn[] = [
+  { key: 'task', title: '任务', minWidth: 260 },
+  { key: 'season', title: '季数 / 起始集', width: 140 },
+  { key: 'last', title: '最近执行', width: 170 },
+  { key: 'files', title: '文件', width: 120, align: 'right' },
+  { key: 'duration', title: '耗时', width: 110 },
+  { key: 'count', title: '执行次数', width: 100, align: 'right' },
+  { key: 'actions', title: '操作', width: 108, align: 'right', fixed: 'right' }
 ]
 
-// 列表筛选与客户端分页（详情页仍走后端分页）
-const keyword = ref('')
-const statusFilter = ref<HistoryStatusFilter>('all')
-const dateRange = ref<[string, string] | null>(null)
-const page = ref(1)
-const pageSize = ref(20)
-const PAGE_SIZES = [10, 20, 50]
+const listFields: SearchField[] = [
+  { name: 'keyword', label: '任务', type: 'search', placeholder: '任务名称 / 本地目录 / 远端目录' },
+  {
+    name: 'status',
+    label: '最近状态',
+    type: 'select',
+    placeholder: '全部状态',
+    options: [
+      { label: '全部状态', value: 'all' },
+      { label: '成功', value: 'success' },
+      { label: '失败', value: 'fail' },
+      { label: '已取消', value: 'cancelled' },
+      { label: '未执行', value: 'none' }
+    ]
+  },
+  { name: 'range', label: '执行时间', type: 'dateRange' }
+]
 
-/** 视图切换：列表 ↔ 详情（同STRM 生成历史，详情作为页面而非抽屉）。 */
-const viewMode = ref<'list' | 'detail'>('list')
-const detailTaskId = ref<number | null>(null)
-const detailTaskName = ref('')
-const executions = ref<UploadExecution[]>([])
-const detailLoading = ref(false)
-const detailPage = ref(1)
-const detailTotal = ref(0)
-const PAGE_SIZE = 20
-const RECORD_PAGE_SIZE = 20
+/** 概览派生指标：任务数、有记录数、最近异常数。 */
+const overview = computed(() => {
+  const rows = summaryList.value
+  const withRecord = rows.filter(item => item.last_execution !== null).length
+  const abnormal = rows.filter(item => {
+    const status = item.last_execution?.status
+    return status === 'fail' || status === 'cancelled'
+  }).length
+  return { total: rows.length, withRecord, abnormal }
+})
 
-const recordsVisible = ref(false)
-const recordsLoading = ref(false)
-const records = ref<UploadFileRecord[]>([])
-const recordsTotal = ref(0)
-const recordsPage = ref(1)
-const recordsExecutionId = ref<number | null>(null)
-
-const logVisible = ref(false)
-const logLoading = ref(false)
-const logs = ref<{ id: number; log_level: string; content: string; created_time: string | null }[]>([])
-const logExecution = ref<UploadExecution | null>(null)
-
-function seasonText(season: number, startEpisode: number): string {
-  return `S${String(season).padStart(2, '0')} · 起 ${startEpisode}`
-}
-
-/** 冲突策略显示文本（模板中 row 为 any，统一走这里收窄类型）。 */
-function conflictText(policy: string): string {
-  return CONFLICT_LABELS[policy as UploadConflictPolicy] ?? policy
-}
-
-/** 取最近一次执行的时间（结束 → 开始 → 创建），按北京时间比较。 */
+/** 取最近一次执行的时间（结束 → 开始 → 创建）。 */
 function executionTimestamp(item: UploadHistorySummaryItem): number | null {
   const exec = item.last_execution
   if (!exec) return null
   return beijingMillis(exec.finished_time ?? exec.started_time ?? exec.created_time)
 }
 
-const filteredList = computed(() => {
-  const needle = keyword.value.trim().toLowerCase()
-  const bounds = toBeijingDayRange(dateRange.value)
-  return list.value.filter(item => {
-    if (needle !== '' && !item.task_name.toLowerCase().includes(needle)) return false
-    if (statusFilter.value !== 'all') {
-      const status = item.last_execution?.status ?? 'none'
-      if (status !== statusFilter.value) return false
+async function loadSummary(): Promise<void> {
+  const res = await uploaderApi.historySummary()
+  summaryList.value = res.data
+  dataReady.value = true
+}
+
+/** 一级数据源：任务关键字 / 最近状态 / 执行时间范围过滤，按最近执行倒序后客户端分页。 */
+async function querySummary(params: QueryTableParams): Promise<QueryTableResult<UploadHistorySummaryItem>> {
+  if (!dataReady.value) await loadSummary()
+
+  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
+  const status = String(params.search.status ?? 'all')
+  const rawRange = params.search.range
+  const bounds = toBeijingDayRange(
+    Array.isArray(rawRange) && rawRange.length === 2
+      ? ([rawRange[0], rawRange[1]] as [string, string])
+      : null
+  )
+
+  const rows = summaryList.value.filter(item => {
+    if (keyword) {
+      const haystack = `${item.task_name} ${item.local_dir ?? ''} ${item.remote_dir ?? ''}`.toLowerCase()
+      if (!haystack.includes(keyword)) return false
+    }
+    if (status !== 'all') {
+      const current = item.last_execution?.status ?? 'none'
+      if (current !== status) return false
     }
     if (bounds) {
       const timestamp = executionTimestamp(item)
@@ -104,80 +144,119 @@ const filteredList = computed(() => {
     }
     return true
   })
-})
 
-const pagedList = computed(() => {
-  const start = (page.value - 1) * pageSize.value
-  return filteredList.value.slice(start, start + pageSize.value)
-})
+  rows.sort((a, b) => (executionTimestamp(b) ?? 0) - (executionTimestamp(a) ?? 0) || a.task_id - b.task_id)
 
-const hasFilters = computed(() => keyword.value.trim() !== '' || statusFilter.value !== 'all' || dateRange.value !== null)
+  filteredTotal.value = rows.length
+  const start = (params.page - 1) * params.pageSize
+  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+}
 
-const emptyDescription = computed(() => (hasFilters.value ? '没有匹配的上传历史' : '暂无上传历史（执行上传任务后才会生成记录）'))
+function syncFilterState(params: QueryTableParams): void {
+  const range = params.search.range
+  hasFilter.value =
+    Boolean(String(params.search.keyword ?? '').trim()) ||
+    String(params.search.status ?? 'all') !== 'all' ||
+    (Array.isArray(range) && range.length === 2)
+}
 
-// 筛选条件或每页条数变化时回到第一页
-watch([keyword, statusFilter, dateRange, pageSize], () => {
-  page.value = 1
-})
-
-// 数据量变化（刷新 / 筛选）时把页码收敛到最后一页
-watch(filteredList, value => {
-  const maxPage = Math.max(1, Math.ceil(value.length / pageSize.value))
-  if (page.value > maxPage) {
-    page.value = maxPage
-  }
-})
-
-async function load() {
-  loading.value = true
+async function handleRefresh(): Promise<void> {
+  refreshing.value = true
   try {
-    const res = await uploaderApi.historySummary()
-    list.value = res.data
-    page.value = 1
+    await loadSummary()
+    await listRef.value?.refresh()
   } finally {
-    loading.value = false
+    refreshing.value = false
   }
 }
 
-/** 进入某任务的执行历史页面。 */
-async function openDetail(item: UploadHistorySummaryItem) {
+// ---------------------------------------------------------------- 二级：执行记录
+
+const detailTaskId = ref<number | null>(null)
+const detailTaskName = ref('')
+const detailLocalDir = ref('')
+const detailRemoteDir = ref('')
+const detailRef = ref<QueryTableExpose | null>(null)
+const detailTotal = ref(0)
+const viewingDetail = computed(() => detailTaskId.value !== null)
+
+const detailColumns: QueryTableColumn[] = [
+  { key: 'rec', title: '执行记录', width: 190 },
+  { key: 'status', title: '状态', width: 120 },
+  { key: 'trigger', title: '谁启动的', minWidth: 150 },
+  { key: 'policy', title: '冲突策略', width: 100 },
+  { key: 'files', title: '文件', width: 150, align: 'right' },
+  { key: 'skipped', title: '跳过', width: 90, align: 'right' },
+  { key: 'failed', title: '失败', width: 90, align: 'right' },
+  { key: 'duration', title: '耗时', width: 100 },
+  { key: 'started', title: '开始时间', width: 170 },
+  { key: 'actions', title: '操作', width: 250, align: 'right', fixed: 'right' }
+]
+
+const detailFields: SearchField[] = [
+  {
+    name: 'status',
+    label: '结果',
+    type: 'select',
+    placeholder: '全部结果',
+    options: [
+      { label: '全部结果', value: 'all' },
+      { label: '成功', value: 'success' },
+      { label: '失败', value: 'fail' },
+      { label: '已取消', value: 'cancelled' },
+      { label: '执行中', value: 'running' }
+    ]
+  }
+]
+
+/** 二级数据源：服务端分页（结果筛选在当前页内生效，页大小跟随分页器）。 */
+async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<UploadExecution>> {
+  if (detailTaskId.value === null) return { list: [], total: 0 }
+  const status = String(params.search.status ?? 'all')
+  const res = await uploaderApi.historyByTask(detailTaskId.value, params.page, params.pageSize)
+  const total = (res as unknown as { total?: number }).total ?? 0
+  detailTotal.value = total
+  const list = status === 'all' ? res.data.list : res.data.list.filter(item => item.status === status)
+  return { list, total }
+}
+
+function openDetail(item: UploadHistorySummaryItem): void {
   detailTaskId.value = item.task_id
   detailTaskName.value = item.task_name
-  detailPage.value = 1
-  viewMode.value = 'detail'
-  await loadDetail()
+  detailLocalDir.value = item.local_dir ?? ''
+  detailRemoteDir.value = item.remote_dir ?? ''
+  void detailRef.value?.refresh()
 }
 
-function backToList() {
-  viewMode.value = 'list'
+function backToList(): void {
+  detailTaskId.value = null
+  void listRef.value?.refresh()
 }
 
-async function loadDetail() {
-  if (detailTaskId.value == null) return
-  detailLoading.value = true
-  try {
-    const res = await uploaderApi.historyByTask(detailTaskId.value, detailPage.value, PAGE_SIZE)
-    executions.value = res.data.list
-    // 后端分页响应在 data 之外附带 total 字段，Res 类型未声明，这里按实际响应读取
-    detailTotal.value = (res as unknown as { total?: number }).total ?? 0
-  } finally {
-    detailLoading.value = false
-  }
+function seasonText(season: number, startEpisode: number): string {
+  return `S${String(season).padStart(2, '0')} · 起 ${startEpisode}`
 }
 
-function handleDetailPageChange() {
-  loadDetail()
+function conflictText(policy: string): string {
+  return CONFLICT_LABELS[policy as UploadConflictPolicy] ?? policy
 }
 
-async function openRecords(row: UploadExecution) {
-  recordsExecutionId.value = row.id
-  recordsPage.value = 1
-  recordsVisible.value = true
-  await loadRecords()
+async function goExecution(): Promise<void> {
+  await router.push('/upload/execution')
 }
 
-async function loadRecords() {
-  if (recordsExecutionId.value == null) return
+// ---------------------------------------------------------------- 文件明细抽屉
+
+const recordsVisible = ref(false)
+const recordsLoading = ref(false)
+const records = ref<UploadFileRecord[]>([])
+const recordsTotal = ref(0)
+const recordsPage = ref(1)
+const recordsExecutionId = ref<number | null>(null)
+const RECORD_PAGE_SIZE = 20
+
+async function loadRecords(): Promise<void> {
+  if (recordsExecutionId.value === null) return
   recordsLoading.value = true
   try {
     const res = await uploaderApi.listFileRecords(recordsExecutionId.value, recordsPage.value, RECORD_PAGE_SIZE)
@@ -188,11 +267,35 @@ async function loadRecords() {
   }
 }
 
-function handleRecordsPageChange() {
-  loadRecords()
+async function openRecords(row: UploadExecution): Promise<void> {
+  recordsExecutionId.value = row.id
+  recordsPage.value = 1
+  recordsVisible.value = true
+  await loadRecords()
 }
 
-async function openLogs(row: UploadExecution) {
+function handleRecordsPageChange(): void {
+  void loadRecords()
+}
+
+// ---------------------------------------------------------------- 执行日志抽屉
+
+const logVisible = ref(false)
+const logLoading = ref(false)
+const logExecution = ref<UploadExecution | null>(null)
+const logs = ref<{ id: number; log_level: string; content: string; created_time: string | null }[]>([])
+
+/** 后端日志 → LogViewer 行（时间只保留时分秒）。 */
+const logLines = computed(() =>
+  logs.value.map((log, index) => ({
+    seq: index + 1,
+    level: log.log_level,
+    ts: formatDateTime(log.created_time).slice(11),
+    message: log.content
+  }))
+)
+
+async function openLogs(row: UploadExecution): Promise<void> {
   logExecution.value = row
   logVisible.value = true
   logLoading.value = true
@@ -205,391 +308,400 @@ async function openLogs(row: UploadExecution) {
   }
 }
 
-function openLogDir() {
-  desktopApi.openLogDir('upload').catch(() => {
-    /* 拦截器提示 */
-  })
-}
+// ---------------------------------------------------------------- 重跑
 
 /** 以原执行的固化参数重跑：新建执行记录后跳转运行详情，由 WS 连接后启动。 */
-async function handleRetry(row: UploadExecution) {
-  try {
-    await ElMessageBox.confirm(
-      `将按原参数（冲突策略：${CONFLICT_LABELS[row.conflict_policy]}、并发 ${row.concurrency}、重试 ${row.retry_times} 次）重新创建并启动执行，是否继续？`,
-      '重新执行',
-      { type: 'warning', confirmButtonText: '重新执行', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
+async function handleRetry(row: UploadExecution): Promise<void> {
+  const ok = await confirmDanger({
+    title: '重新执行',
+    message: `将按原参数（冲突策略：${CONFLICT_LABELS[row.conflict_policy]}、并发 ${row.concurrency}、重试 ${row.retry_times} 次）重新创建并启动执行，是否继续？`,
+    confirmText: '重新执行'
+  })
+  if (!ok) return
   const res = await uploaderApi.retryExecution(row.id)
   const created = res.data
   ElMessage.success('已创建新的执行记录，正在跳转运行详情')
   await router.push({
     name: 'UploadRealtime',
     query: {
-      execs: JSON.stringify([{ executionId: created.id, taskId: created.task_id, taskName: created.task_name }]),
-    },
+      execs: JSON.stringify([
+        { executionId: created.id, taskId: created.task_id, taskName: created.task_name }
+      ])
+    }
   })
 }
 
-onMounted(load)
-
-defineExpose({ reload: load })
+onMounted(loadSummary)
 </script>
 
 <template>
-  <div class="page page--fill list-page upload-history">
-    <!-- 列表页面：按任务汇总 -->
-    <template v-if="viewMode === 'list'">
-      <p class="page-hint">
-        按任务汇总最近一次上传执行与累计执行次数，点击任务名进入执行记录，可查看文件明细（含相对目录与远端路径）、执行日志、打开日志文件夹或重跑；列表支持按任务名称、执行时间范围与执行状态筛选。
-      </p>
-
-      <div class="toolbar">
-        <div class="toolbar__left">
-          <el-input
-            v-model="keyword"
-            class="toolbar__keyword"
-            clearable
-            :prefix-icon="Search"
-            placeholder="搜索任务名称"
-            @keyup.enter="page = 1"
-            @clear="page = 1"
-          />
-          <el-date-picker
-            v-model="dateRange"
-            class="toolbar__date"
-            type="daterange"
-            value-format="YYYY-MM-DD"
-            range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
-            unlink-panels
-          />
-          <el-select v-model="statusFilter" class="toolbar__status" placeholder="任务状态">
-            <el-option v-for="option in STATUS_FILTER_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
-          </el-select>
+  <!-- 一级：任务概览 -->
+  <div v-if="!viewingDetail" class="page page--list history-page">
+    <QueryTable
+      ref="listRef"
+      :columns="listColumns"
+      :fields="listFields"
+      :initial-search="{ status: 'all' }"
+      :search-columns="4"
+      :page-size="20"
+      :page-sizes="[10, 20, 50]"
+      row-key="task_id"
+      fit-height
+      empty-text="暂无上传历史"
+      :query="querySummary"
+      @search="syncFilterState"
+      @reset="syncFilterState"
+    >
+      <template #toolbar>
+        <div class="qt-title">
+          任务概览
+          <span class="qt-count">{{ filteredTotal }}</span>
+          <span class="panel-sub qt-title-sub">按最近执行排序</span>
         </div>
-        <div class="toolbar__right">
-          <el-button :icon="FolderOpened" @click="openLogDir()">日志文件夹</el-button>
-          <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        <div class="qt-tools">
+          <span class="chip chip--sm">任务 <b>{{ overview.total }}</b></span>
+          <span class="chip chip--sm">有记录 <b>{{ overview.withRecord }}</b></span>
+          <span v-if="overview.abnormal" class="chip chip--sm">
+            异常 <b class="is-danger">{{ overview.abnormal }}</b>
+          </span>
+          <span class="toolbar-divider" />
+          <button class="btn btn--sm" type="button" @click="openLogDir">
+            <el-icon :size="14"><FolderOpened /></el-icon>
+            日志文件夹
+          </button>
+          <button class="btn btn--sm" type="button" @click="goExecution">
+            <el-icon :size="14"><VideoPlay /></el-icon>
+            开始执行
+          </button>
+          <button
+            class="btn btn--icon btn--sm btn--ghost"
+            type="button"
+            title="刷新任务概览"
+            :disabled="refreshing"
+            @click="handleRefresh"
+          >
+            <el-icon :size="15"><Refresh /></el-icon>
+          </button>
         </div>
-      </div>
+      </template>
 
-      <el-card shadow="never" class="list-card">
-        <div class="list-card__table">
-          <el-table v-loading="loading" :data="pagedList" row-key="task_id" class="upload-history__table">
-            <el-table-column label="任务" min-width="260">
-              <template #default="{ row }">
-                <div class="cell-primary">
-                  <el-link type="primary" :underline="false" @click="openDetail(row)">{{ row.task_name }}</el-link>
-                </div>
-                <div class="cell-secondary" :title="`${row.local_dir || '—'} → 云端 ${row.remote_dir || '—'}`">
-                  {{ row.local_dir || '—' }}
-                </div>
-              </template>
-            </el-table-column>
-            <el-table-column label="季数 / 起始集" width="130">
-              <template #default="{ row }">{{ seasonText(row.season, row.start_episode) }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="110">
-              <template #default="{ row }">
-                <StatusDot v-if="row.last_execution" :status="row.last_execution.status" />
-                <span v-else class="muted">—</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="文件" width="96" align="right">
-              <template #default="{ row }">
-                <span class="num">
-                  {{ row.last_execution ? countText(row.last_execution.file_success, row.last_execution.file_total) : '—' }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column label="耗时" width="110">
-              <template #default="{ row }">
-                {{ row.last_execution ? durationText(row.last_execution.duration_seconds) : '—' }}
-              </template>
-            </el-table-column>
-            <el-table-column label="执行时间" width="170">
-              <template #default="{ row }">
-                {{ row.last_execution ? formatDateTime(row.last_execution.started_time) : '—' }}
-              </template>
-            </el-table-column>
-            <el-table-column label="执行次数" width="96" align="right">
-              <template #default="{ row }">
-                <span class="num">{{ row.total_executions }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="100" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-              </template>
-            </el-table-column>
-
-            <template #empty>
-              <el-empty :description="emptyDescription" :image-size="80" />
-            </template>
-          </el-table>
+      <template #cell-task="{ row }">
+        <div class="cell-main row-clickable" @click="openDetail(row)">
+          <div class="l1"><span class="nm" :title="row.task_name">{{ row.task_name }}</span></div>
+          <div class="l2" :title="`${row.local_dir || '—'} → 云端 ${row.remote_dir || '—'}`">
+            {{ row.local_dir || '—' }}
+          </div>
         </div>
-        <div class="list-card__pager">
-          <el-pagination
-            v-model:current-page="page"
-            v-model:page-size="pageSize"
-            :total="filteredList.length"
-            :page-sizes="PAGE_SIZES"
-            layout="total, sizes, prev, pager, next"
-            background
-          />
+      </template>
+
+      <template #cell-season="{ row }">
+        <span class="sub-meta">{{ seasonText(row.season, row.start_episode) }}</span>
+      </template>
+
+      <template #cell-last="{ row }">
+        <div class="cell-status">
+          <StatusPill v-if="row.last_execution" :status="row.last_execution.status" :breathe="false" />
+          <span v-else class="pill pill--idle"><i />未运行</span>
+          <span class="sub-meta">
+            {{
+              row.last_execution
+                ? formatRelativeTime(row.last_execution.started_time ?? row.last_execution.created_time)
+                : '尚无执行记录'
+            }}
+          </span>
         </div>
-      </el-card>
-    </template>
+      </template>
 
-    <!-- 详情页面：某任务的全部执行记录 -->
-    <template v-else>
-      <div class="detail-header">
-        <el-button :icon="ArrowLeft" @click="backToList">返回</el-button>
-        <div class="detail-header__title">
-          <span class="detail-header__name">{{ detailTaskName }}</span>
-          <span class="detail-header__meta">上传执行历史</span>
+      <template #cell-files="{ row }">
+        <span class="num-cell">
+          {{ row.last_execution ? countText(row.last_execution.file_success, row.last_execution.file_total) : '—' }}
+        </span>
+      </template>
+
+      <template #cell-duration="{ row }">
+        <span class="sub-meta">{{ row.last_execution ? durationText(row.last_execution.duration_seconds) : '—' }}</span>
+      </template>
+
+      <template #cell-count="{ row }">
+        <span class="num-cell">{{ row.total_executions }} 次</span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <div class="row-actions row-actions--always">
+          <button class="btn btn--text" type="button" @click.stop="openDetail(row)">查看记录</button>
         </div>
-      </div>
+      </template>
 
-      <el-card v-loading="detailLoading" shadow="never" class="list-card">
-        <div class="list-card__table">
-          <el-table :data="executions" row-key="id" class="upload-history__table">
-            <el-table-column label="编号" prop="id" width="80" />
-            <el-table-column label="状态">
-              <template #default="{ row }">
-                <StatusDot :status="row.status" />
-              </template>
-            </el-table-column>
-            <el-table-column label="谁启动的" show-overflow-tooltip>
-              <template #default="{ row }">
-                <el-tag :type="row.trigger_source === 'automation' ? 'warning' : 'info'" size="small" effect="plain">
-                  {{ triggerText(row) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="冲突策略">
-              <template #default="{ row }">{{ conflictText(row.conflict_policy) }}</template>
-            </el-table-column>
-            <el-table-column label="文件数" align="right">
-              <template #default="{ row }">
-                <span class="num">{{ row.file_total }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="成功 / 跳过 / 失败" width="200" align="right">
-              <template #default="{ row }">
-                <span class="num">{{ countText(row.file_success, row.file_total) }}</span>
-                <span class="muted"> · </span>
-                <span class="num">{{ row.file_skipped }}</span>
-                <span class="muted"> · </span>
-                <span class="num">{{ row.file_failed }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="试运行">
-              <template #default="{ row }">{{ row.dry_run ? '是' : '否' }}</template>
-            </el-table-column>
-            <el-table-column label="耗时">
-              <template #default="{ row }">{{ durationText(row.duration_seconds) }}</template>
-            </el-table-column>
-            <el-table-column label="开始时间">
-              <template #default="{ row }">{{ formatDateTime(row.started_time) }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="400" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" :icon="View" @click="openRecords(row)">明细</el-button>
-                <el-button link type="primary" :icon="View" @click="openLogs(row)">日志</el-button>
-                <el-button link type="primary" :icon="FolderOpened" @click="openLogDir()">日志文件夹</el-button>
-                <el-button link type="primary" :icon="RefreshRight" @click="handleRetry(row)">重跑</el-button>
-              </template>
-            </el-table-column>
-
-            <template #empty>
-              <el-empty description="该任务暂无执行记录" :image-size="80" />
-            </template>
-          </el-table>
-        </div>
-
-        <div class="list-card__pager">
-          <el-pagination
-            v-model:current-page="detailPage"
-            :total="detailTotal"
-            :page-size="PAGE_SIZE"
-            layout="total, prev, pager, next"
-            @current-change="handleDetailPageChange"
-          />
-        </div>
-      </el-card>
-    </template>
-
-    <!-- 文件粒度明细 -->
-    <el-drawer v-model="recordsVisible" :title="`文件明细 #${recordsExecutionId ?? ''}`" size="720px" destroy-on-close>
-      <div v-loading="recordsLoading" class="upload-history__records">
-        <el-table :data="records" row-key="id" class="upload-history__table">
-          <el-table-column label="本地文件" min-width="200" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.local_path }}</template>
-          </el-table-column>
-          <el-table-column label="相对目录" width="130" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.relative_dir || '/' }}</template>
-          </el-table-column>
-          <el-table-column label="远端名称" min-width="150" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.remote_name }}</template>
-          </el-table-column>
-          <el-table-column label="远端路径" min-width="220" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.remote_path || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="大小" width="100" align="right">
-            <template #default="{ row }">
-              <span class="num">{{ (row.size / 1024 / 1024).toFixed(2) }} MB</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" width="90">
-            <template #default="{ row }">{{ RECORD_STATUS_LABELS[row.status] ?? row.status }}</template>
-          </el-table-column>
-          <el-table-column label="原因" min-width="150" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.reason || '—' }}</template>
-          </el-table-column>
-
-          <template #empty>
-            <el-empty description="暂无文件明细" :image-size="80" />
+      <template #empty>
+        <EmptyState
+          :title="hasFilter ? '没有符合条件的任务' : '还没有上传历史'"
+          :description="
+            hasFilter
+              ? '调整任务名称、最近状态或执行时间后重新查询，本地目录与远端目录也参与关键字匹配。'
+              : '执行一次上传任务后，这里会按任务汇总最近状态、文件数与执行次数。'
+          "
+          :action-text="hasFilter ? '清除查询条件' : '开始执行'"
+          @action="hasFilter ? listRef?.reset() : goExecution()"
+        >
+          <template #icon>
+            <el-icon :size="24"><Search v-if="hasFilter" /><VideoPlay v-else /></el-icon>
           </template>
-        </el-table>
+        </EmptyState>
+      </template>
+    </QueryTable>
+  </div>
 
-        <div class="pagination">
-          <el-pagination
-            v-model:current-page="recordsPage"
-            :total="recordsTotal"
-            :page-size="RECORD_PAGE_SIZE"
-            layout="total, prev, pager, next"
-            @current-change="handleRecordsPageChange"
-          />
+  <!-- 二级：某任务的执行记录 -->
+  <div v-else class="page page--list history-page">
+    <QueryTable
+      ref="detailRef"
+      :columns="detailColumns"
+      :fields="detailFields"
+      :initial-search="{ status: 'all' }"
+      :search-columns="2"
+      :page-size="20"
+      :page-sizes="[20]"
+      row-key="id"
+      fit-height
+      empty-text="该任务还没有执行记录"
+      :query="queryDetail"
+    >
+      <template #toolbar>
+        <div class="qt-title hist-title">
+          <button class="btn btn--sm btn--ghost hist-back" type="button" @click="backToList">
+            <el-icon :size="14"><ArrowLeft /></el-icon>
+            全部任务
+          </button>
+          <span>执行记录</span>
+          <span class="qt-count">{{ detailTotal }}</span>
+          <span class="panel-sub qt-title-sub hist-sub">
+            {{ detailTaskName }} · {{ detailLocalDir || '—' }} → {{ detailRemoteDir || '—' }}
+          </span>
+        </div>
+        <div class="qt-tools">
+          <button class="btn btn--sm" type="button" @click="openLogDir">
+            <el-icon :size="14"><FolderOpened /></el-icon>
+            日志文件夹
+          </button>
+          <button class="btn btn--sm" type="button" @click="goExecution">
+            <el-icon :size="14"><VideoPlay /></el-icon>
+            开始执行
+          </button>
+          <button class="btn btn--sm btn--ghost" type="button" @click="router.push('/upload/realtime')">
+            运行详情
+          </button>
+          <button
+            class="btn btn--icon btn--sm btn--ghost"
+            type="button"
+            title="刷新运行记录"
+            @click="detailRef?.refresh()"
+          >
+            <el-icon :size="15"><Refresh /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <template #cell-rec="{ row }">
+        <div class="cell-main">
+          <div class="l1 rec-main">
+            <span class="mono rec-id">#{{ row.id }}</span>
+            <span class="dim sub-meta">{{ String(row.started_time ?? row.created_time ?? '').slice(5, 16) }}</span>
+          </div>
+          <div class="l2">{{ triggerText(row) }}</div>
+        </div>
+      </template>
+
+      <template #cell-status="{ row }">
+        <StatusPill :status="row.status" :breathe="false" />
+      </template>
+
+      <template #cell-trigger="{ row }">
+        <span class="chip chip--sm" :class="{ 'chip--accent': row.trigger_source === 'automation' }">
+          {{ triggerText(row) }}
+        </span>
+      </template>
+
+      <template #cell-policy="{ row }">
+        <span class="chip chip--sm">{{ conflictText(row.conflict_policy) }}</span>
+      </template>
+
+      <template #cell-files="{ row }">
+        <div class="cell-main">
+          <div class="vid-line">
+            <span class="mono">{{ row.file_success }}</span>
+            <span class="dim"> / {{ row.file_total }}</span>
+          </div>
+          <span class="bar bar--thin bar--row vid-bar">
+            <i :style="{ width: `${uploadProgress(row) ?? 0}%` }" />
+          </span>
+        </div>
+      </template>
+
+      <template #cell-skipped="{ row }">
+        <span class="num-cell">{{ row.file_skipped }}</span>
+      </template>
+
+      <template #cell-failed="{ row }">
+        <span class="num-cell" :class="{ 'is-danger': row.file_failed > 0 }">{{ row.file_failed || '—' }}</span>
+      </template>
+
+      <template #cell-duration="{ row }">
+        <span class="sub-meta">{{ durationText(row.duration_seconds) }}</span>
+      </template>
+
+      <template #cell-started="{ row }">
+        <span class="sub-meta">{{ formatDateTime(row.started_time) }}</span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <div class="row-actions row-actions--always">
+          <button class="btn btn--text" type="button" @click.stop="openRecords(row)">
+            明细
+            <el-icon :size="12"><View /></el-icon>
+          </button>
+          <button class="btn btn--text" type="button" @click.stop="openLogs(row)">日志</button>
+          <button class="btn btn--text" type="button" @click.stop="handleRetry(row)">
+            <el-icon :size="12"><RefreshRight /></el-icon>
+            重跑
+          </button>
+        </div>
+      </template>
+    </QueryTable>
+  </div>
+
+  <!-- 文件粒度明细 -->
+  <el-drawer
+    v-model="recordsVisible"
+    :title="`文件明细 #${recordsExecutionId ?? ''}`"
+    size="760px"
+    destroy-on-close
+  >
+    <div v-loading="recordsLoading" class="records-body">
+      <el-table :data="records" row-key="id" class="records-table">
+        <el-table-column label="本地文件" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }"><span class="cell-path">{{ row.local_path }}</span></template>
+        </el-table-column>
+        <el-table-column label="相对目录" width="130" show-overflow-tooltip>
+          <template #default="{ row }"><span class="cell-path">{{ row.relative_dir || '/' }}</span></template>
+        </el-table-column>
+        <el-table-column label="远端名称" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.remote_name }}</template>
+        </el-table-column>
+        <el-table-column label="远端路径" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }"><span class="cell-path">{{ row.remote_path || '—' }}</span></template>
+        </el-table-column>
+        <el-table-column label="大小" width="100" align="right">
+          <template #default="{ row }">
+            <span class="num-cell">{{ (row.size / 1024 / 1024).toFixed(2) }} MB</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">{{ RECORD_STATUS_LABELS[row.status] ?? row.status }}</template>
+        </el-table-column>
+        <el-table-column label="原因" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.reason || '—' }}</template>
+        </el-table-column>
+        <template #empty>
+          <EmptyState title="暂无文件明细" compact />
+        </template>
+      </el-table>
+      <div class="records-pager">
+        <el-pagination
+          v-model:current-page="recordsPage"
+          :total="recordsTotal"
+          :page-size="RECORD_PAGE_SIZE"
+          layout="total, prev, pager, next"
+          @current-change="handleRecordsPageChange"
+        />
+      </div>
+    </div>
+  </el-drawer>
+
+  <!-- 执行日志（LogViewer 回放） -->
+  <el-drawer
+    v-model="logVisible"
+    :title="`执行日志 #${logExecution?.id ?? ''}`"
+    size="660px"
+    destroy-on-close
+  >
+    <div v-loading="logLoading" class="log-drawer">
+      <LogViewer :lines="logLines" :max-lines="5000" empty-text="该执行没有日志行" />
+    </div>
+    <template #footer>
+      <div class="drawer-footer">
+        <button class="btn btn--sm" type="button" @click="openLogDir">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          打开日志文件夹
+        </button>
+        <div class="drawer-footer__right">
+          <button class="btn btn--sm" type="button" @click="logVisible = false">关闭</button>
         </div>
       </div>
-    </el-drawer>
-
-    <!-- 执行日志（文件回放） -->
-    <el-drawer v-model="logVisible" :title="`执行日志 #${logExecution?.id ?? ''}`" size="640px" destroy-on-close>
-      <div v-loading="logLoading" class="upload-history__log">
-        <pre v-if="logs.length" class="upload-history__log-pre">{{
-          logs.map(l => `[${formatDateTime(l.created_time)}] [${l.log_level.toUpperCase()}] ${l.content}`).join('\n')
-        }}</pre>
-        <el-empty v-else description="暂无日志" />
-      </div>
-    </el-drawer>
-  </div>
+    </template>
+  </el-drawer>
 </template>
 
 <style scoped lang="scss">
-.upload-history {
-  gap: var(--up-strm-space-4, 16px);
-
-  &__table {
-    width: 100%;
-  }
-
-  &__log {
-    height: 100%;
-    overflow: auto;
-    background: var(--el-fill-color-light);
-    border-radius: var(--up-strm-radius-sm, 6px);
-    padding: var(--up-strm-space-3, 12px);
-  }
-
-  &__log-pre {
-    margin: 0;
-    white-space: pre-wrap;
-    word-break: break-all;
-    font-family: 'Consolas', 'Courier New', monospace;
-    font-size: var(--up-strm-font-size-xs, 12px);
-    line-height: 1.6;
-    color: var(--el-text-color-regular);
-  }
+.history-page {
+  gap: 0;
 }
 
-// 工具栏布局见 styles/global.scss 的 .toolbar 原语，这里只约束筛选项宽度
-.toolbar {
+.chip b {
+  color: var(--t1);
+  font-weight: 600;
+}
+
+.chip b.is-danger,
+.is-danger {
+  color: var(--danger);
+}
+
+.hist-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.hist-back {
   flex: none;
+  margin-left: -8px;
 }
 
-// 列表页顶部功能说明（次要色，遵循页面 hint 风格）
-.page-hint {
-  flex: none;
-  margin: 0;
-  font-size: var(--up-strm-font-size-sm, 13px);
-  color: var(--el-text-color-secondary);
-  line-height: 1.5;
-}
-
-.toolbar__keyword {
-  width: 200px;
-}
-
-.toolbar__date {
-  width: 280px;
-  max-width: 100%;
-}
-
-.toolbar__status {
-  width: 140px;
-}
-
-.detail-header {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--up-strm-space-3, 12px);
-
-  &__title {
-    display: flex;
-    align-items: baseline;
-    gap: var(--up-strm-space-2, 8px);
-    min-width: 0;
-  }
-
-  &__name {
-    font-size: var(--up-strm-font-size-lg, 16px);
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__meta {
-    font-size: var(--up-strm-font-size-sm, 13px);
-    color: var(--el-text-color-secondary);
-    flex-shrink: 0;
-  }
-}
-
-.cell-primary {
-  font-size: var(--up-strm-font-size-base, 14px);
-  color: var(--el-text-color-primary);
-  line-height: 1.4;
-}
-
-.cell-secondary {
-  font-size: var(--up-strm-font-size-xs, 12px);
-  color: var(--el-text-color-secondary);
-  line-height: 1.4;
+.hist-sub {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.num {
-  font-variant-numeric: tabular-nums;
+.rec-main {
+  gap: 8px;
 }
 
-.muted {
-  color: var(--el-text-color-secondary);
+.rec-id {
+  font-size: 13px;
 }
 
-.pagination {
+.vid-line {
+  color: var(--t1);
+  font-size: 12.5px;
+}
+
+.vid-bar {
+  margin-top: 5px;
+}
+
+.records-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+
+.records-pager {
   display: flex;
   justify-content: flex-end;
-  padding-top: var(--up-strm-space-3, 12px);
+}
+
+.log-drawer {
+  height: 60vh;
 }
 </style>

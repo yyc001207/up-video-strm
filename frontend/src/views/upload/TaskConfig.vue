@@ -1,43 +1,151 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { Delete, Edit, FolderOpened, Plus, Refresh, Search } from '@element-plus/icons-vue'
-import {
-  ElMessage,
-  type FormInstance,
-  type FormRules,
-  type TableInstance
-} from 'element-plus'
+/**
+ * 云盘上传 · 任务（/upload/tasks）。
+ *
+ * 结构对齐 STRM 生成任务页：QueryTable 四段式（查询 / 工具栏 / 表格 / 分页），
+ * 筛选、排序与分页都在客户端完成（单模块数据量小）。
+ * 行内「执行」与工具栏「批量执行」跳转开始执行页并带入已选任务；
+ * 编辑仍使用抽屉（远端目录沿用 DirTreePanel 单选，本地目录可调用桌面端选择框）。
+ */
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { Delete, Edit, FolderOpened, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
-import BulkBar from '@/components/BulkBar.vue'
-import DirTreePanel from '@/components/DirTreePanel.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
+import DirTreePanel from '@/components/DirTreePanel.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { UploadRenameRule, UploadTask, UploadTaskCreate } from '@/types/uploader'
+import type {
+  QueryTableColumn,
+  QueryTableExpose,
+  QueryTableParams,
+  QueryTableResult,
+  SearchField
+} from '@/components/QueryTable/types'
 import { buildTaskName } from '@/utils/openlistPath'
+import { beijingMillis } from '@/utils/date'
 import { normalizeRemoteDir } from '@/utils/uploadPath'
 
 const store = useOpenlistStore()
-const loading = ref(false)
-const tasks = ref<UploadTask[]>([])
-const rules = ref<UploadRenameRule[]>([])
+const router = useRouter()
+const { confirmDanger } = useConfirmAction()
 
 /** 单服务器项目：服务器不提供选择，统一取「连接与格式」中唯一服务器。 */
 const singleServer = computed(() => store.server)
 
-// 列表筛选 / 选择 / 分页（客户端处理）
-const keyword = ref('')
+const tableRef = ref<QueryTableExpose | null>(null)
+const tasks = ref<UploadTask[]>([])
+const rules = ref<UploadRenameRule[]>([])
+const dataReady = ref(false)
+const refreshing = ref(false)
+const filteredTotal = ref(0)
 const selectedIds = ref<number[]>([])
-const page = ref(1)
-const pageSize = ref(20)
+const hasQuery = ref(false)
 
-const tableRef = ref<TableInstance>()
-const { confirmDanger } = useConfirmAction()
+/** 表格列：任务（名称 + 本地目录）/ 远端目录 / 季数 / 起始集号 / 命名规则 / 操作。 */
+const columns: QueryTableColumn[] = [
+  { key: 'task', title: '任务', minWidth: 260 },
+  { key: 'remote', title: '远端目录', minWidth: 200, ellipsis: true },
+  { key: 'season', title: '季数', width: 88, align: 'right' },
+  { key: 'episode', title: '起始集号', width: 100, align: 'right' },
+  { key: 'rule', title: '命名规则', minWidth: 140 },
+  { key: 'actions', title: '操作', width: 156, align: 'right', fixed: 'right' }
+]
 
-function handleSelectionChange(rows: UploadTask[]): void {
-  selectedIds.value = rows.map(row => row.id)
+/** 查询字段：任务名称 / 排序（与任务页保持一致）。 */
+const searchFields: SearchField[] = [
+  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称或本地目录' },
+  {
+    name: 'sort',
+    label: '排序',
+    type: 'select',
+    placeholder: '最近更新',
+    options: [
+      { label: '最近更新', value: 'updated' },
+      { label: '任务名称', value: 'name' },
+      { label: '创建顺序', value: 'id' }
+    ]
+  }
+]
+
+/** 拉取全量上传任务与命名规则（筛选、排序与分页都在客户端完成）。 */
+async function refreshList(): Promise<void> {
+  refreshing.value = true
+  try {
+    const [taskRes, ruleRes] = await Promise.all([
+      uploaderApi.listTasks(),
+      uploaderApi.listRenameRules()
+    ])
+    tasks.value = taskRes.data
+    rules.value = ruleRes.data
+    dataReady.value = true
+  } finally {
+    refreshing.value = false
+  }
 }
+
+/** QueryTable 的数据源：按已生效的查询条件过滤、排序并切片。 */
+async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<UploadTask>> {
+  if (!dataReady.value) await refreshList()
+
+  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
+  const sort = String(params.search.sort ?? 'updated')
+
+  let rows = tasks.value.slice()
+  if (keyword) {
+    rows = rows.filter(task =>
+      `${task.name} ${task.local_dir} ${task.remote_dir}`.toLowerCase().includes(keyword)
+    )
+  }
+  if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+  else if (sort === 'id') rows.sort((a, b) => a.id - b.id)
+  else {
+    rows.sort((a, b) => {
+      const ta = beijingMillis(a.updated_time) ?? 0
+      const tb = beijingMillis(b.updated_time) ?? 0
+      return tb - ta || a.id - b.id
+    })
+  }
+
+  filteredTotal.value = rows.length
+  const start = (params.page - 1) * params.pageSize
+  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+}
+
+/** 查询/重置后更新「是否有生效条件」，用于空态文案与清除入口。 */
+function syncQueryState(params: QueryTableParams): void {
+  hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
+}
+
+/** 手动刷新：先拉全量数据，再让表格以当前条件重查。 */
+async function handleRefresh(): Promise<void> {
+  await Promise.all([refreshList(), store.fetchConfig()])
+  await tableRef.value?.refresh()
+}
+
+/** 增删改后刷新缓存、服务器信息与表格。 */
+async function afterMutation(): Promise<void> {
+  await Promise.all([refreshList(), store.fetchConfig()])
+  await tableRef.value?.refresh()
+}
+
+// ---------- 执行 ----------
+
+/** 跳转「开始执行」并把任务加入已选任务（与 STRM 任务页同一入口语义）。 */
+async function goExecution(taskIds: number[]): Promise<void> {
+  if (taskIds.length === 0) return
+  await router.push({ path: '/upload/execution', query: { tasks: taskIds.join(',') } })
+}
+
+async function handleBatchRun(): Promise<void> {
+  await goExecution([...selectedIds.value])
+}
+
+// ---------- 编辑 ----------
 
 const drawerVisible = ref(false)
 const saving = ref(false)
@@ -108,57 +216,6 @@ const dirSelection = computed<string[]>({
     form.remote_dir = value[0] ? normalizeRemoteDir(value[0]) : ''
   }
 })
-
-/** 名称关键字过滤（不区分大小写的包含匹配）。 */
-const filteredTasks = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
-  if (!kw) {
-    return tasks.value
-  }
-  return tasks.value.filter(task => task.name.toLowerCase().includes(kw))
-})
-
-const pagedTasks = computed(() => {
-  const start = (page.value - 1) * pageSize.value
-  return filteredTasks.value.slice(start, start + pageSize.value)
-})
-
-const emptyDescription = computed(() =>
-  keyword.value.trim() ? '没有匹配的上传任务' : '还没有上传任务，先创建一个吧'
-)
-
-// 搜索条件或每页条数变化时回到第一页
-watch([keyword, pageSize], () => {
-  page.value = 1
-})
-
-// 数据量变化（删除/刷新）时把页码收敛到最后一页
-
-watch(filteredTasks, value => {
-  const maxPage = Math.max(1, Math.ceil(value.length / pageSize.value))
-  if (page.value > maxPage) {
-    page.value = maxPage
-  }
-})
-
-function resetSelection(): void {
-  selectedIds.value = []
-  tableRef.value?.clearSelection()
-}
-
-async function load(): Promise<void> {
-  loading.value = true
-  try {
-    const [taskRes, ruleRes] = await Promise.all([
-      uploaderApi.listTasks(),
-      uploaderApi.listRenameRules()
-    ])
-    tasks.value = taskRes.data
-    rules.value = ruleRes.data
-  } finally {
-    loading.value = false
-  }
-}
 
 function defaultParentDir(remoteDir = ''): string {
   const options = parentDirOptions.value
@@ -244,7 +301,7 @@ async function handleSave(): Promise<void> {
       ElMessage.success('上传任务已保存')
     }
     drawerVisible.value = false
-    await load()
+    await afterMutation()
   } finally {
     saving.value = false
   }
@@ -259,7 +316,7 @@ async function handleDelete(task: UploadTask): Promise<void> {
   if (!confirmed) return
   await uploaderApi.deleteTask(task.id)
   ElMessage.success('上传任务已删除')
-  await load()
+  await afterMutation()
 }
 
 /** 批量删除：确认后按选中的 id 一次提交，成功后清空选择并刷新。 */
@@ -277,8 +334,9 @@ async function handleBatchDelete(): Promise<void> {
   try {
     const res = await uploaderApi.batchDeleteTasks(ids)
     ElMessage.success(`已删除 ${res.data.deleted} 个任务`)
-    resetSelection()
-    await load()
+    selectedIds.value = []
+    tableRef.value?.clearSelection()
+    await afterMutation()
   } catch {
     /* 错误信息由请求拦截器统一提示 */
   }
@@ -295,90 +353,120 @@ const remoteTip = computed(() => {
 })
 
 onMounted(async () => {
-  try {
-    if (store.servers.length === 0) {
-      await store.fetchConfig()
-    }
-  } finally {
-    await load()
-  }
+  await store.fetchConfig()
 })
 </script>
 
 <template>
-  <div class="page page--fill list-page upload-tasks">
-    <div class="toolbar">
-      <div class="toolbar__left">
-        <el-input
-          v-model="keyword"
-          class="toolbar__keyword"
-          clearable
-          :prefix-icon="Search"
-          placeholder="搜索任务名称"
-          @keyup.enter="page = 1"
-          @clear="page = 1"
-        />
-      </div>
-      <div class="toolbar__right">
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建任务</el-button>
-      </div>
-    </div>
-
-    <el-card shadow="never" class="list-card">
-      <div class="list-card__table">
-        <el-table
-          ref="tableRef"
-          v-loading="loading"
-          :data="pagedTasks"
-          row-key="id"
-          @selection-change="handleSelectionChange"
-        >
-          <el-table-column type="selection" width="48" />
-          <el-table-column label="任务" min-width="260">
-            <template #default="{ row }">
-              <div class="cell-primary">{{ row.name }}</div>
-              <div class="cell-secondary" :title="row.local_dir">{{ row.local_dir }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="服务器" min-width="180" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.server_name || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="远端目录" prop="remote_dir" min-width="180" show-overflow-tooltip />
-          <el-table-column label="季数" width="80" align="right">
-            <template #default="{ row }">S{{ String(row.season).padStart(2, '0') }}</template>
-          </el-table-column>
-          <el-table-column label="起始集号" prop="start_episode" width="96" align="right" />
-          <el-table-column label="命名规则" min-width="140">
-            <template #default="{ row }">{{ row.rename_rule_name || '默认规则' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="190" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" :icon="Delete" @click="handleDelete(row)">删除</el-button>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <EmptyState :title="emptyDescription" compact @action="openCreate" />
+  <div class="page page--list upload-tasks">
+    <QueryTable
+      ref="tableRef"
+      :columns="columns"
+      :fields="searchFields"
+      :initial-search="{ sort: 'updated' }"
+      :search-columns="4"
+      :page-size="20"
+      :page-sizes="[10, 20, 50]"
+      row-key="id"
+      selectable
+      fit-height
+      empty-text="暂无任务"
+      :query="queryTasks"
+      @search="syncQueryState"
+      @reset="syncQueryState"
+      @selection-change="rows => (selectedIds = rows.map(row => row.id))"
+    >
+      <template #toolbar>
+        <div class="qt-title">
+          任务列表
+          <span class="qt-count">{{ filteredTotal }}</span>
+        </div>
+        <div class="qt-tools">
+          <template v-if="selectedIds.length > 0">
+            <span class="qt-selected">已选 <b>{{ selectedIds.length }}</b> 项</span>
+            <span class="toolbar-divider" />
+            <button class="btn btn--sm" type="button" @click="handleBatchRun">
+              <el-icon :size="14"><VideoPlay /></el-icon>
+              批量执行
+            </button>
+            <button class="btn btn--sm btn--danger" type="button" @click="handleBatchDelete">
+              <el-icon :size="14"><Delete /></el-icon>
+              删除
+            </button>
+            <span class="toolbar-divider" />
           </template>
-        </el-table>
-      </div>
-      <BulkBar v-if="selectedIds.length > 0" :count="selectedIds.length" class="task-bulk" @clear="resetSelection">
-        <el-button type="danger" plain :icon="Delete" @click="handleBatchDelete">删除</el-button>
-      </BulkBar>
-      <div class="list-card__pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="filteredTasks.length"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-        />
-      </div>
-    </el-card>
+          <button class="btn btn--sm btn--primary" type="button" @click="openCreate">
+            <el-icon :size="14"><Plus /></el-icon>
+            新建任务
+          </button>
+          <button
+            class="btn btn--icon btn--sm btn--ghost"
+            type="button"
+            title="刷新列表"
+            :disabled="refreshing"
+            @click="handleRefresh"
+          >
+            <el-icon :size="15"><Refresh /></el-icon>
+          </button>
+        </div>
+      </template>
 
-    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="520px">
+      <template #cell-task="{ row }">
+        <div class="cell-main">
+          <div class="l1"><span class="nm" :title="row.name">{{ row.name }}</span></div>
+          <div class="l2" :title="row.local_dir">{{ row.local_dir || '—' }}</div>
+        </div>
+      </template>
+
+      <template #cell-remote="{ row }">
+        <span class="cell-path" :title="row.remote_dir">{{ row.remote_dir || '—' }}</span>
+      </template>
+
+      <template #cell-season="{ row }">
+        <span class="num-cell">S{{ String(row.season).padStart(2, '0') }}</span>
+      </template>
+
+      <template #cell-episode="{ row }">
+        <span class="num-cell">{{ row.start_episode }}</span>
+      </template>
+
+      <template #cell-rule="{ row }">
+        <span class="chip chip--sm">{{ row.rename_rule_name || '默认规则' }}</span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <div class="row-actions">
+          <button class="btn btn--icon btn--sm" type="button" title="执行（加入开始执行）" @click.stop="goExecution([row.id])">
+            <el-icon :size="15"><VideoPlay /></el-icon>
+          </button>
+          <button class="btn btn--icon btn--sm" type="button" title="编辑任务" @click.stop="openEdit(row)">
+            <el-icon :size="15"><Edit /></el-icon>
+          </button>
+          <button class="btn btn--icon btn--sm danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
+            <el-icon :size="15"><Delete /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <template #empty>
+        <EmptyState
+          :title="hasQuery ? '没有符合条件的任务' : '还没有上传任务'"
+          :description="
+            hasQuery
+              ? '调整任务名称后重新查询，本地目录与远端目录也参与关键字匹配。'
+              : '新建任务：先选择远端目录（名称自动生成），再选择本地目录并设置集数映射。'
+          "
+          :action-text="hasQuery ? '清除查询条件' : '新建任务'"
+          @action="hasQuery ? tableRef?.reset() : openCreate()"
+        >
+          <template #icon>
+            <el-icon :size="24"><Search v-if="hasQuery" /><Plus v-else /></el-icon>
+          </template>
+        </EmptyState>
+      </template>
+    </QueryTable>
+
+    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="520px" destroy-on-close>
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
         <el-form-item label="远端目录" prop="remote_dir">
           <div class="remote-picker">
@@ -407,19 +495,14 @@ onMounted(async () => {
           </el-col>
           <el-col :span="12">
             <el-form-item label="源起始集号" prop="start_episode">
-              <el-input-number
-                v-model="form.start_episode"
-                :min="1"
-                :max="9999"
-                controls-position="right"
-              />
+              <el-input-number v-model="form.start_episode" :min="1" :max="9999" controls-position="right" />
             </el-form-item>
           </el-col>
         </el-row>
         <div class="form-tip">
           集号换算：季内集号 = 解析出的绝对集号 − 源起始集号 + 1（如起始 13 时 S01E13 → S02E01）。
         </div>
-        <el-form-item label="命名规则" prop="rename_rule_id">
+        <el-form-item label="命名规则" prop="rename_rule_id" class="rule-item">
           <el-select v-model="form.rename_rule_id" clearable placeholder="默认规则" style="width: 100%">
             <el-option
               v-for="option in rulesOptions"
@@ -432,8 +515,10 @@ onMounted(async () => {
       </el-form>
       <template #footer>
         <div class="drawer-footer">
-          <el-button @click="drawerVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
+          <button class="btn btn--sm" type="button" @click="drawerVisible = false">取消</button>
+          <button class="btn btn--sm btn--primary" type="button" :disabled="saving" @click="handleSave">
+            保存
+          </button>
         </div>
       </template>
     </el-drawer>
@@ -441,7 +526,12 @@ onMounted(async () => {
     <el-dialog v-model="remoteDialogVisible" title="选择远端目录" width="680px" append-to-body>
       <el-form label-width="96px">
         <el-form-item label="父级目录">
-          <el-select v-model="remoteParentDir" placeholder="请选择父级目录" style="width: 100%" @change="handleParentDirChange">
+          <el-select
+            v-model="remoteParentDir"
+            placeholder="请选择父级目录"
+            style="width: 100%"
+            @change="handleParentDirChange"
+          >
             <el-option v-for="dir in parentDirOptions" :key="dir" :label="dir" :value="dir" />
           </el-select>
           <div class="form-tip">与 STRM 任务使用同一目录选择器；上传任务只能选择一个目录</div>
@@ -462,56 +552,24 @@ onMounted(async () => {
 
 <style scoped lang="scss">
 .upload-tasks {
+  gap: 0;
+}
+
+.local-picker,
+.remote-picker {
   display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-3);
+  gap: 8px;
+  width: 100%;
+}
 
-  // 列表：行间以分隔线组织，外框由容器承担
-  .task-list {
-    display: flex;
-    flex-direction: column;
-    min-height: 120px;
-    border: 1px solid var(--el-border-color-lighter);
-    border-radius: var(--up-strm-radius-lg);
-    background: var(--el-bg-color);
-    overflow: hidden;
-  }
+.form-tip {
+  margin-top: 4px;
+  color: var(--t4);
+  font-size: 12px;
+  line-height: 1.5;
+}
 
-  .task-bulk {
-    margin-top: var(--up-strm-space-3);
-  }
-
-  // 工具栏布局见 styles/global.scss 的 .toolbar 原语
-  .toolbar__keyword {
-    width: 220px;
-  }
-
-  .cell-main {
-    color: var(--el-text-color-primary);
-    font-weight: 500;
-  }
-
-  .cell-sub {
-    margin-top: 2px;
-    overflow: hidden;
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .local-picker,
-  .remote-picker {
-    display: flex;
-    gap: var(--up-strm-space-2);
-    width: 100%;
-  }
-
-  .form-tip {
-    margin-top: var(--up-strm-space-1);
-    color: var(--el-text-color-placeholder);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 1.5;
-  }
+.rule-item {
+  margin-top: 12px;
 }
 </style>

@@ -196,62 +196,8 @@ html.dark :focus-visible {
   }
 }
 
-// ---- 列表页骨架（历史原语，保留给「云盘上传」「自动追更」列表页）----
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-
-  &__left,
-  &__right {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-
-  &__right {
-    margin-left: auto;
-  }
-}
-
-.list-page {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.list-card {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  margin: 0;
-
-  > .el-card__body {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-    padding: 16px;
-  }
-}
-
-.list-card__table {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.list-card__pager {
-  flex: none;
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 12px;
-}
+// 列表页统一使用 QueryTable 的 .panel / .qt 骨架（styles/ui.scss），
+// 页面根只用 .page--list 承担整页高度与内边距。
 
 @media (prefers-reduced-motion: reduce) {
   *,

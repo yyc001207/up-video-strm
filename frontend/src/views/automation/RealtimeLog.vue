@@ -2,7 +2,8 @@
 /**
  * 自动追更 · 运行详情（/automation/realtime）。
  *
- * 状态分三层，页面并列展示、互不冒充（推导见 `@/utils/automationState`）：
+ * 页面骨架与 STRM / 云盘上传运行详情一致：工具条 → 进度摘要 → 日志终端。
+ * 状态仍分三层、并列展示、互不冒充（推导见 `@/utils/automationState`）：
  * - 任务层：`GET /api/automation/active`（5s 轮询）→ 任务是否在跑、当前阶段、下一轮时间；
  * - 本轮层：WS live 帧 + 终态后 `GET /runs/{run_id}` → 轮次状态、计数、失败原因；
  * - 连接层：WS 连接状态 + 自动重连 → 只表达连接本身。
@@ -13,16 +14,18 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
-import { Clock, Delete, FolderOpened, Refresh, Search } from '@element-plus/icons-vue'
+import { Clock, Delete, FolderOpened, Refresh } from '@element-plus/icons-vue'
 
 import { automationApi, automationRunApi } from '@/api/automation'
 import LogViewer from '@/components/LogViewer.vue'
+import SearchInput from '@/components/SearchInput.vue'
 import { useLogDir } from '@/composables/useLogDir'
 import { usePolling } from '@/composables/usePolling'
 import { connectAutomationWs, disconnectWs, type WsState } from '@/utils/ws'
 import { beijingMillis } from '@/utils/date'
 import { clockText } from '@/utils/format'
 import { deriveRunDetailView } from '@/utils/automationState'
+import type { StatusTone } from '@/utils/status'
 import type { AutomationRunStatus, AutomationRuntimeState, AutomationTask, AutomationWsFrame } from '@/types/automation'
 
 interface LogLine {
@@ -38,6 +41,14 @@ const MAX_LOG_LINES = 3000
 const RUNTIME_POLL_MS = 5000
 const RECONNECT_DELAYS = [1000, 3000, 5000, 5000, 5000]
 const MAX_RECONNECT_ATTEMPTS = RECONNECT_DELAYS.length
+
+/** 状态色调 → 胶囊配色（与 ui.scss 的 .pill--* 对齐）。 */
+const TONE_CLASS: Record<StatusTone, string> = {
+  success: 'pill--success',
+  warning: 'pill--warn',
+  danger: 'pill--fail',
+  info: 'pill--info'
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -347,6 +358,7 @@ function handleClear(): void {
 
 const { open: openLogDir } = useLogDir('automation')
 const openingLogDir = ref(false)
+
 async function handleOpenLogDir(): Promise<void> {
   openingLogDir.value = true
   try {
@@ -403,235 +415,155 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page realtime-page">
-    <p class="realtime-page__desc">
-      本页并列显示任务状态（运行中 / 已停止）、本轮状态与 WS 连接状态；三者互不冒充。任务循环运行期间页面保持连接并自动进入下一轮；需要历史日志时点击「查看最近一轮」。
-    </p>
+  <div class="page rt-page">
+    <div class="rt-toolbar">
+      <h1 class="rt-title">运行详情</h1>
+      <select
+        v-model="taskId"
+        class="input rt-select auto-select"
+        aria-label="选择自动追更"
+        :disabled="tasks.length === 0"
+      >
+        <option :value="null" disabled>选择自动追更</option>
+        <option v-for="task in tasks" :key="task.id" :value="task.id">
+          {{ task.name }}{{ task.is_running ? '（运行中）' : '' }}
+        </option>
+      </select>
+      <span class="pill chip--align" :class="TONE_CLASS[view.taskTone]"><i />{{ view.taskLabel }}</span>
+      <span class="pill chip--align" :class="TONE_CLASS[view.roundTone]"><i />{{ view.roundLabel }}</span>
+      <span class="pill chip--align" :class="TONE_CLASS[view.connectionTone]"><i />{{ view.connectionLabel }}</span>
 
-    <div class="realtime-toolbar">
-      <div class="realtime-toolbar__left">
-        <el-select
-          v-model="taskId"
-          class="realtime-toolbar__selector"
-          placeholder="选择自动追更"
-          filterable
-          :disabled="tasks.length === 0"
+      <div class="right">
+        <button
+          class="btn btn--sm btn--ghost"
+          type="button"
+          :disabled="!view.canReconnect"
+          @click="handleReconnect"
         >
-          <el-option
-            v-for="task in tasks"
-            :key="task.id"
-            :label="`${task.name}${task.is_running ? '（运行中）' : ''}`"
-            :value="task.id"
-          />
-        </el-select>
-        <el-tag :type="view.taskTone" size="small" disable-transitions>{{ view.taskLabel }}</el-tag>
-        <el-tag :type="view.roundTone" size="small" disable-transitions effect="plain">
-          {{ view.roundLabel }}
-        </el-tag>
-        <el-tag :type="view.connectionTone" size="small" disable-transitions>{{ view.connectionLabel }}</el-tag>
-      </div>
-      <div class="realtime-toolbar__right">
-        <el-button :icon="Refresh" :disabled="!view.canReconnect" @click="handleReconnect">重连</el-button>
-        <el-button :icon="Clock" :loading="loadingLatest" :disabled="controlsDisabled" @click="loadLatestRound">
+          <el-icon :size="14"><Refresh /></el-icon>
+          重连
+        </button>
+        <button
+          class="btn btn--sm btn--ghost"
+          type="button"
+          :disabled="controlsDisabled || loadingLatest"
+          @click="loadLatestRound"
+        >
+          <el-icon :size="14"><Clock /></el-icon>
           查看最近一轮
-        </el-button>
-        <el-button :icon="Delete" :disabled="controlsDisabled" @click="handleClear">清空</el-button>
-        <el-button :icon="FolderOpened" :loading="openingLogDir" @click="handleOpenLogDir">打开日志文件夹</el-button>
+        </button>
+        <button class="btn btn--sm btn--ghost" type="button" :disabled="controlsDisabled" @click="handleClear">
+          <el-icon :size="14"><Delete /></el-icon>
+          清空
+        </button>
+        <button class="btn btn--sm btn--ghost" type="button" :disabled="openingLogDir" @click="handleOpenLogDir">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          打开日志文件夹
+        </button>
       </div>
     </div>
 
-    <el-alert
-      v-if="errorMessage"
-      class="realtime-alert"
-      type="error"
-      :title="`本轮失败：${errorMessage}`"
-      :closable="false"
-      show-icon
-    />
+    <div v-if="errorMessage" class="rt-error">本轮失败：{{ errorMessage }}</div>
 
-    <div class="progress-card">
-      <div class="progress-card__item">
-        <span class="progress-card__label">当前轮次</span>
-        <span class="progress-card__value">{{ roundNo || '—' }}</span>
+    <section class="panel rt-stats">
+      <div class="rt-figures">
+        <div class="figure">
+          <span class="k">当前轮次</span>
+          <span class="v">{{ roundNo || '—' }}</span>
+          <span class="sub">{{ view.roundLabel }}</span>
+        </div>
+        <div class="figure">
+          <span class="k">当前阶段</span>
+          <span class="v v--text">{{ view.phaseLabel }}</span>
+          <span class="sub">{{ view.taskLabel }}</span>
+        </div>
+        <div class="figure">
+          <span class="k">本轮状态</span>
+          <span class="v v--text">{{ view.roundLabel }}</span>
+          <span class="sub">{{ currentTask?.name || '—' }}</span>
+        </div>
+        <div class="figure">
+          <span class="k">用时</span>
+          <span class="v">{{ elapsedText }}</span>
+          <span class="sub">{{ view.nextRoundText || '暂无下一轮计划' }}</span>
+        </div>
       </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">当前阶段</span>
-        <span class="progress-card__value progress-card__value--text">{{ view.phaseLabel }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">本轮状态</span>
-        <span class="progress-card__value progress-card__value--text">{{ view.roundLabel }}</span>
-      </div>
-      <div class="progress-card__item progress-card__item--wide">
-        <span class="progress-card__label">用时 / 下一轮</span>
-        <span class="progress-card__value progress-card__value--mono">
-          {{ elapsedText }} · {{ view.nextRoundText || '—' }} · {{ currentTask?.name || '—' }}
-        </span>
-      </div>
-    </div>
 
-    <div class="log-toolbar">
-      <div class="log-toolbar__left">
-        <el-select v-model="levelFilter" size="small" class="log-toolbar__level" :disabled="controlsDisabled">
-          <el-option label="全部级别" value="all" />
-          <el-option label="信息" value="info" />
-          <el-option label="警告" value="warn" />
-          <el-option label="错误" value="error" />
-        </el-select>
-        <el-input
-          v-model="keyword"
-          class="log-toolbar__keyword"
-          size="small"
-          placeholder="筛选关键字"
-          clearable
-          :prefix-icon="Search"
-          :disabled="controlsDisabled"
+      <div class="rt-side">
+        <div class="row">
+          <span class="k">执行状态</span>
+          <span class="v truncate" :title="view.taskLabel">{{ view.taskLabel }}</span>
+        </div>
+        <div class="row">
+          <span class="k">当前任务</span>
+          <span class="v truncate" :title="currentTask?.name">{{ currentTask?.name || '—' }}</span>
+        </div>
+        <div class="row">
+          <span class="k">连接</span>
+          <span class="v">{{ view.connectionLabel }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel log-shell">
+      <div class="log-toolbar">
+        <span class="log-title">实时日志</span>
+        <select v-model="levelFilter" class="input log-level" aria-label="日志级别" :disabled="controlsDisabled">
+          <option value="all">全部级别</option>
+          <option value="info">信息</option>
+          <option value="warn">警告</option>
+          <option value="error">错误</option>
+        </select>
+        <div class="log-search">
+          <SearchInput v-model="keyword" size="small" placeholder="筛选关键字" :disabled="controlsDisabled" />
+        </div>
+        <span class="sub-meta">{{ filteredLines.length }} 行</span>
+        <div class="right">
+          <button class="btn btn--sm btn--ghost" type="button" @click="handleBackToExecution">
+            返回开始执行
+          </button>
+        </div>
+      </div>
+      <div class="panel-body log-body">
+        <LogViewer
+          v-model:auto-scroll="autoScroll"
+          :lines="filteredLines"
+          :max-lines="MAX_LOG_LINES"
+          :empty-text="view.emptyText"
         />
-        <span class="log-toolbar__count">{{ filteredLines.length }} 行</span>
       </div>
-      <div class="log-toolbar__right">
-        <el-button v-if="taskId !== null" size="small" @click="handleBackToExecution">返回开始执行</el-button>
-      </div>
-    </div>
-
-    <div class="log-area">
-      <LogViewer
-        v-model:auto-scroll="autoScroll"
-        :lines="filteredLines"
-        :max-lines="MAX_LOG_LINES"
-        :empty-text="view.emptyText"
-      />
-    </div>
+    </section>
   </div>
 </template>
 
 <style scoped lang="scss">
-.realtime-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-3, 12px);
-  min-height: 0;
-  height: 100%;
-
-  &__desc {
-    flex: none;
-    margin: 0;
-    font-size: var(--up-strm-font-size-xs, 12px);
-    line-height: 1.6;
-    color: var(--el-text-color-secondary);
-  }
-}
-
-.realtime-toolbar,
-.log-toolbar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--up-strm-space-2, 8px);
-  flex-wrap: wrap;
-
-  &__left,
-  &__right {
-    display: flex;
-    align-items: center;
-    gap: var(--up-strm-space-2, 8px);
-    flex-wrap: wrap;
-  }
-}
-
-.realtime-toolbar__selector {
-  width: 260px;
-  max-width: 100%;
-}
-
-.realtime-alert {
-  flex: none;
-}
-
-.progress-card {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 1.6fr);
-  gap: var(--up-strm-space-2, 8px);
-  padding: var(--up-strm-space-3, 12px) var(--up-strm-space-4, 16px);
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--up-strm-radius-md, 8px);
-
-  &__item {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  &__label {
-    font-size: var(--up-strm-font-size-xs, 12px);
-    color: var(--el-text-color-secondary);
-  }
-
-  &__value {
-    font-size: var(--up-strm-font-size-lg, 16px);
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-    font-variant-numeric: tabular-nums;
-
-    &--success {
-      color: var(--el-color-success);
-    }
-
-    &--danger {
-      color: var(--el-color-danger);
-    }
-
-    &--text {
-      overflow: hidden;
-      font-size: var(--up-strm-font-size-sm, 13px);
-      font-weight: 500;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    &--mono {
-      font-family: 'JetBrains Mono', Consolas, monospace;
-      font-size: var(--up-strm-font-size-xs, 12px);
-      font-weight: 500;
-      color: var(--el-text-color-regular);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  }
-}
-
-.log-toolbar__level {
-  width: 128px;
-}
-
-.log-toolbar__keyword {
+.auto-select {
   width: 220px;
-  max-width: 100%;
 }
 
-.log-toolbar__count {
-  font-size: var(--up-strm-font-size-xs, 12px);
-  color: var(--el-text-color-secondary);
-  font-variant-numeric: tabular-nums;
+.chip--align {
+  height: 24px;
 }
 
-.log-area {
-  flex: 1;
-  min-height: 0;
+.rt-error {
+  flex: none;
+  padding: 10px 14px;
+  border: 1px solid var(--danger-bg);
+  border-radius: var(--r);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.6;
 }
 
-@media (max-width: 1100px) {
-  .progress-card {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.figure .v--text {
+  font-size: 16px;
+  letter-spacing: 0;
+}
 
-  .progress-card__item--wide {
-    grid-column: span 3;
+@media (max-width: 860px) {
+  .auto-select {
+    width: 160px;
   }
 }
 </style>

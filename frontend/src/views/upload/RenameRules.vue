@@ -1,33 +1,89 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { Delete, Edit, Plus, Refresh, Search, View } from '@element-plus/icons-vue'
-import {
-  ElMessage,
-  ElMessageBox,
-  type FormInstance,
-  type FormRules,
-  type TableInstance
-} from 'element-plus'
+/**
+ * 云盘上传 · 命名规则（/upload/rename）。
+ *
+ * 与任务页共用 QueryTable 四段式骨架：查询区（规则名称）→ 工具栏（计数 / 批量删除 / 新建）→
+ * 表格 → 分页；筛选与分页在客户端完成。编辑改为抽屉（与任务页一致），
+ * 抽屉内保留模板变量说明、自定义集数正则与文件名预览。
+ */
+import { computed, reactive, ref } from 'vue'
+import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
+import EmptyState from '@/components/EmptyState.vue'
+import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
 import type {
   UploadRenamePreviewResponse,
   UploadRenameRule,
   UploadRenameRuleCreate
 } from '@/types/uploader'
+import type {
+  QueryTableColumn,
+  QueryTableExpose,
+  QueryTableParams,
+  QueryTableResult,
+  SearchField
+} from '@/components/QueryTable/types'
 import { formatDateTime } from '@/utils/date'
 
-const loading = ref(false)
+const { confirmDanger } = useConfirmAction()
+
+const tableRef = ref<QueryTableExpose | null>(null)
 const rules = ref<UploadRenameRule[]>([])
-
-// 列表筛选 / 选择 / 分页（客户端处理）
-const keyword = ref('')
-const tableRef = ref<TableInstance>()
+const dataReady = ref(false)
+const refreshing = ref(false)
+const filteredTotal = ref(0)
 const selectedIds = ref<number[]>([])
-const page = ref(1)
-const pageSize = ref(20)
+const hasQuery = ref(false)
 
-const dialogVisible = ref(false)
+/** 表格列：规则名称 / 命名模板 / 集数正则 / 更新时间 / 操作。 */
+const columns: QueryTableColumn[] = [
+  { key: 'name', title: '规则名称', minWidth: 160 },
+  { key: 'template', title: '命名模板', minWidth: 240 },
+  { key: 'pattern', title: '集数正则', minWidth: 180 },
+  { key: 'updated', title: '更新时间', width: 180 },
+  { key: 'actions', title: '操作', width: 132, align: 'right', fixed: 'right' }
+]
+
+const searchFields: SearchField[] = [
+  { name: 'keyword', label: '规则名称', type: 'search', placeholder: '搜索规则名称' }
+]
+
+async function refreshList(): Promise<void> {
+  refreshing.value = true
+  try {
+    const res = await uploaderApi.listRenameRules()
+    rules.value = res.data
+    dataReady.value = true
+  } finally {
+    refreshing.value = false
+  }
+}
+
+/** 数据源：按规则名称关键字过滤后客户端分页。 */
+async function queryRules(params: QueryTableParams): Promise<QueryTableResult<UploadRenameRule>> {
+  if (!dataReady.value) await refreshList()
+  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
+  const rows = keyword
+    ? rules.value.filter(rule => rule.name.toLowerCase().includes(keyword))
+    : rules.value.slice()
+  filteredTotal.value = rows.length
+  const start = (params.page - 1) * params.pageSize
+  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+}
+
+function syncQueryState(params: QueryTableParams): void {
+  hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
+}
+
+async function handleRefresh(): Promise<void> {
+  await refreshList()
+  await tableRef.value?.refresh()
+}
+
+const drawerVisible = ref(false)
 const saving = ref(false)
 const editingId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
@@ -49,55 +105,7 @@ const preview = reactive({
   result: null as UploadRenamePreviewResponse | null
 })
 
-/** 规则名称关键字过滤（不区分大小写的包含匹配）。 */
-const filteredRules = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
-  if (!kw) {
-    return rules.value
-  }
-  return rules.value.filter(rule => rule.name.toLowerCase().includes(kw))
-})
-
-const pagedRules = computed(() => {
-  const start = (page.value - 1) * pageSize.value
-  return filteredRules.value.slice(start, start + pageSize.value)
-})
-
-const emptyDescription = computed(() =>
-  keyword.value.trim() ? '没有匹配的命名规则' : '还没有命名规则，先创建一个吧'
-)
-
-// 搜索条件或每页条数变化时回到第一页
-watch([keyword, pageSize], () => {
-  page.value = 1
-})
-
-// 数据量变化（删除/刷新）时把页码收敛到最后一页
-watch(filteredRules, value => {
-  const maxPage = Math.max(1, Math.ceil(value.length / pageSize.value))
-  if (page.value > maxPage) {
-    page.value = maxPage
-  }
-})
-
-function handleSelectionChange(rows: UploadRenameRule[]): void {
-  selectedIds.value = rows.map(row => row.id)
-}
-
-function resetSelection(): void {
-  selectedIds.value = []
-  tableRef.value?.clearSelection()
-}
-
-async function load(): Promise<void> {
-  loading.value = true
-  try {
-    const res = await uploaderApi.listRenameRules()
-    rules.value = res.data
-  } finally {
-    loading.value = false
-  }
-}
+const drawerTitle = computed(() => (editingId.value === null ? '新建命名规则' : '编辑命名规则'))
 
 function openCreate(): void {
   editingId.value = null
@@ -106,7 +114,7 @@ function openCreate(): void {
   form.episode_pattern = ''
   preview.result = null
   formRef.value?.clearValidate()
-  dialogVisible.value = true
+  drawerVisible.value = true
 }
 
 function openEdit(rule: UploadRenameRule): void {
@@ -116,7 +124,12 @@ function openEdit(rule: UploadRenameRule): void {
   form.episode_pattern = rule.episode_pattern ?? ''
   preview.result = null
   formRef.value?.clearValidate()
-  dialogVisible.value = true
+  drawerVisible.value = true
+}
+
+async function afterMutation(): Promise<void> {
+  await refreshList()
+  await tableRef.value?.refresh()
 }
 
 async function handleSave(): Promise<void> {
@@ -138,26 +151,23 @@ async function handleSave(): Promise<void> {
       await uploaderApi.updateRenameRule(editingId.value, payload)
       ElMessage.success('命名规则已保存')
     }
-    dialogVisible.value = false
-    await load()
+    drawerVisible.value = false
+    await afterMutation()
   } finally {
     saving.value = false
   }
 }
 
 async function handleDelete(rule: UploadRenameRule): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      `将删除命名规则「${rule.name}」，使用该规则的任务需先改用其他规则。该操作不可恢复。`,
-      '删除命名规则',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
+  const confirmed = await confirmDanger({
+    title: '删除命名规则',
+    message: `将删除命名规则「${rule.name}」，使用该规则的任务需先改用其他规则。该操作不可恢复。`,
+    confirmText: '删除'
+  })
+  if (!confirmed) return
   await uploaderApi.deleteRenameRule(rule.id)
   ElMessage.success('命名规则已删除')
-  await load()
+  await afterMutation()
 }
 
 /** 批量删除：仍被任务引用的规则后端返回 400，错误信息由请求拦截器直接提示。 */
@@ -166,20 +176,18 @@ async function handleBatchDelete(): Promise<void> {
   if (ids.length === 0) {
     return
   }
-  try {
-    await ElMessageBox.confirm(
-      `确定删除选中的 ${ids.length} 个命名规则？删除后不可恢复。`,
-      '批量删除命名规则',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
+  const confirmed = await confirmDanger({
+    title: '批量删除命名规则',
+    message: `确定删除选中的 ${ids.length} 个命名规则？删除后不可恢复。`,
+    confirmText: '删除'
+  })
+  if (!confirmed) return
   try {
     const res = await uploaderApi.batchDeleteRenameRules(ids)
     ElMessage.success(`已删除 ${res.data.deleted} 个命名规则`)
-    resetSelection()
-    await load()
+    selectedIds.value = []
+    tableRef.value?.clearSelection()
+    await afterMutation()
   } catch {
     /* 错误信息由请求拦截器统一提示（如规则仍被任务引用） */
   }
@@ -194,96 +202,107 @@ async function handlePreview(): Promise<void> {
   })
   preview.result = res.data
 }
-
-onMounted(() => void load())
 </script>
 
 <template>
-  <div class="page page--fill list-page upload-rules">
-    <div class="toolbar">
-      <div class="toolbar__left">
-        <el-input
-          v-model="keyword"
-          class="toolbar__keyword"
-          clearable
-          :prefix-icon="Search"
-          placeholder="搜索规则名称"
-          @keyup.enter="page = 1"
-          @clear="page = 1"
-        />
-        <span class="toolbar__hint">模板变量：{season} / {episode} / {ext}，支持 :02 补零</span>
-      </div>
-      <div class="toolbar__right">
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button
-          type="danger"
-          plain
-          :icon="Delete"
-          :disabled="selectedIds.length === 0"
-          @click="handleBatchDelete"
-        >
-          批量删除
-        </el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建规则</el-button>
-      </div>
-    </div>
-
-    <el-card shadow="never" class="list-card">
-      <div class="list-card__table">
-        <el-table
-          ref="tableRef"
-          v-loading="loading"
-          :data="pagedRules"
-          row-key="id"
-          style="width: 100%"
-          @selection-change="handleSelectionChange"
-        >
-          <el-table-column type="selection" width="48" />
-          <el-table-column label="规则名称" prop="name" min-width="160" />
-          <el-table-column label="命名模板" min-width="240">
-            <template #default="{ row }"><code class="template">{{ row.template }}</code></template>
-          </el-table-column>
-          <el-table-column label="集数正则" min-width="180">
-            <template #default="{ row }">
-              <code v-if="row.episode_pattern" class="template">{{ row.episode_pattern }}</code>
-              <span v-else class="default-pattern">默认规则</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="更新时间" width="180">
-            <template #default="{ row }">{{ formatDateTime(row.updated_time) }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="150" align="right">
-            <template #default="{ row }">
-              <el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" :icon="Delete" @click="handleDelete(row)">删除</el-button>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <el-empty :description="emptyDescription">
-              <el-button v-if="!keyword.trim()" type="primary" :icon="Plus" @click="openCreate">
-                新建规则
-              </el-button>
-            </el-empty>
-          </template>
-        </el-table>
-      </div>
-      <div class="list-card__pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="filteredRules.length"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-        />
-      </div>
-    </el-card>
-
-    <el-dialog
-      v-model="dialogVisible"
-      :title="editingId === null ? '新建命名规则' : '编辑命名规则'"
-      width="560px"
+  <div class="page page--list upload-rules">
+    <QueryTable
+      ref="tableRef"
+      :columns="columns"
+      :fields="searchFields"
+      :search-columns="4"
+      :page-size="20"
+      :page-sizes="[10, 20, 50]"
+      row-key="id"
+      selectable
+      fit-height
+      empty-text="暂无命名规则"
+      :query="queryRules"
+      @search="syncQueryState"
+      @reset="syncQueryState"
+      @selection-change="rows => (selectedIds = rows.map(row => row.id))"
     >
+      <template #toolbar>
+        <div class="qt-title">
+          命名规则
+          <span class="qt-count">{{ filteredTotal }}</span>
+          <span class="panel-sub qt-title-sub">模板变量：{season} / {episode} / {ext}，支持 :02 补零</span>
+        </div>
+        <div class="qt-tools">
+          <template v-if="selectedIds.length > 0">
+            <span class="qt-selected">已选 <b>{{ selectedIds.length }}</b> 项</span>
+            <span class="toolbar-divider" />
+            <button class="btn btn--sm btn--danger" type="button" @click="handleBatchDelete">
+              <el-icon :size="14"><Delete /></el-icon>
+              删除
+            </button>
+            <span class="toolbar-divider" />
+          </template>
+          <button class="btn btn--sm btn--primary" type="button" @click="openCreate">
+            <el-icon :size="14"><Plus /></el-icon>
+            新建规则
+          </button>
+          <button
+            class="btn btn--icon btn--sm btn--ghost"
+            type="button"
+            title="刷新列表"
+            :disabled="refreshing"
+            @click="handleRefresh"
+          >
+            <el-icon :size="15"><Refresh /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <template #cell-name="{ row }">
+        <div class="cell-main">
+          <div class="l1"><span class="nm">{{ row.name }}</span></div>
+        </div>
+      </template>
+
+      <template #cell-template="{ row }">
+        <span class="code-chip">{{ row.template }}</span>
+      </template>
+
+      <template #cell-pattern="{ row }">
+        <span v-if="row.episode_pattern" class="code-chip">{{ row.episode_pattern }}</span>
+        <span v-else class="dim">默认规则</span>
+      </template>
+
+      <template #cell-updated="{ row }">
+        <span class="sub-meta">{{ formatDateTime(row.updated_time) }}</span>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <div class="row-actions">
+          <button class="btn btn--icon btn--sm" type="button" title="编辑规则" @click.stop="openEdit(row)">
+            <el-icon :size="15"><Edit /></el-icon>
+          </button>
+          <button class="btn btn--icon btn--sm danger" type="button" title="删除规则" @click.stop="handleDelete(row)">
+            <el-icon :size="15"><Delete /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <template #empty>
+        <EmptyState
+          :title="hasQuery ? '没有符合条件的命名规则' : '还没有命名规则'"
+          :description="
+            hasQuery
+              ? '调整规则名称后重新查询。'
+              : '新建规则：用模板变量拼出 SxxExx 文件名，并可选择自定义集数提取正则。'
+          "
+          :action-text="hasQuery ? '清除查询条件' : '新建规则'"
+          @action="hasQuery ? tableRef?.reset() : openCreate()"
+        >
+          <template #icon>
+            <el-icon :size="24"><Search v-if="hasQuery" /><Plus v-else /></el-icon>
+          </template>
+        </EmptyState>
+      </template>
+    </QueryTable>
+
+    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="560px" destroy-on-close>
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
         <el-form-item label="规则名称" prop="name">
           <el-input v-model="form.name" placeholder="例如：默认 SxxExx" maxlength="64" />
@@ -301,125 +320,98 @@ onMounted(() => void load())
             placeholder="留空使用默认规则；至少包含 1 个分组，取第 1 个分组作为集号"
             clearable
             maxlength="256"
-          >
-            <template #prepend>/</template>
-            <template #append>/</template>
-          </el-input>
+          />
           <div class="form-tip">
             留空表示使用默认集数解析；填写后只按该正则提取（取第 1 个分组），例如
             <code>- (\d{1,4}) \(</code> 可从 <code>Show - 13 (1080p).mp4</code> 中提取 13。
           </div>
         </el-form-item>
-      </el-form>
 
-      <div class="preview">
-        <div class="preview__header">
-          <span class="preview__title">预览</span>
-          <el-button size="small" :icon="View" @click="handlePreview">预览</el-button>
+        <div class="preview">
+          <div class="preview__header">
+            <span class="preview__title">预览</span>
+            <button class="btn btn--sm" type="button" @click="handlePreview">预览</button>
+          </div>
+          <div class="preview__form">
+            <el-input v-model="preview.filename" placeholder="原始文件名，如 Show.S01E13.mp4" />
+            <el-input-number v-model="preview.season" :min="1" :max="99" controls-position="right" />
+            <el-input-number v-model="preview.start_episode" :min="1" :max="9999" controls-position="right" />
+          </div>
+          <div v-if="preview.result" class="preview__result">
+            <template v-if="preview.result.matched">
+              <span class="preview__ok">{{ preview.result.output_name }}</span>
+              <span class="preview__meta">（绝对集号 {{ preview.result.episode }}）</span>
+            </template>
+            <span v-else class="preview__fail">{{ preview.result.reason || '无法解析集数' }}</span>
+          </div>
         </div>
-        <div class="preview__form">
-          <el-input v-model="preview.filename" placeholder="原始文件名，如 Show.S01E13.mp4" />
-          <el-input-number v-model="preview.season" :min="1" :max="99" controls-position="right" />
-          <el-input-number v-model="preview.start_episode" :min="1" :max="9999" controls-position="right" />
-        </div>
-        <div v-if="preview.result" class="preview__result">
-          <template v-if="preview.result.matched">
-            <span class="preview__ok">{{ preview.result.output_name }}</span>
-            <span class="preview__meta">（绝对集号 {{ preview.result.episode }}）</span>
-          </template>
-          <span v-else class="preview__fail">{{ preview.result.reason || '无法解析集数' }}</span>
-        </div>
-      </div>
+      </el-form>
 
       <template #footer>
         <div class="drawer-footer">
-          <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
+          <button class="btn btn--sm" type="button" @click="drawerVisible = false">取消</button>
+          <button class="btn btn--sm btn--primary" type="button" :disabled="saving" @click="handleSave">
+            保存
+          </button>
         </div>
       </template>
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
 
 <style scoped lang="scss">
 .upload-rules {
-  display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-3);
+  gap: 0;
+}
 
-  // 工具栏布局见 styles/global.scss 的 .toolbar 原语
-  .toolbar__keyword {
-    width: 220px;
+.form-tip {
+  margin-top: 4px;
+  color: var(--t4);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.preview {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r);
+
+  &__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
   }
 
-  .toolbar__hint {
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
+  &__title {
+    color: var(--t1);
+    font-size: 13px;
+    font-weight: 600;
   }
 
-  .template {
-    padding: 1px 6px;
-    border-radius: var(--up-strm-radius-sm);
-    background: var(--el-fill-color-light);
-    color: var(--el-text-color-regular);
-    font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
-    font-size: var(--up-strm-font-size-xs);
+  &__form {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
   }
 
-  .default-pattern {
-    color: var(--el-text-color-placeholder);
+  &__result {
+    margin-top: 8px;
+    font-size: 13px;
   }
 
-  .form-tip {
-    flex-basis: 100%; // 独占 el-form-item 内容区一行，避免与输入框挤压
-    margin-top: var(--up-strm-space-1); // 正值：原 -4px 负边距是提示压住输入框的根因
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 1.5;
+  &__ok {
+    color: var(--success);
+    font-family: var(--mono);
+    font-weight: 600;
   }
 
-  .preview {
-    margin-top: var(--up-strm-space-2);
-    padding: var(--up-strm-space-3);
-    border: 1px dashed var(--el-border-color);
-    border-radius: var(--up-strm-radius-sm);
+  &__meta {
+    color: var(--t3);
+  }
 
-    &__header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    &__title {
-      color: var(--el-text-color-primary);
-      font-size: var(--up-strm-font-size-sm);
-      font-weight: 600;
-    }
-
-    &__form {
-      display: flex;
-      gap: var(--up-strm-space-2);
-      margin-top: var(--up-strm-space-2);
-    }
-
-    &__result {
-      margin-top: var(--up-strm-space-2);
-      font-size: var(--up-strm-font-size-sm);
-    }
-
-    &__ok {
-      color: var(--el-color-success);
-      font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
-      font-weight: 600;
-    }
-
-    &__meta {
-      color: var(--el-text-color-secondary);
-    }
-
-    &__fail {
-      color: var(--el-color-warning);
-    }
+  &__fail {
+    color: var(--warning);
   }
 }
 </style>

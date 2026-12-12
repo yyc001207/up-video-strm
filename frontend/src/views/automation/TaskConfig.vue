@@ -1,195 +1,23 @@
-<template>
-  <div class="page page--fill list-page automation-tasks">
-    <div class="toolbar">
-      <div class="toolbar__left">
-        <el-input
-          v-model="keyword"
-          class="toolbar__keyword"
-          clearable
-          :prefix-icon="Search"
-          placeholder="搜索任务名称"
-          @keyup.enter="handleSearch"
-          @clear="handleSearch"
-        />
-      </div>
-      <div class="toolbar__right">
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建任务</el-button>
-      </div>
-    </div>
-
-    <el-card shadow="never" class="list-card">
-      <div class="list-card__table">
-        <el-table
-          v-loading="loading"
-          :data="tasks"
-          row-key="id"
-          @selection-change="handleSelectionChange"
-        >
-          <el-table-column type="selection" width="48" />
-          <el-table-column label="任务" min-width="240">
-            <template #default="{ row }">
-              <div class="cell-primary">{{ row.name }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="上传任务" min-width="150">
-            <template #default="{ row }">{{ row.upload_task_name || `#${row.upload_task_id}` }}</template>
-          </el-table-column>
-          <el-table-column label="STRM 任务" min-width="150">
-            <template #default="{ row }">{{ row.openlist_task_name || `#${row.openlist_task_id}` }}</template>
-          </el-table-column>
-          <el-table-column label="运行参数" min-width="170">
-            <template #default="{ row }">
-              <div class="cell-primary">并发 {{ row.upload_concurrency }} · 重试 {{ row.upload_retry_times }}</div>
-              <div class="cell-secondary">{{ modeLabel(row.openlist_mode) }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" width="110">
-            <template #default="{ row }">
-              <el-tag :type="row.is_running ? 'success' : 'info'" effect="light" round>
-                {{ row.is_running ? '运行中' : '空闲' }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="最近扫描" min-width="190">
-            <template #default="{ row }">
-              <div class="cell-primary">{{ row.scan_time || '尚未扫描' }}</div>
-              <div class="cell-secondary">第 {{ row.last_round_no }} 轮</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="170" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" :icon="Delete" @click="handleDelete(row)">删除</el-button>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <EmptyState :title="emptyDescription" compact @action="openCreate" />
-          </template>
-        </el-table>
-      </div>
-      <BulkBar v-if="selectedIds.length > 0" :count="selectedIds.length" class="task-bulk" @clear="selectedIds = []">
-        <el-button type="danger" plain :icon="Delete" @click="handleBatchDelete">删除</el-button>
-      </BulkBar>
-      <div class="list-card__pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-          @current-change="load"
-          @size-change="handleSearch"
-        />
-      </div>
-    </el-card>
-
-    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="560px">
-      <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
-        <el-form-item label="任务名称">
-          <el-input :model-value="derivedName" disabled placeholder="选择 STRM 任务后自动沿用其名称" />
-          <div class="form-tip">任务名称直接沿用所选 STRM 任务的名称，无需单独填写</div>
-        </el-form-item>
-
-        <el-form-item label="上传任务" prop="upload_task_id">
-          <el-select
-            v-model="form.upload_task_id"
-            filterable
-            placeholder="选择已配置的上传任务"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="option in uploadOptions"
-              :key="option.id"
-              :label="option.name"
-              :value="option.id"
-              :disabled="!!option.bound_by"
-            >
-              <div class="option-row">
-                <span>{{ option.name }}</span>
-                <span class="option-row__hint">
-                  {{ option.bound_by ? `已绑定：${option.bound_by}` : option.remote_dir || '未设置远端目录' }}
-                </span>
-              </div>
-            </el-option>
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="STRM 任务" prop="openlist_task_id">
-          <el-select
-            v-model="form.openlist_task_id"
-            filterable
-            placeholder="选择已配置的 STRM 任务"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="option in openlistOptions"
-              :key="option.id"
-              :label="option.name"
-              :value="option.id"
-              :disabled="!!option.bound_by"
-            >
-              <div class="option-row">
-                <span>{{ option.name }}</span>
-                <span class="option-row__hint">
-                  {{ option.bound_by ? `已绑定：${option.bound_by}` : option.process_path || '未设置处理路径' }}
-                </span>
-              </div>
-            </el-option>
-          </el-select>
-        </el-form-item>
-
-        <div class="form-tip">
-          保存时校验：上传任务与 STRM 任务必须同服务器，且上传任务的远端目录位于 STRM 任务扫描路径之下。
-        </div>
-
-        <el-divider content-position="left">上传参数</el-divider>
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="上传并发数" prop="upload_concurrency">
-              <el-input-number v-model="form.upload_concurrency" :min="1" :max="8" controls-position="right" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="失败重试次数" prop="upload_retry_times">
-              <el-input-number v-model="form.upload_retry_times" :min="0" :max="10" controls-position="right" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <el-divider content-position="left">STRM 生成参数</el-divider>
-        <el-form-item label="生成模式" prop="openlist_mode">
-          <el-select v-model="form.openlist_mode" style="width: 100%">
-            <el-option label="增量（仅新增/变更文件）" value="incremental" />
-            <el-option label="全量重新生成" value="full" />
-            <el-option label="仅生成 STRM" value="strm_only" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="drawer-footer">
-          <el-button @click="drawerVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
-        </div>
-      </template>
-    </el-drawer>
-  </div>
-</template>
-
 <script setup lang="ts">
+/**
+ * 自动追更 · 任务（/automation/tasks）。
+ *
+ * 结构对齐 STRM 任务页：QueryTable 四段式（查询 / 工具栏 / 表格 / 分页）。
+ * 任务列表走服务端分页（关键字也交给后端），存在运行中任务时静默刷新当前页；
+ * 行内「执行」与工具栏「批量执行」跳转开始执行页并带入已选任务；
+ * 编辑抽屉保留：名称沿用所选 STRM 任务、上传 / STRM 任务绑定与运行参数。
+ */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
-import {
-  ElMessage,
-  ElMessageBox,
-  type FormInstance,
-  type FormRules
-} from 'element-plus'
+import { useRouter } from 'vue-router'
+import { Delete, Edit, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
 import { automationApi } from '@/api/automation'
-import BulkBar from '@/components/BulkBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
+import StatusPill from '@/components/StatusPill.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
+import { usePolling } from '@/composables/usePolling'
 import type {
   AutomationOpenListMode,
   AutomationOpenListTaskOption,
@@ -197,23 +25,86 @@ import type {
   AutomationTaskPayload,
   AutomationUploadTaskOption
 } from '@/types/automation'
+import type {
+  QueryTableColumn,
+  QueryTableExpose,
+  QueryTableParams,
+  QueryTableResult,
+  SearchField
+} from '@/components/QueryTable/types'
 
-const loading = ref(false)
-const tasks = ref<AutomationTask[]>([])
+const router = useRouter()
+const { confirmDanger } = useConfirmAction()
+
+const tableRef = ref<QueryTableExpose | null>(null)
+const refreshing = ref(false)
 const total = ref(0)
-const keyword = ref('')
-const page = ref(1)
-const pageSize = ref(20)
 const selectedIds = ref<number[]>([])
+const hasQuery = ref(false)
+const runningCount = ref(0)
+const keywordSnapshot = ref('')
 
-// 列表仅提供表格视图，批量选择通过 selection-change 维护
-function handleSelectionChange(rows: AutomationTask[]): void {
-  selectedIds.value = rows.map(row => row.id)
+const columns: QueryTableColumn[] = [
+  { key: 'task', title: '任务', minWidth: 240 },
+  { key: 'upload', title: '上传任务', minWidth: 150 },
+  { key: 'strm', title: 'STRM 任务', minWidth: 150 },
+  { key: 'params', title: '运行参数', minWidth: 190 },
+  { key: 'status', title: '状态', width: 120 },
+  { key: 'scan', title: '最近扫描', width: 190 },
+  { key: 'actions', title: '操作', width: 156, align: 'right', fixed: 'right' }
+]
+
+const searchFields: SearchField[] = [
+  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称 / 绑定任务' }
+]
+
+/** 服务端分页：关键字交给后端，筛选与页码由 QueryTable 维护。 */
+async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
+  const keyword = String(params.search.keyword ?? '').trim()
+  const res = await automationApi.listTasks({
+    keyword: keyword || undefined,
+    page: params.page,
+    page_size: params.pageSize
+  })
+  const rows = res.data ?? []
+  total.value = res.total ?? rows.length
+  runningCount.value = rows.filter(task => task.is_running).length
+  keywordSnapshot.value = keyword
+  return { list: rows, total: total.value }
+}
+
+function syncQueryState(params: QueryTableParams): void {
+  hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
 }
 
 function modeLabel(mode: AutomationOpenListMode): string {
   return mode === 'full' ? '全量生成' : mode === 'strm_only' ? '仅生成 STRM' : '增量生成'
 }
+
+/** 手动刷新：以当前条件重查。 */
+async function handleRefresh(): Promise<void> {
+  refreshing.value = true
+  try {
+    await tableRef.value?.refresh()
+  } finally {
+    refreshing.value = false
+  }
+}
+
+/** 增删改后以当前条件重查。 */
+async function afterMutation(): Promise<void> {
+  await tableRef.value?.refresh()
+}
+
+// ---------- 执行 ----------
+
+/** 跳转「开始执行」并带入任务（运行中的任务在开始执行页会被置灰跳过）。 */
+async function goExecution(taskIds: number[]): Promise<void> {
+  if (taskIds.length === 0) return
+  await router.push({ path: '/automation/execution', query: { tasks: taskIds.join(',') } })
+}
+
+// ---------- 编辑 ----------
 
 const drawerVisible = ref(false)
 const saving = ref(false)
@@ -223,9 +114,6 @@ const formRef = ref<FormInstance>()
 const uploadOptions = ref<AutomationUploadTaskOption[]>([])
 const openlistOptions = ref<AutomationOpenListTaskOption[]>([])
 
-const emptyDescription = computed(() =>
-  keyword.value.trim() ? '没有匹配的自动追更' : '暂无自动追更，创建后将串联「上传」与「STRM 生成」'
-)
 const drawerTitle = computed(() => (editingId.value ? '编辑自动追更' : '新建自动追更'))
 /** 任务名称：直接沿用所选 STRM 任务的名称。 */
 const derivedName = computed(
@@ -253,39 +141,6 @@ watch(derivedName, value => {
 const formRules: FormRules = {
   upload_task_id: [{ required: true, message: '请选择上传任务', trigger: 'change' }],
   openlist_task_id: [{ required: true, message: '请选择 STRM 任务', trigger: 'change' }]
-}
-
-async function load(): Promise<void> {
-  loading.value = true
-  try {
-    const res = await automationApi.listTasks({
-      keyword: keyword.value.trim() || undefined,
-      page: page.value,
-      page_size: pageSize.value
-    })
-    tasks.value = res.data ?? []
-    total.value = res.total ?? tasks.value.length
-    if (tasks.value.some(task => task.is_running)) {
-      scheduleRefresh()
-    }
-  } finally {
-    loading.value = false
-  }
-}
-
-function handleSearch(): void {
-  page.value = 1
-  load()
-}
-
-let refreshTimer: ReturnType<typeof setTimeout> | null = null
-
-function scheduleRefresh(): void {
-  if (refreshTimer) return
-  refreshTimer = setTimeout(() => {
-    refreshTimer = null
-    load()
-  }, 5000)
 }
 
 async function loadOptions(includeTaskId?: number): Promise<void> {
@@ -338,80 +193,300 @@ async function handleSave(): Promise<void> {
     }
     ElMessage.success(editingId.value ? '任务已更新' : '任务已创建')
     drawerVisible.value = false
-    await load()
+    await afterMutation()
   } finally {
     saving.value = false
   }
 }
 
 async function handleDelete(task: AutomationTask): Promise<void> {
-  try {
-    await ElMessageBox.confirm(`确认删除自动追更「${task.name}」？`, '删除确认', {
-      type: 'warning'
-    })
-  } catch {
-    return
-  }
+  const ok = await confirmDanger({
+    title: '删除自动追更',
+    message: `确认删除自动追更「${task.name}」？该操作不可恢复。`,
+    confirmText: '删除'
+  })
+  if (!ok) return
   await automationApi.deleteTask(task.id)
   ElMessage.success('已删除')
-  await load()
+  await afterMutation()
 }
 
 async function handleBatchDelete(): Promise<void> {
-  if (selectedIds.value.length === 0) return
-  try {
-    await ElMessageBox.confirm(`确认删除选中的 ${selectedIds.value.length} 个自动追更？`, '批量删除', {
-      type: 'warning'
-    })
-  } catch {
-    return
-  }
-  await automationApi.batchDeleteTasks(selectedIds.value)
-  ElMessage.success('已删除')
+  const ids = [...selectedIds.value]
+  if (ids.length === 0) return
+  const ok = await confirmDanger({
+    title: '批量删除自动追更',
+    message: `确认删除选中的 ${ids.length} 个自动追更？该操作不可恢复。`,
+    confirmText: '删除'
+  })
+  if (!ok) return
+  await automationApi.batchDeleteTasks(ids)
+  ElMessage.success(`已删除 ${ids.length} 个任务`)
   selectedIds.value = []
-  await load()
+  tableRef.value?.clearSelection()
+  await afterMutation()
 }
 
-onMounted(load)
+// 运行中任务每 5s 静默刷新当前页；有选中项时暂停，避免打断批量操作
+const runningPoll = usePolling(
+  async () => {
+    if (runningCount.value === 0 || selectedIds.value.length > 0) return
+    await tableRef.value?.refresh()
+  },
+  { interval: 5000, visibleOnly: true }
+)
+
+onMounted(() => {
+  // QueryTable 挂载时自动触发首次查询，这里只启动运行中任务的静默刷新
+  runningPoll.start()
+})
 
 onBeforeUnmount(() => {
-  if (refreshTimer) {
-    clearTimeout(refreshTimer)
-    refreshTimer = null
-  }
+  runningPoll.stop()
 })
 </script>
 
+<template>
+  <div class="page page--list automation-tasks">
+    <QueryTable
+      ref="tableRef"
+      :columns="columns"
+      :fields="searchFields"
+      :search-columns="4"
+      :page-size="20"
+      :page-sizes="[10, 20, 50]"
+      row-key="id"
+      selectable
+      fit-height
+      empty-text="暂无自动追更"
+      :query="queryTasks"
+      @search="syncQueryState"
+      @reset="syncQueryState"
+      @selection-change="rows => (selectedIds = rows.map(row => row.id))"
+    >
+      <template #toolbar>
+        <div class="qt-title">
+          自动追更列表
+          <span class="qt-count">{{ total }}</span>
+          <span class="panel-sub qt-title-sub">上传 + STRM 串联</span>
+        </div>
+        <div class="qt-tools">
+          <template v-if="selectedIds.length > 0">
+            <span class="qt-selected">已选 <b>{{ selectedIds.length }}</b> 项</span>
+            <span class="toolbar-divider" />
+            <button class="btn btn--sm" type="button" @click="goExecution([...selectedIds])">
+              <el-icon :size="14"><VideoPlay /></el-icon>
+              批量执行
+            </button>
+            <button class="btn btn--sm btn--danger" type="button" @click="handleBatchDelete">
+              <el-icon :size="14"><Delete /></el-icon>
+              删除
+            </button>
+            <span class="toolbar-divider" />
+          </template>
+          <button class="btn btn--sm btn--primary" type="button" @click="openCreate">
+            <el-icon :size="14"><Plus /></el-icon>
+            新建任务
+          </button>
+          <button
+            class="btn btn--icon btn--sm btn--ghost"
+            type="button"
+            title="刷新列表"
+            :disabled="refreshing"
+            @click="handleRefresh"
+          >
+            <el-icon :size="15"><Refresh /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <template #cell-task="{ row }">
+        <div class="cell-main">
+          <div class="l1">
+            <span class="nm" :title="row.name">{{ row.name }}</span>
+            <span v-if="row.is_running" class="live-dot" title="任务正在运行" />
+          </div>
+          <div class="l2">第 {{ row.last_round_no }} 轮</div>
+        </div>
+      </template>
+
+      <template #cell-upload="{ row }">
+        <span class="cell-path" :title="row.upload_task_name">
+          {{ row.upload_task_name || `#${row.upload_task_id}` }}
+        </span>
+      </template>
+
+      <template #cell-strm="{ row }">
+        <span class="cell-path" :title="row.openlist_task_name">
+          {{ row.openlist_task_name || `#${row.openlist_task_id}` }}
+        </span>
+      </template>
+
+      <template #cell-params="{ row }">
+        <div class="cell-main">
+          <div class="l1 params-main">并发 {{ row.upload_concurrency }} · 重试 {{ row.upload_retry_times }}</div>
+          <div class="l2">{{ modeLabel(row.openlist_mode) }}</div>
+        </div>
+      </template>
+
+      <template #cell-status="{ row }">
+        <StatusPill v-if="row.is_running" status="running" :breathe="false" />
+        <span v-else class="pill pill--idle"><i />空闲</span>
+      </template>
+
+      <template #cell-scan="{ row }">
+        <div class="cell-main">
+          <div class="l1">{{ row.scan_time || '尚未扫描' }}</div>
+          <div class="l2">最近第 {{ row.last_round_no }} 轮</div>
+        </div>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <div class="row-actions">
+          <button
+            class="btn btn--icon btn--sm"
+            type="button"
+            :title="row.is_running ? '任务正在运行' : '执行（加入开始执行）'"
+            :disabled="row.is_running"
+            @click.stop="goExecution([row.id])"
+          >
+            <el-icon :size="15"><VideoPlay /></el-icon>
+          </button>
+          <button class="btn btn--icon btn--sm" type="button" title="编辑任务" @click.stop="openEdit(row)">
+            <el-icon :size="15"><Edit /></el-icon>
+          </button>
+          <button class="btn btn--icon btn--sm danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
+            <el-icon :size="15"><Delete /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <template #empty>
+        <EmptyState
+          :title="hasQuery ? '没有匹配的自动追更' : '还没有自动追更'"
+          :description="
+            hasQuery
+              ? `没有找到包含「${keywordSnapshot}」的任务，调整关键字后重新查询。`
+              : '新建任务：绑定一个上传任务与一个 STRM 任务，保存时校验同服务器且目录在扫描路径下。'
+          "
+          :action-text="hasQuery ? '清除查询条件' : '新建任务'"
+          @action="hasQuery ? tableRef?.reset() : openCreate()"
+        >
+          <template #icon>
+            <el-icon :size="24"><Search v-if="hasQuery" /><Plus v-else /></el-icon>
+          </template>
+        </EmptyState>
+      </template>
+    </QueryTable>
+
+    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="560px" destroy-on-close>
+      <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
+        <el-form-item label="任务名称">
+          <el-input :model-value="derivedName" disabled placeholder="选择 STRM 任务后自动沿用其名称" />
+          <div class="form-tip">任务名称直接沿用所选 STRM 任务的名称，无需单独填写</div>
+        </el-form-item>
+
+        <el-form-item label="上传任务" prop="upload_task_id">
+          <el-select v-model="form.upload_task_id" filterable placeholder="选择已配置的上传任务" style="width: 100%">
+            <el-option
+              v-for="option in uploadOptions"
+              :key="option.id"
+              :label="option.name"
+              :value="option.id"
+              :disabled="!!option.bound_by"
+            >
+              <div class="option-row">
+                <span>{{ option.name }}</span>
+                <span class="option-row__hint">
+                  {{ option.bound_by ? `已绑定：${option.bound_by}` : option.remote_dir || '未设置远端目录' }}
+                </span>
+              </div>
+            </el-option>
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="STRM 任务" prop="openlist_task_id">
+          <el-select v-model="form.openlist_task_id" filterable placeholder="选择已配置的 STRM 任务" style="width: 100%">
+            <el-option
+              v-for="option in openlistOptions"
+              :key="option.id"
+              :label="option.name"
+              :value="option.id"
+              :disabled="!!option.bound_by"
+            >
+              <div class="option-row">
+                <span>{{ option.name }}</span>
+                <span class="option-row__hint">
+                  {{ option.bound_by ? `已绑定：${option.bound_by}` : option.process_path || '未设置处理路径' }}
+                </span>
+              </div>
+            </el-option>
+          </el-select>
+        </el-form-item>
+
+        <div class="form-tip">
+          保存时校验：上传任务与 STRM 任务必须同服务器，且上传任务的远端目录位于 STRM 任务扫描路径之下。
+        </div>
+
+        <div class="form-section">上传参数</div>
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="上传并发数" prop="upload_concurrency">
+              <el-input-number v-model="form.upload_concurrency" :min="1" :max="8" controls-position="right" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="失败重试次数" prop="upload_retry_times">
+              <el-input-number v-model="form.upload_retry_times" :min="0" :max="10" controls-position="right" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <div class="form-section">STRM 生成参数</div>
+        <el-form-item label="生成模式" prop="openlist_mode">
+          <el-select v-model="form.openlist_mode" style="width: 100%">
+            <el-option label="增量（仅新增/变更文件）" value="incremental" />
+            <el-option label="全量重新生成" value="full" />
+            <el-option label="仅生成 STRM" value="strm_only" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <div class="drawer-footer">
+          <button class="btn btn--sm" type="button" @click="drawerVisible = false">取消</button>
+          <button class="btn btn--sm btn--primary" type="button" :disabled="saving" @click="handleSave">保存</button>
+        </div>
+      </template>
+    </el-drawer>
+  </div>
+</template>
+
 <style scoped lang="scss">
-// 与列表页一致：页面级纵向间距由页面自身承担（.page--fill 基础样式不含 gap）。
 .automation-tasks {
-  gap: var(--up-strm-space-4);
+  gap: 0;
 }
 
-// 列表：行间以分隔线组织，外框由容器承担
-.task-list {
-  display: flex;
-  flex-direction: column;
-  min-height: 120px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--up-strm-radius-lg);
-  background: var(--el-bg-color);
-  overflow: hidden;
-}
-
-.task-bulk {
-  margin-top: var(--up-strm-space-3);
+.params-main {
+  color: var(--t2);
+  font-family: var(--mono);
+  font-size: 12px;
 }
 
 .form-tip {
-  margin-top: var(--up-strm-space-1);
-  color: var(--el-text-color-placeholder);
-  font-size: var(--up-strm-font-size-xs);
+  margin-top: 4px;
+  color: var(--t4);
+  font-size: 12px;
   line-height: 1.5;
 }
 
-.form-tip--warn {
-  color: var(--el-color-warning);
+.form-section {
+  margin: 20px 0 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--t2);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .option-row {
@@ -423,7 +498,7 @@ onBeforeUnmount(() => {
 }
 
 .option-row__hint {
-  color: var(--el-text-color-secondary);
+  color: var(--t3);
   font-size: 12px;
 }
 </style>

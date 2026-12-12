@@ -395,15 +395,6 @@ svg { display: block; }
 .run-capsule.is-idle { background: var(--surface-3); color: var(--t3); }
 .run-capsule.is-idle .ring { animation: none; border-color: rgba(24, 36, 49, .18); }
 
-.avatar {
-  width: 30px; height: 30px; border-radius: 50%;
-  display: grid; place-items: center;
-  font-size: 11px; font-weight: 600;
-  color: #fff;
-  background: linear-gradient(150deg, #5b8dff, #0a59f7);
-  box-shadow: 0 1px 3px rgba(10, 89, 247, .3);
-  letter-spacing: .02em;
-}
 
 .view { flex: 1; overflow-y: auto; overflow-x: hidden; }
 .page {
@@ -1200,7 +1191,7 @@ select.input option { color: var(--t1); background: var(--surface); }
 /* ============================================================
    设置
    ============================================================ */
-.settings-page { max-width: 960px; }
+.settings-page { max-width: none; padding: 20px 24px 28px; }
 .settings-tip {
   display: flex; gap: 10px;
   padding: 13px 16px; margin-bottom: 16px;
@@ -1336,7 +1327,7 @@ select.input option { color: var(--t1); background: var(--surface); }
 .ren-tbl .cell:nth-child(4) .dim { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 1280px) {
-  .today-page, .renamer-page, .config-page, .page--exec { padding: 18px 18px 24px; }
+  .today-page, .renamer-page, .config-page, .settings-page, .page--exec { padding: 18px 18px 24px; }
   .flow-grid { grid-template-columns: 1fr; }
   .today-grid { grid-template-columns: 1fr; }
   .settings-rows { padding: 0 16px 4px; }
@@ -2492,7 +2483,7 @@ function renderSidebar() {
   side.innerHTML =
     '<div class="workspace">' +
       '<div class="logo">' + icon('logo') + '</div>' +
-      '<div class="ws-meta"><span class="ws-name">up-video-strm</span><span class="ws-sub">本地优先 · 无登录</span></div>' +
+      '<div class="ws-meta"><span class="ws-name">up-video-strm</span><span class="ws-sub">本地优先 · 单机运行</span></div>' +
       '<span class="ver">v5.0.0</span>' +
     '</div>' +
     '<nav class="nav">' + (collapsed ? rail : groups) + '</nav>' +
@@ -2515,8 +2506,6 @@ function renderTopbar() {
       '<button class="btn btn--sm btn--ghost" data-act="demo-toggle" data-tip="切换典型状态：空态 / 离线 / 错误码 / 断线">' + icon('sliders') + '<span class="demo-label">演示</span></button>' +
       '<button class="btn btn--icon btn--ghost" data-act="theme-toggle" data-tip="切换深色 / 浅色外观">' + icon(effectiveTheme() === 'dark' ? 'sun' : 'moon') + '</button>' +
       '<button class="btn btn--icon btn--ghost" data-act="refresh" data-tip="刷新当前页面">' + icon('refresh') + '</button>' +
-      '<span class="top-divider"></span>' +
-      '<div class="avatar" data-tip="本地工作区 · 无登录">UV</div>' +
     '</div>';
 }
 

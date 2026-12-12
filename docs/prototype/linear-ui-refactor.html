@@ -214,6 +214,8 @@ svg { display: block; }
 .rail-pop .nav-item svg { width: 16px; height: 16px; }
 
 .sidebar-foot { flex: none; border-top: 1px solid var(--line); padding-top: 10px; }
+.nav-collapse.is-locked { opacity: .45; cursor: not-allowed; }
+.nav-collapse.is-locked:hover { background: none; color: var(--t2); }
 
 .workspace { height: 58px; display: flex; align-items: center; gap: 10px; padding: 0 6px; flex: none; }
 .logo {
@@ -329,6 +331,8 @@ svg { display: block; }
 .nav-item .nav-live i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: pulse 1.8s infinite; }
 
 .sidebar-foot { flex: none; border-top: 1px solid var(--line); padding-top: 10px; }
+.nav-collapse.is-locked { opacity: .45; cursor: not-allowed; }
+.nav-collapse.is-locked:hover { background: none; color: var(--t2); }
 .server-mini {
   margin: 2px 3px 0;
   padding: 9px 10px;
@@ -409,6 +413,12 @@ svg { display: block; }
   animation: pageIn .24s var(--ease) both;
 }
 .page--narrow { max-width: 1180px; }
+.today-page,
+.renamer-page,
+.page--exec { max-width: none; }
+.today-page { padding: 20px 24px 28px; }
+.renamer-page { padding: 20px 24px 28px; }
+.page--exec { padding: 20px 24px 16px; }
 
 /* ============================================================
    基础排版
@@ -866,7 +876,17 @@ select.input option { color: var(--t1); background: var(--surface); }
   transition: background .12s var(--ease);
 }
 .trow:last-child { border-bottom: 0; }
-.trow:hover { background: #f8fafd; }
+.trow:hover { background: var(--hover); }
+.tbl .tbl-head > .cell:last-child,
+.tbl .trow > .cell:last-child {
+  position: sticky; right: 0; z-index: 2;
+  background: var(--surface);
+  box-shadow: inset 1px 0 0 var(--line);
+}
+.tbl .tbl-head > .cell:last-child { z-index: 4; background: var(--surface-2); }
+.tbl .trow:hover > .cell:last-child { background: var(--hover); }
+.tbl .trow.is-selected > .cell:last-child { background: var(--brand-soft); }
+.tbl .trow.is-locked > .cell:last-child { background: var(--surface-2); }
 .trow.is-selected { background: #f2f7ff; }
 .trow.is-selected:hover { background: #ecf3ff; }
 .trow.is-locked { background: var(--surface-2); }
@@ -1238,7 +1258,7 @@ select.input option { color: var(--t1); background: var(--surface); }
 /* ============================================================
    本地改名
    ============================================================ */
-.renamer-page { max-width: 1280px; }
+.renamer-page { max-width: none; }
 .ren-path-row { display: flex; align-items: center; gap: 10px; padding: 14px 20px 16px; }
 .ren-path-row .search { flex: 1; min-width: 0; }
 .ren-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 20px 14px; }
@@ -1314,6 +1334,7 @@ select.input option { color: var(--t1); background: var(--surface); }
 .ren-tbl .cell:nth-child(4) .dim { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 1280px) {
+  .today-page, .renamer-page, .page--exec { padding: 18px 18px 24px; }
   .flow-grid { grid-template-columns: 1fr; }
   .today-grid { grid-template-columns: 1fr; }
   .settings-rows { padding: 0 16px 4px; }
@@ -1352,6 +1373,9 @@ select.input option { color: var(--t1); background: var(--surface); }
   .tbl.tbl--hist-tasks { --cols: minmax(138px, 1fr) 112px 126px 78px 48px 66px; min-width: 600px; }
   .tbl.tbl--hist { --cols: 126px minmax(112px, 1fr) 58px 100px 96px 40px; min-width: 600px; }
   .tbl--hist-tasks .btn-label { display: none; }
+}
+@media (max-width: 700px) {
+  .tbl.tbl--hist { --cols: 110px minmax(96px, 1fr) 100px 84px 58px; min-width: 480px; }
 }
 
 /* ============================================================
@@ -1416,7 +1440,7 @@ select.input option { color: var(--t1); background: var(--surface); }
    开始执行
    ============================================================ */
 .exec-grid { display: grid; grid-template-columns: minmax(300px, 1.08fr) 300px minmax(280px, .92fr); gap: 16px; align-items: stretch; flex: 1; min-height: 0; }
-.page--exec { height: 100%; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 20px; animation: none; }
+.page--exec { height: 100%; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 20px; animation: none; max-width: none; }
 .page--exec .page-head { flex: none; margin-bottom: 14px; }
 .page--exec .exec-panel { height: 100%; min-height: 0; }
 .page--exec .exec-panel .panel-body { overflow: hidden; }
@@ -2266,11 +2290,13 @@ const SEED = {
 /* ============================================================
    2. 运行态
    ============================================================ */
+const NAV_LOCK_WIDTH = 1080;
 const state = {
   page: 'tasks',
   theme: 'system',
   pageLoading: false,
   navCollapsed: false,
+  navLocked: false,
   navGroup: 'strm',
   rtQueueOpen: false,
   module: 'STRM 生成',
@@ -2393,6 +2419,20 @@ const NAV = [
   }
 ];
 
+function syncNavForWidth() {
+  const narrow = window.innerWidth < NAV_LOCK_WIDTH;
+  let changed = false;
+  if (narrow && !state.navLocked) {
+    state.navLocked = true;
+    state.navCollapsed = true;
+    changed = true;
+  } else if (!narrow && state.navLocked) {
+    state.navLocked = false;
+    changed = true;
+  }
+  if (changed) renderSidebar();
+}
+
 function navItemHtml(it, runCount) {
   const active = state.page === it.id;
   let tail = '';
@@ -2434,11 +2474,12 @@ function renderSidebar() {
   const statusText = !state.server ? '未配置' : state.serverStatus === 'checking' ? '检测中' : online ? '在线' : '离线';
   const foot = '<div class="sidebar-foot">' +
     '<button class="nav-item' + (state.page === 'config' ? ' is-active' : '') + '" data-page="config" data-tip="连接与格式">' +
-      icon('server') + '<span class="nav-txt">连接与格式</span><span class="dot dot--' + dotCls + '"></span></button>' +
+      icon('server') + '<span class="nav-txt">连接与格式</span></button>' +
     '<button class="nav-item' + (state.page === 'settings' ? ' is-active' : '') + '" data-page="settings" data-tip="设置">' +
       icon('settings') + '<span class="nav-txt">设置</span></button>' +
-    '<button class="nav-item nav-collapse" data-act="nav-toggle" data-tip="' + (collapsed ? '展开菜单' : '收起菜单') + '">' +
-      icon(collapsed ? 'chevron-right' : 'chevron-left') + '<span class="nav-txt">收起菜单</span></button>' +
+    '<button class="nav-item nav-collapse' + (state.navLocked ? ' is-locked' : '') + '" data-act="nav-toggle" aria-disabled="' + state.navLocked + '" data-tip="' +
+      (state.navLocked ? '窗口宽度不足 ' + NAV_LOCK_WIDTH + 'px，菜单已自动收起' : collapsed ? '展开菜单' : '收起菜单') + '">' +
+      icon(collapsed ? 'chevron-right' : 'chevron-left') + '<span class="nav-txt">' + (state.navLocked ? '已自动收起' : '收起菜单') + '</span></button>' +
     (collapsed ? '<div class="server-mini"><span class="dot dot--' + dotCls + '"></span></div>'
       : '<div class="server-mini"><span class="dot dot--' + dotCls + '"></span><span>' + esc(serverHost()) + '</span><em>' + statusText + '</em></div>') +
     '</div>';
@@ -2743,7 +2784,7 @@ function renderToday() {
     '</div>';
   }
 
-  return '<div class="page page--narrow today-page">' +
+  return '<div class="page today-page">' +
     '<div class="today-head">' +
       '<span class="today-date">' + icon('sun') + esc(dateStr) + '</span>' +
       '<h1 class="today-title">今天</h1>' +
@@ -4195,7 +4236,7 @@ function histRowHtml(e) {
       '<div class="bar bar--thin" style="margin-top:5px"><i style="width:' + p + '%"></i></div></div></div>' +
     '<div class="cell col-sub mono" style="font-size:12.5px;color:var(--t2)">' + num(e.subtitle_success_count) + '<span class="dim"> / ' + num(e.subtitle_total_count) + '</span></div>' +
     '<div class="cell col-dur mono" style="font-size:12.5px;color:var(--t3)">' + durShort(e.duration_seconds) + '</div>' +
-    '<div class="cell cell-status">' + statusPill(e.status) + (e.error_code ? '<span class="err-code" data-tip="' + esc(ERR_TEXT[e.error_code] || e.error_message || '') + '">' + esc(e.error_code) + '</span>' : '') + '</div>' +
+    '<div class="cell cell-status">' + statusPill(e.status) + '</div>' +
     '<div class="cell"><div class="row-actions" style="opacity:1"><button class="btn btn--text" data-act="hist-open" data-id="' + e.id + '">日志' + icon('chevron-right') + '</button></div></div>' +
   '</div>';
 }
@@ -5296,6 +5337,10 @@ function handleAct(act, el, ev) {
 
     /* 侧栏 */
     case 'nav-toggle': {
+      if (state.navLocked) {
+        toast('info', '菜单已自动收起', '窗口宽度不足 ' + NAV_LOCK_WIDTH + 'px，拉宽后可手动展开');
+        break;
+      }
       state.navCollapsed = !state.navCollapsed;
       try { localStorage.setItem('uv-nav-collapsed', state.navCollapsed ? '1' : '0'); } catch (err) { /* 忽略 */ }
       renderSidebar();
@@ -5308,6 +5353,10 @@ function handleAct(act, el, ev) {
       break;
     }
     case 'nav-rail': {
+      if (state.navLocked) {
+        toast('info', '菜单已自动收起', '悬停图标可查看分组菜单，拉宽窗口后可展开');
+        break;
+      }
       state.navCollapsed = false;
       state.navGroup = el.dataset.group;
       try { localStorage.setItem('uv-nav-collapsed', '0'); } catch (err) { /* 忽略 */ }
@@ -5677,14 +5726,8 @@ function init() {
   document.addEventListener('mousemove', onMove);
   window.addEventListener('scroll', hideTip, true);
   setInterval(simTick, 1400);
-  const syncNav = () => {
-    if (window.innerWidth < 900 && !state.navCollapsed) {
-      state.navCollapsed = true;
-      renderSidebar();
-    }
-  };
-  syncNav();
-  window.addEventListener('resize', syncNav);
+  syncNavForWidth();
+  window.addEventListener('resize', syncNavForWidth);
   setTimeout(() => {
     toast('info', 'STRM 生成 / 连接与格式 · UI 重构演示', '顶栏可切换深色外观；「演示」可切换空态、离线、错误码与断线重连');
   }, 700);

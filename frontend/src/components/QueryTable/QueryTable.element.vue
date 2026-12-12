@@ -510,10 +510,11 @@ defineExpose<QueryTableExpose>({
   overflow: hidden;
 }
 
-// ---- 查询区：标签左置、输入占满、按钮右对齐 ----
+// ---- 查询区：标签左置、输入占满、按钮右对齐；左右内边距与工具栏一致，表格本身贴边 ----
 .query-table__search {
   flex: none;
   width: 100%;
+  padding: 0 20px;
 }
 
 .query-table__search-form :deep(.el-form) {

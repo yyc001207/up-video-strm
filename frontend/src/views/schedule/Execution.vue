@@ -583,7 +583,7 @@ onUnmounted(() => {
 .exec-grid {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(0, 3fr) minmax(240px, 1fr) minmax(240px, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(240px, 1.5fr) minmax(240px, 1fr);
   gap: 16px;
   align-items: stretch;
   min-height: 0;
@@ -943,7 +943,7 @@ onUnmounted(() => {
   }
 
   .exec-grid {
-    grid-template-columns: minmax(260px, 3fr) minmax(240px, 1fr);
+    grid-template-columns: minmax(260px, 3fr) minmax(240px, 1.5fr);
     height: auto;
   }
 

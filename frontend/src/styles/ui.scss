@@ -836,7 +836,8 @@ select.input option {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding: 18px 20px 0;
+  // 卡片不设左右内边距：查询区 / 工具栏 / 分页各自补 20px，表格则可以贴到卡片左右边缘
+  padding: 18px 0 0;
   overflow: hidden;
 }
 
@@ -871,7 +872,7 @@ select.input option {
 .qt-divider {
   flex: none;
   height: 1px;
-  margin: 16px -20px 0;
+  margin: 16px 0 0;
   background: var(--line);
 }
 
@@ -881,7 +882,7 @@ select.input option {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 13px 0;
+  padding: 13px 20px;
 }
 
 .qt-title {
@@ -924,7 +925,7 @@ select.input option {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 -20px;
+  margin: 0;
   padding: 12px 20px;
   border-top: 1px solid var(--line);
 }

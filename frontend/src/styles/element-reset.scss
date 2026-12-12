@@ -607,12 +607,12 @@
   height: 16px;
 }
 
+// 对勾：EP 用 top/left 50% + translate(-45%, -60%) 居中，这里只调尺寸与描边；
+// 不要覆盖 left/top，否则对勾会偏移到左上角、看起来像方框。
 .el-checkbox__inner::after {
-  left: 5px;
-  top: 2px;
   width: 3px;
   height: 7px;
-  border-width: 1px;
+  border-width: 0 1px 1px 0;
 }
 
 .el-checkbox__input.is-checked .el-checkbox__inner,

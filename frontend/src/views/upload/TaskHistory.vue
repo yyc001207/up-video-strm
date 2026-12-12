@@ -9,7 +9,7 @@
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, FolderOpened, Refresh, RefreshRight, Search, VideoPlay, View } from '@element-plus/icons-vue'
+import { ArrowLeft, FolderOpened, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
@@ -581,10 +581,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openRecords(row)">
-            明细
-            <el-icon :size="12"><View /></el-icon>
-          </button>
+          <button class="btn btn--text" type="button" @click.stop="openRecords(row)">明细</button>
           <button class="btn btn--text" type="button" @click.stop="openLogs(row)">日志</button>
           <button
             class="btn btn--text"
@@ -593,7 +590,6 @@ async function handleRetry(row: UploadExecution): Promise<void> {
             :disabled="isRetryDisabled(row)"
             @click.stop="handleRetry(row)"
           >
-            <el-icon :size="12"><RefreshRight /></el-icon>
             重跑
           </button>
         </div>

@@ -8,7 +8,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, Edit, FolderAdd, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, FolderAdd, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
 
 import { openlistApi } from '@/api/openlist'
 import { openFormDrawer } from '@/components/FormDrawer/FormDrawer.element'
@@ -543,24 +543,17 @@ onMounted(async () => {
       <template #cell-actions="{ row }">
         <div class="row-actions">
           <button
-            class="btn btn--icon btn--sm"
+            class="btn btn--text"
             type="button"
             :title="runningTaskIds.has(row.id) ? '任务正在执行' : '执行（加入开始执行）'"
             :disabled="runningTaskIds.has(row.id)"
             @click.stop="goExecution([row])"
           >
-            <el-icon :size="15"><VideoPlay /></el-icon>
+            执行
           </button>
-          <button class="btn btn--icon btn--sm" type="button" title="编辑任务" @click.stop="openEdit(row)">
-            <el-icon :size="15"><Edit /></el-icon>
-          </button>
-          <button
-            class="btn btn--icon btn--sm danger"
-            type="button"
-            title="删除任务"
-            @click.stop="handleDelete(row)"
-          >
-            <el-icon :size="15"><Delete /></el-icon>
+          <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">编辑</button>
+          <button class="btn btn--text is-danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
+            删除
           </button>
         </div>
       </template>

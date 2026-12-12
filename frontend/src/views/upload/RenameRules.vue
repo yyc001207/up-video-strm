@@ -7,7 +7,7 @@
  * 抽屉内保留模板变量说明、自定义集数正则与文件名预览。
  */
 import { computed, reactive, ref } from 'vue'
-import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Delete, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
@@ -275,11 +275,9 @@ async function handlePreview(): Promise<void> {
 
       <template #cell-actions="{ row }">
         <div class="row-actions">
-          <button class="btn btn--icon btn--sm" type="button" title="编辑规则" @click.stop="openEdit(row)">
-            <el-icon :size="15"><Edit /></el-icon>
-          </button>
-          <button class="btn btn--icon btn--sm danger" type="button" title="删除规则" @click.stop="handleDelete(row)">
-            <el-icon :size="15"><Delete /></el-icon>
+          <button class="btn btn--text" type="button" title="编辑规则" @click.stop="openEdit(row)">编辑</button>
+          <button class="btn btn--text is-danger" type="button" title="删除规则" @click.stop="handleDelete(row)">
+            删除
           </button>
         </div>
       </template>

@@ -1055,21 +1055,6 @@ select.input option {
   opacity: 1;
 }
 
-.row-actions .btn--icon {
-  color: var(--t3);
-  border-radius: var(--r-sm);
-}
-
-.row-actions .btn--icon:hover {
-  background: var(--brand-soft);
-  color: var(--brand);
-}
-
-.row-actions .btn--icon.danger:hover {
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-
 .live-dot {
   flex: none;
   width: 7px;

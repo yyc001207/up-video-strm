@@ -121,10 +121,10 @@ API 路由（backend/app/api/*.py）── 只做参数校验与调用
 
 | 页面 | 路由 | 作用 |
 |------|------|------|
-| 任务 | `/schedule/tasks` | 任务的增删改查、快速添加（目录树）、批量删除 |
+| 任务 | `/schedule/tasks` | 任务的增删改查、快速添加（目录树）、行内立即执行 / 批量执行、批量删除 |
 | 开始执行 | `/schedule/execution` | 选任务 / 选执行模式 / 启动 |
 | 运行详情 | `/schedule/realtime` | WebSocket 实时日志与进度 |
-| 运行记录 | `/schedule/history` | 每个任务的历次执行、日志回放、重跑 |
+| 运行记录 | `/schedule/history` | 任务概览（执行次数 / 累计视频 / 失败统计）→ 执行记录 → 日志抽屉（无重跑） |
 
 ### 2.2 数据对象
 
@@ -204,7 +204,7 @@ asyncio.create_task(run_generation(...))
 - 取消：`POST /api/openlist/executions/cancel` → `TaskStatusManager.cancel(str(execution_id))`；引擎检测到后状态 `cancelled`、错误码 `A_CANCELLED`。
 - 失败：捕获异常 → `fail` + `A_FAILED`，日志文件保留完整堆栈信息。
 - 运行记录：
-  - `GET /api/openlist/history`：每个任务最近一次执行；
+  - `GET /api/openlist/history`：每个任务最近一次执行 + `stats` 聚合（执行总次数 / 成功 / 失败 / 累计视频总数与成功数，逻辑删除不计入；`task_id=0` 的目录执行单独成组）；
   - `GET /api/openlist/history/task/{task_id}`：该任务全部执行；
   - `GET /api/openlist/history/{execution_id}/logs`：该执行日志分页；
   - 「日志文件夹」入口调用桌面接口打开 `openlist_logs/`。

@@ -30,6 +30,21 @@
 
 - 暂无。
 
+## [5.3.0] - 2026-12-12（非正式版本）
+
+**级别：MINOR（界面与原型一致性修复：侧栏一级菜单、复选框与表单标签对齐、任务执行入口、运行记录两级重构与统计接口、全站搜索框、服务器编辑抽屉）** · 代码见本次提交
+
+- **侧栏**：`本地改名` 从「STRM 生成」分组移出，改与「今天」一致的一级菜单项（展开态 `.nav-group--flat`、折叠态图标轨道单独一组），点击直接进入 `/renamer`，不再参与手风琴展开。
+- **表单与复选框**：`.el-form-item__label` 改为 `inline-flex + align-items:center + min-height:38px`（`label-position=top` 退回块级排版），标签与 38px 控件垂直居中；复选框圆角 5px，对勾改为 `top:2px / 3×7 / 1px` 垂直居中。
+- **任务页执行入口**：新增行内「立即执行」与选中态「批量执行」，与「开始执行」页同一时序（先批量建执行记录，再带 `execs` 跳运行详情）；执行中的任务自动跳过并禁用入口；操作列 132→156。
+- **开始执行 3:1:1**：`.exec-grid` 改为 `minmax(0,3fr) minmax(240px,1fr) minmax(240px,1fr)`，窄屏断点同步为 `3fr / 1fr`。
+- **运行记录两级重构**：一级按任务聚合（执行次数 / 最近执行 / 累计视频 / 失败，`QueryTable` 撑满容器）、二级为某任务全部执行记录；新增概览 chip 与「全部任务」返回；日志详情改为 660px `el-drawer`，含摘要、三项统计、进度、键值（输出目录按「输出根目录 + 任务输出目录」拼接）、`LogViewer` 终端与「打开日志文件夹 / 查看运行详情」。
+- **后端统计接口**：`GET /api/openlist/history` 每项新增 `stats`（`total_executions / successful_executions / failed_executions / total_videos / total_video_success`），由 `_execution_stats()` 按 `task_id` 聚合（`task_id=0` 目录执行单独成组，逻辑删除不计入）；前端类型新增 `HistorySummaryStats`。
+- **搜索框统一**：新增通用组件 `components/SearchInput.vue`（`el-input` + 右侧搜索图标按钮，回车 / 点击触发 `search`，支持 `clearable / disabled / size`）；`FormFieldType` 新增 `'search'`；任务、开始执行、运行详情、本地改名、运行记录页面统一替换原生搜索框。
+- **服务器编辑改抽屉**：连接与格式页「编辑服务器」由 `el-dialog` 改为 `el-drawer`（520px，`destroy-on-close`），字段与底部按钮不变。
+- **工具与测试**：`utils/openlistPath.ts` 新增 `joinOutputRoot`（与后端 `resolve_output_base` 同规则，Windows 盘符用反斜杠拼接）；前端新增 4 条单测（共 76 项），后端新增 `history_summary.stats` 用例（全量 274 项 + 62 subtests 全绿）。
+- **文档**：`docs/rules/frontend.md`、`manual/用户手册.md`、`README.md` 同步本轮改动。
+
 ## [5.2.0] - 2026-12-12（非正式版本）
 
 **级别：MINOR（前端 UI 全面重构：新令牌、新壳层、8 个页面按原型重写，新增相对时间工具与版本注入）** · 代码见 `3efa5d3`

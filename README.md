@@ -25,7 +25,7 @@
 | 本地改名 | 独立的本地文件批量重命名模块（不需要服务器）：扫描剧集文件夹 → 识别集数 / 季数 / 语言标记并预览 `SxxExx` 目标名 → 勾选批量改名；支持一级 / 二级目录结构、`S00` / `Special` / `OVA` / `OAD` 等特别篇目录按 `S00Exx` 命名、按集数拆分季并移动文件、从头编号、冲突跳过 / 自动编号 / 覆盖、`.5` 特殊集手动确认与操作日志 |
 | 桌面版 | 原生 WebView2 窗口、系统托盘常驻、开机自启、启动/关闭最小化到托盘、单实例唤起 |
 | 界面交互 | 单列手风琴侧栏 + 60px 两行顶栏运行胶囊；行式任务列表与批量操作条；日志终端自动跟随、右键复制；`Ctrl + K` 命令面板搜索页面（兼容旧名称） |
-| 界面主题 | 暖调媒体风格 v2 设计令牌；浅色 / 深色 / 跟随系统一键切换，本地记忆、首屏无闪烁 |
+| 界面主题 | 鸿蒙 PC 风格设计令牌（品牌蓝 + 浅灰底 + 白卡片）；浅色 / 深色 / 跟随系统一键切换，本地记忆、首屏无闪烁 |
 
 > 各功能的操作步骤与说明统一见 [用户手册](manual/用户手册.md)，此处不再重复。
 
@@ -101,7 +101,7 @@ npm run preview                   # 本地预览构建产物
 | [CHANGELOG.md](CHANGELOG.md) | 版本演进记录：各版本的级别、变更要点与版本判定依据 |
 | [docs/pending-design-and-plans/v4.3.0-upload-module-plan.md](docs/pending-design-and-plans/v4.3.0-upload-module-plan.md) | 上传管理模块设计计划：信息架构、数据模型、执行流水线、123 云盘对接与测试约束 |
 | [docs/pending-design-and-plans/v4.13.0-automation-module-plan.md](docs/pending-design-and-plans/v4.13.0-automation-module-plan.md) | 自动化任务模块设计计划：四模块平级、B→OpenList 校验→A 链路、等待机制与触发来源 |
-| [docs/pending-design-and-plans/v4.19.0-ui-next-plan.md](docs/pending-design-and-plans/v4.19.0-ui-next-plan.md) | 新版界面设计方案（Next UI · 暖调媒体方向，P1–P5 已按此实施）：暖紫视觉语言、全量改名、单列导航、任务列表、顶栏运行入口与命令面板；复用现有接口，不新增后端接口 |
+| [docs/prototype/linear-ui-refactor.html](docs/prototype/linear-ui-refactor.html) | 当前界面原型的唯一依据（鸿蒙 PC 方向）：设计令牌、壳层、8 个页面的结构 / 间距 / 颜色 / 组件状态；v5.2.0 前端按此实现 |
 | [docs/pending-design-and-plans/v4.19.1-ui-next-fix-plan.md](docs/pending-design-and-plans/v4.19.1-ui-next-fix-plan.md) | 新版 UI 落地问题修复方案（v4.19.0 复盘）：深色对比度、导航交互、页面标题、参数卡裁切、浅色卡片去白化等 9 项与全站样式复查 |
 | [docs/pending-design-and-plans/v4.9.0-ui-review-round2.md](docs/pending-design-and-plans/v4.9.0-ui-review-round2.md) | 第二轮 UI 评审与修复方案（v4.9.0–4.9.1 已实施）：全局错误治理、运行状态聚合、列表筛选与布局一致性（历史记录） |
 | [docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md](docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md) | 前端复用重构方案（方案，待批准）：只抽纯函数与 headless composable，禁止中间商组件；含重复点实测、判据、验收与「明确不做」清单 |

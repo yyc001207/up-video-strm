@@ -30,6 +30,16 @@
 
 - 暂无。
 
+## [5.2.0] - 2026-12-12（非正式版本）
+
+**级别：MINOR（前端 UI 全面重构：新令牌、新壳层、8 个页面按原型重写，新增相对时间工具与版本注入）** · 代码见 `3efa5d3`
+
+- **视觉基础换成鸿蒙 PC 方向**：以 [docs/prototype/linear-ui-refactor.html](docs/prototype/linear-ui-refactor.html) 为唯一依据，`styles/variables.scss` 重写为两层令牌——规范令牌（`--bg / --surface / --line / --t1..--t4 / --brand* / --r-* / --sh-* / --font / --mono / --sidebar-w / --topbar-h`）与历史令牌（`--up-*`、`--up-strm-*` 全部映射到规范令牌）。`styles/element-reset.scss` 与 `styles/dark.scss` 把 Element Plus 全量映射到同一套令牌（按钮 36px / 输入 38px / 表头 44px / 行高 54px / 分页 32px / 抽屉对话框 20px 圆角）；新增 `styles/ui.scss` 通用原语层（`.btn / .panel / .pill / .chip / .input / .segmented / .cb / .sw / .qt / .tbl / .bar / .empty` 等），页面不再各自定义按钮、卡片与状态胶囊。
+- **壳层**：侧栏改为「工作区标识 + 分组导航 + 底部连接与格式 / 设置 / 收起 + 服务器摘要」，展开态手风琴、折叠态 64px 图标轨道与 hover 浮出菜单，窗口 < 1080px 自动收起并锁定；顶栏 56px 改为「模块 › 页面」面包屑 + 运行胶囊（`N 个任务运行中` / `当前空闲`）+ 搜索 / 主题 / 刷新图标按钮，刷新通过递增 `router-view` 渲染键重建当前页面。
+- **页面按原型重写（结构 + 视觉，业务逻辑与接口不变）**：今天（日期 + 大标题 + 三张流水线卡 + 需要你处理 / 最近活动两块面板）、任务（页头 + `QueryTable` 四段式，客户端筛选排序，编辑走 `openFormDrawer`）、开始执行（三栏工作区 + 只读参数快照 + 已选清单，「正在执行」面板按需出现以保留取消入口）、运行详情（`.rt-stats` 进度环与四项指标 + 日志面板）、运行记录（按任务聚合 → 执行记录两级，均用 `QueryTable`）、连接与格式（服务器卡 + 格式卡 + 生成设置跨两列）、本地改名（路径 → 计划表 → 执行 → 结果 → 日志，计划表改自绘 `.tbl.ren-tbl`）、设置（常规开关行 + 数据与日志键值行 + 关于）。
+- **通用组件调整（保持通用性，不含页面业务）**：`QueryTable` 改为「卡片 + `.qt` 四段式」骨架并补齐列对齐与勾选框样式；`StatusPill` 改为原型 `.pill` 胶囊；`EmptyState` 改为 `.empty` 空态；`FlowCard` 改为流水线卡 + 进度条（原进度环由页面不再使用）；`LogViewer` 换成原型终端配色并支持纯文本空态；`TopBar` / `AppSidebar` 按新壳层重写。
+- **新增与清理**：`utils/date.ts` 新增纯函数 `formatRelativeTime`（含 5 条单测）；`vite.config.ts` 通过 define 注入 `__APP_VERSION__`（取自 `package.json`），侧栏与设置页版本展示不再各自硬编码；删除任务页「新建任务」弹窗入口（统一走「快速添加」）与行内「复制」操作、移除开始执行页固定「正在执行」区块，页面统一使用 `useConfirmAction` 做删除确认。云盘上传与自动追更页面结构、样式与逻辑保持原样，仅随令牌更新配色。
+
 ## [5.1.0] - 2026-12-11（非正式版本）
 
 **级别：MINOR（新交互与校验调整、升级时清理旧配置）** · 代码见 `f6cdbe4` / `d41481f` / 本次提交

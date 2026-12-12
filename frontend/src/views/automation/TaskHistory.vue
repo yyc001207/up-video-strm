@@ -7,15 +7,18 @@
  *   二级「执行记录」：该任务全部轮次（服务端分页），行内「日志」打开与 STRM 一致的
  *   执行记录抽屉（摘要 + 统计 + 键值 + 完整日志），可跳转运行详情。
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, FolderOpened, Refresh, Search, VideoPlay, View } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 
 import { automationApi, automationRunApi } from '@/api/automation'
 import EmptyState from '@/components/EmptyState.vue'
 import LogViewer from '@/components/LogViewer.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
+import { usePolling } from '@/composables/usePolling'
 import { AUTOMATION_RUN_STATUS_LABELS, PHASE_LABELS_HISTORY } from '@/utils/status'
 import { beijingMillis } from '@/utils/date'
 import type {
@@ -33,6 +36,7 @@ import type {
 } from '@/components/QueryTable/types'
 
 const router = useRouter()
+const { confirmDanger } = useConfirmAction()
 const { open: openLogDir } = useLogDir('automation')
 
 const STATUS_TONE: Record<AutomationRunStatus, string> = {
@@ -174,7 +178,7 @@ const detailColumns: QueryTableColumn[] = [
   { key: 'brief', title: 'A / B 执行', minWidth: 220 },
   { key: 'started', title: '开始时间', width: 170 },
   { key: 'finished', title: '结束时间', width: 170 },
-  { key: 'actions', title: '操作', width: 100, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 196, align: 'right', fixed: 'right' }
 ]
 
 const detailFields: SearchField[] = [
@@ -229,6 +233,68 @@ function backToList(): void {
   void listRef.value?.refresh()
 }
 
+// ---------------------------------------------------------------- 明细 / 重跑
+
+const activeTaskIds = ref<Set<number>>(new Set())
+const retryingId = ref<number | null>(null)
+
+/** 刷新运行中的自动追更任务：重跑按钮据此置灰。 */
+async function loadActive(): Promise<void> {
+  try {
+    const res = await automationRunApi.active()
+    activeTaskIds.value = new Set((res.data ?? []).map(item => item.task_id))
+  } catch {
+    /* 拦截器已提示 */
+  }
+}
+
+/** 执行中（本轮或任务循环）不可重跑。 */
+function isRunRunning(row: AutomationRun): boolean {
+  return row.status === 'running' || activeTaskIds.value.has(row.task_id)
+}
+
+/**
+ * 重跑：立即启动该自动追更任务的新一轮（沿用任务当前配置），
+ * 启动成功后跳转运行详情观察本轮链路。
+ */
+async function handleRetry(row: AutomationRun): Promise<void> {
+  if (isRunRunning(row) || retryingId.value !== null) return
+  const ok = await confirmDanger({
+    title: '重新执行',
+    message: `将立即启动自动追更「${row.task_name}」的新一轮执行（沿用任务当前参数），是否继续？`,
+    confirmText: '重新执行'
+  })
+  if (!ok) return
+  retryingId.value = row.id
+  try {
+    await automationRunApi.start(row.task_id, {})
+    ElMessage.success('已启动新的执行轮次，正在跳转运行详情')
+    await router.push({ path: '/automation/realtime', query: { task_id: String(row.task_id) } })
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    retryingId.value = null
+  }
+}
+
+// ---------------------------------------------------------------- 执行明细抽屉
+
+const runDetailVisible = ref(false)
+const runDetailLoading = ref(false)
+const runDetail = ref<AutomationRun | null>(null)
+
+async function openRunDetail(row: AutomationRun): Promise<void> {
+  runDetail.value = row
+  runDetailVisible.value = true
+  runDetailLoading.value = true
+  try {
+    const res = await automationRunApi.getRun(row.id)
+    if (res.data) runDetail.value = res.data
+  } finally {
+    runDetailLoading.value = false
+  }
+}
+
 // ---------------------------------------------------------------- 执行记录抽屉
 
 const drawerVisible = ref(false)
@@ -264,12 +330,21 @@ async function openRun(row: AutomationRun): Promise<void> {
 
 function openRealtime(row: AutomationRun): void {
   drawerVisible.value = false
+  runDetailVisible.value = false
   void router.push({ path: '/automation/realtime', query: { task_id: String(row.task_id) } })
 }
 
 async function goExecution(): Promise<void> {
   await router.push('/automation/execution')
 }
+
+// 运行中的任务每 5s 刷新一次：用于重跑按钮的置灰判断
+const activePoll = usePolling(loadActive, { interval: 5000, visibleOnly: true })
+
+onMounted(() => {
+  void loadActive()
+  activePoll.start()
+})
 </script>
 
 <template>
@@ -480,9 +555,16 @@ async function goExecution(): Promise<void> {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openRun(row)">
-            日志
-            <el-icon :size="12"><View /></el-icon>
+          <button class="btn btn--text" type="button" @click.stop="openRunDetail(row)">明细</button>
+          <button class="btn btn--text" type="button" @click.stop="openRun(row)">日志</button>
+          <button
+            class="btn btn--text"
+            type="button"
+            :title="isRunRunning(row) ? '任务正在运行，暂不能重跑' : '立即启动新一轮'"
+            :disabled="isRunRunning(row) || retryingId === row.id"
+            @click.stop="handleRetry(row)"
+          >
+            重跑
           </button>
         </div>
       </template>
@@ -497,6 +579,108 @@ async function goExecution(): Promise<void> {
       </template>
     </QueryTable>
   </div>
+
+  <!-- 执行明细抽屉：摘要 + 统计 + 键值（日志在「日志」抽屉里） -->
+  <el-drawer
+    v-model="runDetailVisible"
+    :title="runDetail ? `执行明细 #${runDetail.id}` : '执行明细'"
+    size="560px"
+    destroy-on-close
+  >
+    <div v-if="runDetail" v-loading="runDetailLoading" class="exec-detail">
+      <div class="detail-hero">
+        <div>
+          <h2>
+            {{ runDetail.task_name }}
+            <span class="pill" :class="statusTone(runDetail.status)"><i />{{ statusText(runDetail.status) }}</span>
+          </h2>
+          <div class="path">#{{ runDetail.id }} · 第 {{ runDetail.round_no }} 轮 · {{ phaseText(runDetail.phase) }}</div>
+        </div>
+        <div class="acts">
+          <span class="chip chip--sm">{{ phaseText(runDetail.phase) }}</span>
+        </div>
+      </div>
+
+      <div class="stat-grid">
+        <div>
+          <span class="k">新增文件</span>
+          <span class="v">{{ runDetail.new_file_count }}</span>
+        </div>
+        <div>
+          <span class="k">跳过文件</span>
+          <span class="v">{{ runDetail.skipped_file_count }}</span>
+        </div>
+        <div>
+          <span class="k">空闲等待</span>
+          <span class="v v--text">{{ runDetail.idle_wait_seconds }} 秒</span>
+        </div>
+      </div>
+
+      <dl class="kv-list">
+        <div class="kv">
+          <dt>开始 / 结束</dt>
+          <dd class="kv-mono">{{ runDetail.started_time ?? '—' }} → {{ runDetail.finished_time ?? '—' }}</dd>
+        </div>
+        <div class="kv">
+          <dt>上传执行</dt>
+          <dd>
+            <template v-if="runDetail.upload">
+              <span class="mono">{{ briefText(runDetail.upload) }}</span>
+              <span v-if="runDetail.upload.error_code" class="err-code">{{ runDetail.upload.error_code }}</span>
+              <div class="hint kv-mono">
+                {{ runDetail.upload.started_time ?? '—' }} → {{ runDetail.upload.finished_time ?? '—' }}
+              </div>
+            </template>
+            <span v-else class="dim">—</span>
+          </dd>
+        </div>
+        <div class="kv">
+          <dt>STRM 执行</dt>
+          <dd>
+            <template v-if="runDetail.openlist">
+              <span class="mono">{{ briefText(runDetail.openlist) }}</span>
+              <span v-if="runDetail.openlist.error_code" class="err-code">{{ runDetail.openlist.error_code }}</span>
+              <div class="hint kv-mono">
+                {{ runDetail.openlist.started_time ?? '—' }} → {{ runDetail.openlist.finished_time ?? '—' }}
+              </div>
+            </template>
+            <span v-else class="dim">—</span>
+          </dd>
+        </div>
+        <div v-if="runDetail.error_code" class="kv">
+          <dt>错误码</dt>
+          <dd>
+            <span class="err-code">{{ runDetail.error_code }}</span>
+            <div v-if="runDetail.error_message" class="hint err-hint">{{ runDetail.error_message }}</div>
+          </dd>
+        </div>
+        <div class="kv">
+          <dt>日志文件</dt>
+          <dd class="kv-mono">{{ runDetail.log_path || 'automation_logs/' }}</dd>
+        </div>
+      </dl>
+    </div>
+
+    <template #footer>
+      <div class="drawer-footer">
+        <button class="btn btn--sm" type="button" @click="openLogDir">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          打开日志文件夹
+        </button>
+        <div class="drawer-footer__right">
+          <button class="btn btn--sm" type="button" @click="runDetailVisible = false">关闭</button>
+          <button
+            class="btn btn--sm btn--primary"
+            type="button"
+            :disabled="!runDetail"
+            @click="runDetail && openRealtime(runDetail)"
+          >
+            查看运行详情
+          </button>
+        </div>
+      </div>
+    </template>
+  </el-drawer>
 
   <!-- 执行记录抽屉：摘要 + 统计 + 键值 + 完整日志（与 STRM 运行记录一致） -->
   <el-drawer

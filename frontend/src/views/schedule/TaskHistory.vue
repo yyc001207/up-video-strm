@@ -10,12 +10,14 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, FolderOpened, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 
 import { openlistApi } from '@/api/openlist'
 import EmptyState from '@/components/EmptyState.vue'
 import LogViewer from '@/components/LogViewer.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import StatusPill from '@/components/StatusPill.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { HistorySummaryItem, OpenListExecution, OpenListLog } from '@/types/openlist'
@@ -32,6 +34,7 @@ import { joinOutputRoot } from '@/utils/openlistPath'
 
 const router = useRouter()
 const store = useOpenlistStore()
+const { confirmDanger } = useConfirmAction()
 const { open: openLogDir } = useLogDir('openlist')
 
 // ---------------------------------------------------------------- 一级：任务概览
@@ -145,7 +148,7 @@ const detailColumns: QueryTableColumn[] = [
   { key: 'subtitles', title: '字幕', width: 110, align: 'right' },
   { key: 'duration', title: '用时', width: 100 },
   { key: 'status', title: '状态', width: 120 },
-  { key: 'actions', title: '', width: 92, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 196, align: 'right', fixed: 'right' }
 ]
 
 const detailFields: SearchField[] = [
@@ -201,6 +204,72 @@ function execPercent(execution: OpenListExecution): number {
   return Math.round((execution.video_success_count / execution.video_total_count) * 100)
 }
 
+// ---------------------------------------------------------------- 明细 / 重跑
+
+const detailVisible = ref(false)
+const detailExecution = ref<OpenListExecution | null>(null)
+const retryingId = ref<number | null>(null)
+
+/** 执行中（含同任务的其他执行）不可重跑，避免命中后端互斥闸门。 */
+function isExecutionRunning(execution: OpenListExecution): boolean {
+  if (execution.status === 'running') return true
+  return execution.task_id > 0 && store.runningTaskIds.has(execution.task_id)
+}
+
+function openExecutionDetail(execution: OpenListExecution): void {
+  detailExecution.value = execution
+  detailVisible.value = true
+}
+
+/** 按原执行固化的参数重跑：新建执行记录后跳转运行详情，由 WS 连接成功后启动。 */
+async function handleRetry(execution: OpenListExecution): Promise<void> {
+  if (isExecutionRunning(execution) || retryingId.value !== null) return
+  const ok = await confirmDanger({
+    title: '重新执行',
+    message: `将按原参数（模式：${modeText(execution)}、处理路径：${execution.process_path || '—'}）重新创建并启动执行，是否继续？`,
+    confirmText: '重新执行'
+  })
+  if (!ok) return
+  retryingId.value = execution.id
+  try {
+    const created = execution.task_id > 0
+      ? (await openlistApi.createExecution({
+          task_id: execution.task_id,
+          is_incremental: execution.is_incremental,
+          is_force: execution.is_force,
+          strm_only: execution.strm_only
+        })).data
+      : (await openlistApi.batchCreateDirExecutions({
+          dirs: [{ path: execution.process_path, output_dir: execution.output_dir }],
+          is_incremental: execution.is_incremental,
+          is_force: execution.is_force,
+          strm_only: execution.strm_only
+        })).data.list[0]
+    if (!created) {
+      ElMessage.warning('未能创建新的执行记录，请重试')
+      return
+    }
+    ElMessage.success('已创建新的执行记录，正在跳转运行详情')
+    await router.push({
+      path: '/schedule/realtime',
+      query: {
+        execs: JSON.stringify([
+          {
+            executionId: created.id,
+            taskId: created.task_id,
+            taskName: created.task_name,
+            launch: true
+          }
+        ])
+      }
+    })
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    retryingId.value = null
+  }
+}
+
 // ---------------------------------------------------------------- 执行记录抽屉
 
 const drawerOpen = ref(false)
@@ -242,6 +311,7 @@ async function goRealtime(execution: OpenListExecution): Promise<void> {
     }
   ]
   drawerOpen.value = false
+  detailVisible.value = false
   await router.push({ path: '/schedule/realtime', query: { execs: JSON.stringify(items) } })
 }
 
@@ -250,7 +320,9 @@ function goExecution(): void {
 }
 
 onMounted(async () => {
-  await Promise.all([loadSummary(), store.fetchConfig()])
+  await Promise.all([loadSummary(), store.fetchConfig(), store.fetchRunning(true).catch(() => {
+    /* 顶栏缓存失败不影响运行记录加载 */
+  })])
 })
 </script>
 
@@ -466,14 +538,131 @@ onMounted(async () => {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openExecution(row)">
-            日志
-            <el-icon :size="12" class="chev"><ArrowLeft /></el-icon>
+          <button class="btn btn--text" type="button" @click.stop="openExecutionDetail(row)">明细</button>
+          <button class="btn btn--text" type="button" @click.stop="openExecution(row)">日志</button>
+          <button
+            class="btn btn--text"
+            type="button"
+            :title="isExecutionRunning(row) ? '任务正在执行，暂不能重跑' : '按原参数重跑'"
+            :disabled="isExecutionRunning(row) || retryingId === row.id"
+            @click.stop="handleRetry(row)"
+          >
+            重跑
           </button>
         </div>
       </template>
     </QueryTable>
   </div>
+
+  <!-- 执行明细抽屉：参数快照 + 统计 + 键值（日志在「日志」抽屉里） -->
+  <el-drawer
+    v-model="detailVisible"
+    :title="detailExecution ? `执行明细 #${detailExecution.id}` : '执行明细'"
+    size="560px"
+    destroy-on-close
+  >
+    <div v-if="detailExecution" class="exec-detail">
+      <div class="detail-hero">
+        <div>
+          <h2>
+            {{ detailExecution.task_name }}
+            <StatusPill :status="detailExecution.status" :breathe="false" />
+          </h2>
+          <div class="path">#{{ detailExecution.id }} · {{ detailExecution.process_path || '—' }}</div>
+        </div>
+        <div class="acts">
+          <span class="chip chip--sm">{{ modeText(detailExecution) }}</span>
+        </div>
+      </div>
+
+      <div class="stat-grid">
+        <div>
+          <span class="k">视频成功</span>
+          <span class="v">
+            {{ detailExecution.video_success_count }}<small>/{{ detailExecution.video_total_count }}</small>
+          </span>
+        </div>
+        <div>
+          <span class="k">字幕成功</span>
+          <span class="v">
+            {{ detailExecution.subtitle_success_count }}<small>/{{ detailExecution.subtitle_total_count }}</small>
+          </span>
+        </div>
+        <div>
+          <span class="k">用时</span>
+          <span class="v v--text">
+            {{ detailExecution.status === 'running' ? '进行中' : durationText(detailExecution.duration_seconds) }}
+          </span>
+        </div>
+      </div>
+
+      <div v-if="detailExecution.status === 'running' || detailExecution.status === 'success'" class="progress-line">
+        <span class="bar"><i :style="{ width: `${execPercent(detailExecution)}%` }" /></span>
+        <span class="pct">{{ execPercent(detailExecution) }}%</span>
+      </div>
+
+      <dl class="kv-list">
+        <div class="kv">
+          <dt>开始 / 结束</dt>
+          <dd class="kv-mono">
+            {{ formatDateTime(detailExecution.started_time) }} →
+            {{ detailExecution.finished_time ? formatDateTime(detailExecution.finished_time) : '进行中' }}
+          </dd>
+        </div>
+        <div class="kv">
+          <dt>触发来源</dt>
+          <dd>{{ triggerText(detailExecution) }}</dd>
+        </div>
+        <div class="kv">
+          <dt>执行模式</dt>
+          <dd>{{ modeText(detailExecution) }}</dd>
+        </div>
+        <div class="kv">
+          <dt>处理路径</dt>
+          <dd class="kv-mono">{{ detailExecution.process_path || '—' }}</dd>
+        </div>
+        <div class="kv">
+          <dt>输出目录</dt>
+          <dd class="kv-mono">
+            {{ joinOutputRoot(store.config?.output_root, detailExecution.output_dir) }}
+          </dd>
+        </div>
+        <div class="kv">
+          <dt>日志文件</dt>
+          <dd class="kv-mono">{{ detailExecution.log_path || 'openlist_logs/' }}</dd>
+        </div>
+        <div v-if="detailExecution.error_code" class="kv">
+          <dt>错误码</dt>
+          <dd>
+            <span class="err-code">{{ detailExecution.error_code }}</span>
+            <div v-if="detailExecution.error_message" class="hint err-hint">
+              {{ detailExecution.error_message }}
+            </div>
+          </dd>
+        </div>
+      </dl>
+    </div>
+
+    <template #footer>
+      <div class="drawer-footer">
+        <button class="btn btn--sm" type="button" @click="openLogDir">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          打开日志文件夹
+        </button>
+        <div class="drawer-footer__right">
+          <button class="btn btn--sm" type="button" @click="detailVisible = false">关闭</button>
+          <button
+            class="btn btn--sm btn--primary"
+            type="button"
+            :disabled="!detailExecution"
+            @click="detailExecution && goRealtime(detailExecution)"
+          >
+            查看运行详情
+          </button>
+        </div>
+      </div>
+    </template>
+  </el-drawer>
 
   <!-- 执行记录抽屉：摘要 + 统计 + 键值 + 完整日志 -->
   <el-drawer
@@ -680,10 +869,6 @@ onMounted(async () => {
 
 .vid-bar {
   margin-top: 5px;
-}
-
-.chev {
-  transform: rotate(180deg);
 }
 
 // ---- 执行记录抽屉 ----

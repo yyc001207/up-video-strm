@@ -323,24 +323,40 @@ async function goRealtime(row: UploadExecution): Promise<void> {
 
 // ---------------------------------------------------------------- 重跑
 
+const retryingId = ref<number | null>(null)
+
+/** 执行中的记录不可重跑，避免命中后端互斥闸门。 */
+function isRetryDisabled(row: UploadExecution): boolean {
+  return row.status === 'running' || retryingId.value === row.id
+}
+
 /** 以原执行的固化参数重跑：新建执行记录后跳转运行详情，由 WS 连接后启动。 */
-async function handleRetry(row: UploadExecution): Promise<void> {  const ok = await confirmDanger({
+async function handleRetry(row: UploadExecution): Promise<void> {
+  if (isRetryDisabled(row)) return
+  const ok = await confirmDanger({
     title: '重新执行',
     message: `将按原参数（冲突策略：${CONFLICT_LABELS[row.conflict_policy]}、并发 ${row.concurrency}、重试 ${row.retry_times} 次）重新创建并启动执行，是否继续？`,
     confirmText: '重新执行'
   })
   if (!ok) return
-  const res = await uploaderApi.retryExecution(row.id)
-  const created = res.data
-  ElMessage.success('已创建新的执行记录，正在跳转运行详情')
-  await router.push({
-    name: 'UploadRealtime',
-    query: {
-      execs: JSON.stringify([
-        { executionId: created.id, taskId: created.task_id, taskName: created.task_name }
-      ])
-    }
-  })
+  retryingId.value = row.id
+  try {
+    const res = await uploaderApi.retryExecution(row.id)
+    const created = res.data
+    ElMessage.success('已创建新的执行记录，正在跳转运行详情')
+    await router.push({
+      name: 'UploadRealtime',
+      query: {
+        execs: JSON.stringify([
+          { executionId: created.id, taskId: created.task_id, taskName: created.task_name }
+        ])
+      }
+    })
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    retryingId.value = null
+  }
 }
 </script>
 
@@ -570,7 +586,13 @@ async function handleRetry(row: UploadExecution): Promise<void> {  const ok = aw
             <el-icon :size="12"><View /></el-icon>
           </button>
           <button class="btn btn--text" type="button" @click.stop="openLogs(row)">日志</button>
-          <button class="btn btn--text" type="button" @click.stop="handleRetry(row)">
+          <button
+            class="btn btn--text"
+            type="button"
+            :title="isRetryDisabled(row) ? '执行中，暂不能重跑' : '按原参数重跑'"
+            :disabled="isRetryDisabled(row)"
+            @click.stop="handleRetry(row)"
+          >
             <el-icon :size="12"><RefreshRight /></el-icon>
             重跑
           </button>

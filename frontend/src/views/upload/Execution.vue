@@ -2,27 +2,20 @@
 /**
  * 云盘上传 · 开始执行（/upload/execution）。
  *
- * 与 STRM 生成开始执行共用同一套三栏工作区（选择任务 / 执行参数 / 已选任务），
- * 下方「正在执行」面板 5s 轮询并保留取消入口。
- *
- * 执行时序不变：本页只调用批量创建执行记录接口落库，随后带参跳转运行详情页，
+ * 与 STRM 生成开始执行共用三栏工作区（选择任务 / 执行参数 / 已选任务）。
+ * 执行时序：本页只调用批量创建执行记录接口落库，随后带参跳转运行详情页，
  * 由运行详情页在 WebSocket 连接成功后再逐个启动（排队串行），确保完整记录日志。
  * 任务页「执行 / 批量执行」通过 `?tasks=1,2` 进入本页，加载后自动并入已选任务。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Check, Close, InfoFilled, List, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { Check, Close, InfoFilled, List, VideoPlay } from '@element-plus/icons-vue'
 
 import { uploaderApi } from '@/api/uploader'
 import SearchInput from '@/components/SearchInput.vue'
-import StatusPill from '@/components/StatusPill.vue'
-import { useConfirmAction } from '@/composables/useConfirmAction'
-import { usePolling } from '@/composables/usePolling'
-import type { UploadConflictPolicy, UploadExecution, UploadTask } from '@/types/uploader'
-import { formatDateTime } from '@/utils/date'
-import { parseTaskIds, uploadProgress } from '@/utils/execution'
-import { countText, triggerText } from '@/utils/format'
+import type { UploadConflictPolicy, UploadTask } from '@/types/uploader'
+import { parseTaskIds } from '@/utils/execution'
 
 interface RealtimeTarget {
   executionId: number
@@ -39,27 +32,20 @@ const CONFLICT_OPTIONS: { value: UploadConflictPolicy; label: string; hint: stri
 const ROUTE_REALTIME = '/upload/realtime'
 const ROUTE_HISTORY = '/upload/history'
 const ROUTE_TASKS = '/upload/tasks'
-const POLL_INTERVAL_MS = 5000
 
 const router = useRouter()
 const route = useRoute()
-const { confirmDanger } = useConfirmAction()
 
 const loading = ref(false)
-const runningLoading = ref(false)
 const executing = ref(false)
-const cancellingId = ref<number | null>(null)
 
 const tasks = ref<UploadTask[]>([])
-const running = ref<UploadExecution[]>([])
 const selectedIds = ref<number[]>([])
 const keyword = ref('')
 const conflictPolicy = ref<UploadConflictPolicy>('skip')
 const concurrency = ref(2)
 const retryTimes = ref(3)
 const dryRun = ref(false)
-
-const runningTaskIds = computed(() => new Set(running.value.map(item => item.task_id)))
 
 const filteredTasks = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -73,7 +59,6 @@ const filteredTasks = computed(() => {
   })
 })
 
-/** 全选仅作用于当前筛选结果里可选的任务：执行中的任务不可重复选择。 */
 const selectableTasks = computed(() => filteredTasks.value.filter(task => !isLocked(task.id)))
 const allSelectableSelected = computed(
   () =>
@@ -91,9 +76,9 @@ function isSelected(taskId: number): boolean {
   return selectedIds.value.includes(taskId)
 }
 
-/** 任务是否锁定：执行中不可重复选择；提交过程中锁定全部选择。 */
-function isLocked(taskId: number): boolean {
-  return executing.value || runningTaskIds.value.has(taskId)
+/** 提交过程中锁定全部选择，避免重复点击。 */
+function isLocked(_taskId: number): boolean {
+  return executing.value
 }
 
 function toggleTask(task: UploadTask): void {
@@ -141,35 +126,13 @@ function taskMeta(task: UploadTask): string {
   return `${server} · ${dir} · ${season} 起第 ${task.start_episode} 集`
 }
 
-/** 运行中行进度百分比。 */
-function runPercent(execution: UploadExecution): number {
-  return uploadProgress(execution) ?? 0
-}
-
-async function loadTasks(): Promise<void> {
-  const res = await uploaderApi.listTasks()
-  tasks.value = res.data
-  const validIds = new Set(tasks.value.map(task => task.id))
-  selectedIds.value = selectedIds.value.filter(id => validIds.has(id))
-}
-
-async function loadRunning(silent = false): Promise<void> {
-  if (!silent) runningLoading.value = true
-  try {
-    // silent 同时透传到 axios 请求：轮询失败不再弹窗，交给全局错误治理
-    const res = await uploaderApi.listExecutions({ status: 'running', page: 1, pageSize: 50 }, { silent })
-    running.value = res.data.list
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    if (!silent) runningLoading.value = false
-  }
-}
-
 async function load(): Promise<void> {
   loading.value = true
   try {
-    await Promise.all([loadTasks(), loadRunning()])
+    const res = await uploaderApi.listTasks()
+    tasks.value = res.data
+    const validIds = new Set(tasks.value.map(task => task.id))
+    selectedIds.value = selectedIds.value.filter(id => validIds.has(id))
   } catch {
     /* 拦截器已提示 */
   } finally {
@@ -181,16 +144,16 @@ async function load(): Promise<void> {
 async function applyPresetSelection(): Promise<void> {
   const preset = parseTaskIds(route.query.tasks)
   if (preset.length === 0) return
-  const selectable = new Set(tasks.value.filter(task => !runningTaskIds.value.has(task.id)).map(task => task.id))
+  const known = new Set(tasks.value.map(task => task.id))
   const merged = new Set(selectedIds.value)
   let skipped = 0
   for (const id of preset) {
-    if (selectable.has(id)) merged.add(id)
+    if (known.has(id)) merged.add(id)
     else skipped += 1
   }
   selectedIds.value = [...merged]
   await router.replace({ query: {} })
-  if (skipped > 0) ElMessage.info(`已跳过 ${skipped} 个不可选任务`)
+  if (skipped > 0) ElMessage.info(`已跳过 ${skipped} 个不存在的任务`)
 }
 
 async function execute(): Promise<void> {
@@ -200,31 +163,17 @@ async function execute(): Promise<void> {
   }
   if (executing.value) return
 
-  // 轮询可能发现已选任务被其他入口启动：跳过执行中的任务，避免重复执行
-  const requestedIds = selectedIds.value.filter(taskId => !runningTaskIds.value.has(taskId))
-  const skippedCount = selectedIds.value.length - requestedIds.length
-  if (requestedIds.length === 0) {
-    ElMessage.warning('所选任务均处于执行中，请等待当前执行结束')
-    return
-  }
-  if (skippedCount > 0) {
-    ElMessage.info(`已跳过 ${skippedCount} 个正在执行的任务`)
-  }
-
   executing.value = true
   try {
     const res = await uploaderApi.batchCreateExecutions({
-      task_ids: requestedIds,
+      task_ids: selectedIds.value,
       conflict_policy: conflictPolicy.value,
       concurrency: concurrency.value,
       retry_times: retryTimes.value,
       dry_run: dryRun.value
     })
     if (dryRun.value) {
-      ElMessage.success(`已为 ${res.data.length} 个任务生成上传清单（试运行，不上传）`)
-      clearSelection()
-      await load()
-      return
+      ElMessage.success(`已为 ${res.data.length} 个任务创建试运行，正在跳转运行详情生成上传清单`)
     }
     const targets: RealtimeTarget[] = res.data.map(item => ({
       executionId: item.id,
@@ -239,46 +188,13 @@ async function execute(): Promise<void> {
   }
 }
 
-async function handleCancel(execution: UploadExecution): Promise<void> {
-  if (cancellingId.value !== null) return
-  const ok = await confirmDanger({
-    title: '取消执行',
-    message: `确认取消任务「${execution.task_name}」的当前上传执行？已上传的文件会保留。`,
-    confirmText: '取消执行',
-    cancelText: '继续执行'
-  })
-  if (!ok) return
-  cancellingId.value = execution.id
-  try {
-    await uploaderApi.cancelExecution(execution.id)
-    ElMessage.success('已请求取消')
-    await loadRunning()
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    cancellingId.value = null
-  }
-}
-
-function openRealtime(row: UploadExecution): void {
-  const targets: RealtimeTarget[] = [{ executionId: row.id, taskId: row.task_id, taskName: row.task_name }]
-  void router.push({ path: ROUTE_REALTIME, query: { execs: JSON.stringify(targets) } })
-}
-
 function goTasks(): void {
   void router.push(ROUTE_TASKS)
 }
 
-// 下拉只保留对话框内使用；「正在执行」面板 5s 轮询（页面隐藏时仍刷新）
-const runningPoll = usePolling(() => loadRunning(true), {
-  interval: POLL_INTERVAL_MS,
-  visibleOnly: false
-})
-
 onMounted(async () => {
   await load()
   await applyPresetSelection()
-  runningPoll.start()
 })
 </script>
 
@@ -290,7 +206,7 @@ onMounted(async () => {
         <div class="panel-head">
           <div class="panel-title">
             选择任务
-            <span class="panel-sub">执行中的任务不可重复选择</span>
+            <span class="panel-sub">勾选后统一设置执行参数</span>
           </div>
           <div class="panel-head-side">
             <span class="mono dim">已选 {{ selectedIds.length }}</span>
@@ -318,10 +234,7 @@ onMounted(async () => {
               v-for="task in filteredTasks"
               :key="task.id"
               class="pick-row"
-              :class="{
-                'is-selected': isSelected(task.id),
-                'is-locked': isLocked(task.id) && !isSelected(task.id)
-              }"
+              :class="{ 'is-selected': isSelected(task.id), 'is-locked': isLocked(task.id) && !isSelected(task.id) }"
               role="checkbox"
               :aria-checked="isSelected(task.id)"
               :aria-disabled="isLocked(task.id)"
@@ -337,12 +250,6 @@ onMounted(async () => {
               <span class="info">
                 <span class="nm">{{ task.name }}</span>
                 <span class="pt" :title="taskMeta(task)">{{ taskMeta(task) }}</span>
-              </span>
-              <span class="tail">
-                <span v-if="runningTaskIds.has(task.id)" class="pill pill--running">
-                  <i />
-                  执行中
-                </span>
               </span>
             </div>
           </div>
@@ -477,49 +384,6 @@ onMounted(async () => {
         </div>
       </section>
     </div>
-
-    <!-- 正在执行：仅在存在运行中任务时出现，保留取消执行入口 -->
-    <section v-if="running.length > 0" class="panel running-panel">
-      <div class="panel-head">
-        <div class="panel-title">
-          正在执行
-          <span class="panel-sub">{{ running.length }} 个任务运行中</span>
-        </div>
-        <button class="btn btn--sm btn--ghost" type="button" :disabled="runningLoading" @click="loadRunning()">
-          <el-icon :size="14"><Refresh /></el-icon>
-          刷新
-        </button>
-      </div>
-      <div class="running-body">
-        <div v-for="execution in running" :key="execution.id" class="run-row">
-          <div class="meta">
-            <span class="nm" :title="execution.task_name">{{ execution.task_name }}</span>
-            <span class="pt">{{ triggerText(execution) }} · {{ formatDateTime(execution.started_time) }}</span>
-          </div>
-          <StatusPill :status="execution.status" />
-          <div class="progress-line">
-            <span class="bar"><i :style="{ width: `${runPercent(execution)}%` }" /></span>
-            <span class="pct">{{ runPercent(execution) }}%</span>
-          </div>
-          <div class="cnt">
-            <b>{{ countText(execution.file_success, execution.file_total) }}</b>
-            文件
-          </div>
-          <div class="acts">
-            <button class="btn btn--sm btn--ghost" type="button" @click="openRealtime(execution)">查看</button>
-            <button
-              class="btn btn--icon btn--sm btn--ghost"
-              type="button"
-              title="取消执行"
-              :disabled="cancellingId === execution.id"
-              @click="handleCancel(execution)"
-            >
-              <el-icon :size="14"><Close /></el-icon>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
   </div>
 </template>
 

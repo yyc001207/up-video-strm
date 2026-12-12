@@ -2,30 +2,24 @@
 /**
  * 自动追更 · 开始执行（/automation/execution）。
  *
- * 与 STRM 生成 / 云盘上传共用同一套三栏工作区（选择任务 / 执行参数 / 已选任务），
- * 下方「正在执行」面板 5s 轮询，并支持勾选后批量停止。
- *
- * 业务语义差异仅在参数：3 项时间参数默认取所选任务的当前配置，
- * 多选且取值不一致时置空（留空表示不修改），提交后写回任务并持续生效。
+ * 与 STRM 生成 / 云盘上传共用三栏工作区（选择任务 / 执行参数 / 已选任务）。
+ * 执行参数为 3 项时间参数：默认取所选任务的当前配置，多选且取值不一致时置空
+ * （留空表示不修改），提交后写回任务并持续生效。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Check, Close, InfoFilled, List, Refresh, Timer, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { Check, Close, InfoFilled, List, Timer, VideoPlay } from '@element-plus/icons-vue'
 
 import { automationApi, automationRunApi } from '@/api/automation'
 import SearchInput from '@/components/SearchInput.vue'
-import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
-import { usePolling } from '@/composables/usePolling'
-import type { AutomationActiveTask, AutomationStartPayload, AutomationTask } from '@/types/automation'
+import type { AutomationStartPayload, AutomationTask } from '@/types/automation'
 import { parseTaskIds } from '@/utils/execution'
-import { PHASE_LABELS } from '@/utils/status'
 
 const ROUTE_REALTIME = '/automation/realtime'
 const ROUTE_HISTORY = '/automation/history'
 const ROUTE_TASKS = '/automation/tasks'
-const POLL_INTERVAL_MS = 5000
 
 /** 执行参数缺省值（与后端 AutomationTask 默认值一致）。 */
 const DEFAULT_RUN_PARAMS = {
@@ -37,24 +31,16 @@ const DEFAULT_RUN_PARAMS = {
 /** 执行参数与任务字段的映射，选中任务时同步展示任务当前配置。 */
 const RUN_PARAM_FIELDS = ['idle_wait_timeout', 'stage_timeout', 'interval_seconds'] as const
 
-/** 轮次结束时刷新一次任务行（运行状态、最近扫描），避免额外轮询任务列表。 */
-const ROUND_END_PHASES = new Set(['interval', 'backoff', 'idle', 'stopped', 'done'])
-
 const router = useRouter()
 const route = useRoute()
 const { confirmDanger } = useConfirmAction()
 
 const loading = ref(false)
-const activeLoading = ref(false)
 const starting = ref(false)
-const stoppingId = ref<number | null>(null)
-const batchStopping = ref(false)
 const maintaining = ref(false)
 
 const tasks = ref<AutomationTask[]>([])
-const active = ref<AutomationActiveTask[]>([])
 const selectedTaskIds = ref<number[]>([])
-const activeSelectedIds = ref<number[]>([])
 const keyword = ref('')
 
 /** 执行参数：默认取后端默认值；选中任务后同步为该任务当前配置，可修改（写回任务并持续生效）。 */
@@ -63,10 +49,6 @@ const stageTimeout = ref<number | undefined>(DEFAULT_RUN_PARAMS.stage_timeout)
 const intervalSeconds = ref<number | undefined>(DEFAULT_RUN_PARAMS.interval_seconds)
 /** 多选任务且各任务参数不一致时置空并提示，留空表示不修改该任务的对应参数。 */
 const mixedRunParams = ref(false)
-
-let lastPhases = new Map<number, string>()
-
-const activeMap = computed(() => new Map(active.value.map(item => [item.task_id, item])))
 
 /** 单服务器 / 自动追更列表不分页：直接在前端按关键字筛选。 */
 const filteredTasks = computed(() => {
@@ -91,38 +73,21 @@ const allSelectableSelected = computed(
     selectableTasks.value.length > 0 &&
     selectableTasks.value.every(task => selectedTaskIds.value.includes(task.id))
 )
-const allActiveSelected = computed(
-  () => active.value.length > 0 && activeSelectedIds.value.length === active.value.length
-)
 
 /** 参数输入框占位文案：多选取值不一致时提示留空含义。 */
 const paramPlaceholder = computed(() =>
   mixedRunParams.value ? '多任务取值不同，留空不修改' : '请填写'
 )
 
-function phaseText(taskId: number): string {
-  const state = activeMap.value.get(taskId)
-  if (state?.phase) return PHASE_LABELS[state.phase] ?? state.phase
-  return '运行中'
-}
-
-function nextRoundText(taskId: number): string {
-  return activeMap.value.get(taskId)?.next_round_at ?? '—'
-}
-
-function taskName(taskId: number): string {
-  return activeMap.value.get(taskId)?.task_name || tasks.value.find(item => item.id === taskId)?.name || `任务 #${taskId}`
-}
-
 function isRunning(task: AutomationTask): boolean {
-  return activeMap.value.has(task.id) || task.is_running
+  return task.is_running
 }
 
 function isSelected(taskId: number): boolean {
   return selectedTaskIds.value.includes(taskId)
 }
 
-/** 任务是否锁定：执行中不可重复选择；提交过程中锁定全部选择。 */
+/** 任务是否锁定：运行中的任务不可重复选择；提交过程中锁定全部选择。 */
 function isLocked(taskId: number): boolean {
   const task = tasks.value.find(item => item.id === taskId)
   return starting.value || (task !== undefined && isRunning(task))
@@ -199,65 +164,11 @@ async function loadTasks(silent = false): Promise<void> {
   try {
     const res = await automationApi.listTasks({ page: 1, page_size: 100 })
     tasks.value = res.data ?? []
-    // 运行中的任务可能被删除：清理已不合法的选中项。
+    // 任务可能被删除：清理已不合法的选中项。
     const validIds = new Set(tasks.value.map(task => task.id))
     selectedTaskIds.value = selectedTaskIds.value.filter(id => validIds.has(id))
   } finally {
     if (!silent) loading.value = false
-  }
-}
-
-async function loadActive(silent = false): Promise<void> {
-  if (!silent) activeLoading.value = true
-  try {
-    const res = await automationRunApi.active()
-    active.value = res.data ?? []
-    lastPhases = new Map(active.value.map(item => [item.task_id, item.phase ?? '']))
-    pruneActiveSelection()
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    if (!silent) activeLoading.value = false
-  }
-}
-
-/** 轮询后清理已不在运行列表中的选中项，避免批量停止命中已停止的任务。 */
-function pruneActiveSelection(): void {
-  const valid = new Set(active.value.map(item => item.task_id))
-  activeSelectedIds.value = activeSelectedIds.value.filter(id => valid.has(id))
-}
-
-/** 轮次结束/任务停止时刷新一次任务行，不额外轮询任务列表。 */
-async function refreshAfterRoundEnd(next: AutomationActiveTask[], previousActive: AutomationActiveTask[]): Promise<void> {
-  const finishedRound = next.some(item => {
-    const previous = lastPhases.get(item.task_id)
-    return previous !== undefined && !ROUND_END_PHASES.has(previous) && ROUND_END_PHASES.has(item.phase ?? '')
-  })
-  const stopped = previousActive.length > 0 && next.length === 0
-  if (finishedRound || stopped) await loadTasks(true)
-}
-
-async function pollActive(): Promise<void> {
-  // 与旧实现一致：没有运行中的任务时完全停止请求，避免空转轮询
-  if (active.value.length === 0) return
-  try {
-    const res = await automationRunApi.active()
-    const previous = active.value
-    const next = res.data ?? []
-    active.value = next
-    lastPhases = new Map(next.map(item => [item.task_id, item.phase ?? '']))
-    pruneActiveSelection()
-    await refreshAfterRoundEnd(next, previous)
-  } catch {
-    /* 拦截器已提示 */
-  }
-}
-
-async function load(): Promise<void> {
-  try {
-    await Promise.all([loadTasks(), loadActive()])
-  } catch {
-    /* 拦截器已提示 */
   }
 }
 
@@ -284,7 +195,7 @@ async function handleStart(): Promise<void> {
   }
   if (starting.value) return
 
-  // 轮询可能发现已选任务被其他入口启动：跳过运行中的任务，避免重复执行。
+  // 列表可能在打开期间变化：跳过运行中的任务，避免重复执行。
   const requestedIds = selectedTaskIds.value.filter(taskId => !isLocked(taskId))
   const skippedCount = selectedTaskIds.value.length - requestedIds.length
   if (requestedIds.length === 0) {
@@ -314,81 +225,6 @@ async function handleStart(): Promise<void> {
   } finally {
     starting.value = false
   }
-}
-
-async function stopTask(taskId: number): Promise<void> {
-  if (stoppingId.value !== null) return
-  const ok = await confirmDanger({
-    title: '停止运行',
-    message: `确认停止自动追更「${taskName(taskId)}」的当前轮次？`,
-    confirmText: '停止运行',
-    cancelText: '继续运行'
-  })
-  if (!ok) return
-  stoppingId.value = taskId
-  try {
-    await automationRunApi.stop(taskId)
-    ElMessage.success('已请求停止')
-    await load()
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    stoppingId.value = null
-  }
-}
-
-/** 「正在执行」行选择 / 全选 / 取消全选。 */
-function isActiveSelected(taskId: number): boolean {
-  return activeSelectedIds.value.includes(taskId)
-}
-
-function toggleActiveSelected(taskId: number): void {
-  const index = activeSelectedIds.value.indexOf(taskId)
-  if (index >= 0) activeSelectedIds.value.splice(index, 1)
-  else activeSelectedIds.value.push(taskId)
-}
-
-function toggleAllActive(): void {
-  if (allActiveSelected.value) {
-    activeSelectedIds.value = []
-    return
-  }
-  activeSelectedIds.value = active.value.map(item => item.task_id)
-}
-
-/** 批量停止：逐个调用停止接口，全部结束后刷新列表。 */
-async function stopSelected(): Promise<void> {
-  const ids = [...activeSelectedIds.value]
-  if (ids.length === 0) {
-    ElMessage.warning('请先选择要停止的任务')
-    return
-  }
-  if (batchStopping.value) return
-  const ok = await confirmDanger({
-    title: '批量停止',
-    message: `确认停止选中的 ${ids.length} 个任务的当前轮次？`,
-    confirmText: '批量停止'
-  })
-  if (!ok) return
-  batchStopping.value = true
-  let stopped = 0
-  let failed = 0
-  for (const taskId of ids) {
-    try {
-      await automationRunApi.stop(taskId)
-      stopped += 1
-    } catch {
-      failed += 1
-    }
-  }
-  batchStopping.value = false
-  if (failed === 0) {
-    ElMessage.success(`已请求停止 ${stopped} 个任务`)
-  } else {
-    ElMessage.warning(`已停止 ${stopped} 个，失败 ${failed} 个`)
-  }
-  activeSelectedIds.value = []
-  await load()
 }
 
 /** 重置扫描指纹：下次轮询将重新检测本地目录变化。 */
@@ -422,17 +258,9 @@ function goTasks(): void {
   void router.push(ROUTE_TASKS)
 }
 
-function openTaskRealtime(taskId: number): void {
-  void router.push({ path: ROUTE_REALTIME, query: { task_id: String(taskId) } })
-}
-
-// 仅当存在运行中的任务且页面可见时轮询；任务行在轮次结束时按需刷新。
-const activePoll = usePolling(pollActive, { interval: POLL_INTERVAL_MS, visibleOnly: true })
-
 onMounted(async () => {
-  await load()
+  await loadTasks()
   await applyPresetSelection()
-  activePoll.start()
 })
 </script>
 
@@ -497,7 +325,7 @@ onMounted(async () => {
               <span class="tail">
                 <span v-if="isRunning(task)" class="pill pill--running">
                   <i />
-                  {{ phaseText(task.id) }}
+                  运行中
                 </span>
               </span>
             </div>
@@ -634,72 +462,6 @@ onMounted(async () => {
         </div>
       </section>
     </div>
-
-    <!-- 正在执行：仅在存在运行中任务时出现，支持勾选后批量停止 -->
-    <section v-if="active.length > 0" class="panel running-panel auto-running">
-      <div class="panel-head">
-        <div class="panel-title">
-          正在执行
-          <span class="panel-sub">{{ active.length }} 个任务运行中</span>
-        </div>
-        <div class="panel-head-side">
-          <span class="mono dim">已选 {{ activeSelectedIds.length }} / {{ active.length }}</span>
-          <button class="btn btn--sm btn--ghost" type="button" @click="toggleAllActive">
-            <el-icon :size="14"><Check /></el-icon>
-            {{ allActiveSelected ? '取消全选' : '全选' }}
-          </button>
-          <button
-            class="btn btn--sm btn--danger"
-            type="button"
-            :disabled="activeSelectedIds.length === 0 || batchStopping"
-            @click="stopSelected"
-          >
-            <el-icon :size="14"><VideoPause /></el-icon>
-            批量停止
-          </button>
-          <button class="btn btn--icon btn--sm btn--ghost" type="button" title="刷新" :disabled="activeLoading" @click="loadActive()">
-            <el-icon :size="15"><Refresh /></el-icon>
-          </button>
-        </div>
-      </div>
-      <div class="running-body">
-        <div v-for="execution in active" :key="execution.task_id" class="run-row auto-run-row">
-          <span class="cb" :class="{ 'is-checked': isActiveSelected(execution.task_id) }" aria-hidden="true" @click="toggleActiveSelected(execution.task_id)">
-            <el-icon :size="12"><Check /></el-icon>
-          </span>
-          <div class="meta">
-            <span class="nm" :title="execution.task_name || taskName(execution.task_id)">
-              {{ execution.task_name || taskName(execution.task_id) }}
-            </span>
-            <span class="pt">{{ execution.started_time || '—' }}</span>
-          </div>
-          <div class="phase">
-            <StatusPill status="running" :breathe="false" />
-            <span class="sub-meta">{{ phaseText(execution.task_id) }}</span>
-          </div>
-          <div class="cnt">
-            <b>{{ execution.round_no ?? '—' }}</b>
-            轮
-          </div>
-          <div class="next">
-            <span class="sub-meta">下一轮</span>
-            <span class="mono">{{ nextRoundText(execution.task_id) }}</span>
-          </div>
-          <div class="acts">
-            <button class="btn btn--sm btn--ghost" type="button" @click="openTaskRealtime(execution.task_id)">查看</button>
-            <button
-              class="btn btn--icon btn--sm btn--ghost"
-              type="button"
-              title="停止"
-              :disabled="stoppingId === execution.task_id"
-              @click="stopTask(execution.task_id)"
-            >
-              <el-icon :size="14"><VideoPause /></el-icon>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
   </div>
 </template>
 
@@ -714,44 +476,9 @@ onMounted(async () => {
   width: 180px;
 }
 
-.auto-run-row {
-  grid-template-columns: 22px minmax(180px, 1.2fr) 120px 72px minmax(120px, 1fr) 108px;
-}
-
-.auto-run-row .phase {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-}
-
-.auto-run-row .next {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.auto-run-row .next .mono {
-  font-size: 11.5px;
-}
-
-.auto-run-row .cb {
-  cursor: pointer;
-}
-
 @media (max-width: 1280px) {
   .param-number {
     width: 100%;
-  }
-}
-
-@media (max-width: 860px) {
-  .auto-run-row {
-    grid-template-columns: 22px minmax(130px, 1fr) 110px 60px;
-  }
-
-  .auto-run-row .next {
-    display: none;
   }
 }
 </style>

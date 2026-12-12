@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 今天：一屏看清「生成 → 上传 → 追更」三件事。
- * 视觉对齐设计原型 .today-page：日期 + 大标题 + 三张流水线卡 + 「需要你处理 / 最近活动」两块面板。
+ * 页面不渲染页头：标题与简介由顶栏面包屑承载，内容从三张流水线卡开始。
  * 数据全部来自现有只读接口（5 个并行请求），任一块失败只降级该块，不编造内容。
  */
 import { computed, onMounted, ref } from 'vue'
@@ -31,25 +31,12 @@ const uploadExecs = ref<UploadExecution[]>([])
 const automationTasks = ref<AutomationTask[]>([])
 const automationActive = ref<AutomationActiveTask[]>([])
 
-const WEEK_CN = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
-
-/** 今天日期：「12 月 12 日 · 星期六」。 */
-const todayText = computed(() => {
-  const now = new Date()
-  return `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${WEEK_CN[now.getDay()]}`
-})
-
 const lastSchedule = computed(() => scheduleExecs.value[0] ?? null)
 const lastUpload = computed(() => uploadExecs.value[0] ?? null)
 
 const scheduleRunning = computed(() => running.scheduleCount)
 const uploadRunning = computed(() => running.uploadCount)
 const automationRunning = computed(() => automationActive.value.length)
-const totalRunning = computed(() => scheduleRunning.value + uploadRunning.value + automationRunning.value)
-
-const overview = computed(() =>
-  totalRunning.value > 0 ? `${totalRunning.value} 个任务正在执行` : '当前没有正在执行的链路'
-)
 
 /** 三张流水线卡的文案与状态。 */
 const scheduleCard = computed(() => ({
@@ -217,18 +204,6 @@ onMounted(() => {
 
 <template>
   <div class="page today-page">
-    <div class="today-head">
-      <span class="today-date">
-        <el-icon :size="14"><Sunny /></el-icon>
-        {{ todayText }}
-      </span>
-      <h1 class="today-title">今天</h1>
-      <p class="today-intro">
-        {{ overview }}
-        <span class="dim today-intro__hint">生成 → 上传 → 追更，一屏看清。</span>
-      </p>
-    </div>
-
     <div class="flow-grid">
       <FlowCard
         module-label="STRM 生成"
@@ -345,39 +320,6 @@ onMounted(() => {
 .today-page {
   max-width: none;
   padding: 20px 24px 28px;
-}
-
-.today-head {
-  flex: none;
-  margin-bottom: 18px;
-}
-
-.today-date {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--t4);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.today-title {
-  margin-top: 8px;
-  color: var(--t1);
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.today-intro {
-  margin-top: 7px;
-  color: var(--t3);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-.today-intro__hint {
-  margin-left: 8px;
 }
 
 .flow-grid {

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.beijing import BEIJING_TZ, beijing_now
@@ -1027,6 +1027,7 @@ async def history_summary(db: AsyncSession, server_id: Optional[int] = None) -> 
     tasks = list(result.scalars())
     task_ids = [t.id for t in tasks]
     last = await _last_executions(db, task_ids)
+    stats = await _execution_stats(db)
     items = [
         {
             "task_id": t.id,
@@ -1034,6 +1035,7 @@ async def history_summary(db: AsyncSession, server_id: Optional[int] = None) -> 
             "output_dir": t.output_dir,
             "process_path": t.process_path,
             "execution": execution_to_dict(last[t.id]) if t.id in last else None,
+            "stats": stats.get(t.id, _EMPTY_STATS),
         }
         for t in tasks
     ]
@@ -1056,9 +1058,46 @@ async def history_summary(db: AsyncSession, server_id: Optional[int] = None) -> 
                 "output_dir": last_dir_execution.output_dir or "",
                 "process_path": last_dir_execution.process_path or "",
                 "execution": execution_to_dict(last_dir_execution),
+                "stats": stats.get(0, _EMPTY_STATS),
             },
         )
     return items
+
+
+# 单个任务的执行统计：次数、累计视频（总数 / 成功）与失败次数
+_EMPTY_STATS = {
+    "total_executions": 0,
+    "successful_executions": 0,
+    "failed_executions": 0,
+    "total_videos": 0,
+    "total_video_success": 0,
+}
+
+
+async def _execution_stats(db: AsyncSession) -> dict[int, dict]:
+    """按任务聚合执行统计（task_id=0 的目录执行单独成组）。"""
+    rows = await db.execute(
+        select(
+            OpenListExecution.task_id,
+            func.count(OpenListExecution.id),
+            func.coalesce(func.sum(case((OpenListExecution.status == "success", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((OpenListExecution.status == "fail", 1), else_=0)), 0),
+            func.coalesce(func.sum(OpenListExecution.video_total_count), 0),
+            func.coalesce(func.sum(OpenListExecution.video_success_count), 0),
+        )
+        .where(OpenListExecution.is_deleted == False)  # noqa: E712
+        .group_by(OpenListExecution.task_id)
+    )
+    stats: dict[int, dict] = {}
+    for task_id, executions, successes, failures, videos, video_success in rows:
+        stats[int(task_id)] = {
+            "total_executions": int(executions or 0),
+            "successful_executions": int(successes or 0),
+            "failed_executions": int(failures or 0),
+            "total_videos": int(videos or 0),
+            "total_video_success": int(video_success or 0),
+        }
+    return stats
 
 
 _LOG_LINE_RE = re.compile(r"^\[([^\]]*)\] \[([A-Z]+)\] (.*)$", re.DOTALL)

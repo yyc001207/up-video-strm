@@ -111,6 +111,15 @@ html.dark :focus-visible {
   outline-color: rgba(123, 163, 255, 0.7);
 }
 
+// Element Plus 表单控件自带焦点样式（输入框 / 下拉的蓝色描边与光晕），
+// 不再叠加全局 focus-visible 轮廓，避免深色下出现「外层边框 + 内层小框」的双层蓝框。
+.el-input :focus-visible,
+.el-select :focus-visible,
+.el-textarea :focus-visible,
+.el-input-number :focus-visible {
+  outline: none;
+}
+
 // ---- 排版工具类 ----
 .mono {
   font-family: var(--mono);

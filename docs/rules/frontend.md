@@ -105,7 +105,7 @@ frontend/
 - 通用原语（`styles/ui.scss`，全局类名，供页面直接使用）：`.btn(--primary/--danger/--ghost/--text/--sm/--icon)`、`.panel(-head/-title/-sub/-body/-foot)`、`.pill--*`、`.dot--*`、`.chip(--mono/--accent/--ghost/--sm)`、`.code-chip`、`.field / .input / .search`、`.switch / .sw / .cb / .segmented`、`.qt / .qt-search / .qt-toolbar / .qt-pager`、`.tbl / .tbl-head / .trow`、`.bar`、`.empty`。三个模块共用的骨架也已下沉：开始执行 `.page--exec / .exec-grid / .exec-panel / .pick-row / .sel-row / .run-row`，运行详情 `.rt-page / .rt-toolbar / .rt-stats / .rt-side / .rt-figures / .conn / .rt-queue / .q-chip / .log-shell / .log-toolbar / .log-body`，运行记录抽屉 `.exec-detail / .detail-hero / .stat-grid / .kv-list / .detail-term / .drawer-footer`，列表单元格 `.cell-main / .cell-path / .cell-status / .sub-meta / .num-cell / .row-actions--always`。页面只写自己的专有布局，不再各自定义按钮、卡片、状态胶囊。
 - 颜色一律使用规范令牌（Element Plus 组件在 `styles/element-reset.scss` 中把 `--el-*` 映射到同一套令牌）；圆角 6 / 8 / 10 / 14 / 16 / 20；字号 12 / 12.5 / 13 / 13.5 / 14 / 15 / 17 / 22 / 24 / 26；侧栏 232（折叠 64）、顶栏 56。
 - 表格统一：表头 44px（12.5px、`--surface-2` 底）、行高 54px、左/右内边距 20px、计数列右对齐 `tabular-nums`、`0/0` 显示为 `—`、末列可 `fixed="right"`。
-- 交互细节：`:focus-visible` 焦点环（深色提亮）；尊重 `prefers-reduced-motion`；删除类确认统一走 `useConfirmAction`，文案写明对象、数量与不可恢复。
+- 交互细节：`:focus-visible` 焦点环（深色提亮），但 Element Plus 表单控件（`.el-input / .el-select / .el-textarea / .el-input-number`）内部禁用全局 outline，避免聚焦时出现「外层边框 + 内层小框」的双层蓝框（深色模式尤其明显）；尊重 `prefers-reduced-motion`；删除类确认统一走 `useConfirmAction`，文案写明对象、数量与不可恢复。
 - 设计依据：[docs/prototype/linear-ui-refactor.html](../prototype/linear-ui-refactor.html)（同目录旧方案 v4.19.0-ui-next-plan.md 已被本次重构取代）。
 
 ## 复用判据

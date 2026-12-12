@@ -9,7 +9,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, FolderOpened, List, Refresh, RefreshRight, Tickets, VideoPlay, View } from '@element-plus/icons-vue'
+import { ArrowLeft, Document, FolderOpened, Refresh, RefreshRight, Tickets, VideoPlay, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { openlistApi } from '@/api/openlist'
@@ -416,7 +416,7 @@ onMounted(async () => {
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
           <button class="btn btn--text" type="button" @click.stop="openDetail(row)">
-            <el-icon :size="13"><List /></el-icon>
+            <el-icon :size="13"><Document /></el-icon>
             查看记录
           </button>
         </div>

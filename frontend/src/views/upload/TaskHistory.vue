@@ -9,7 +9,7 @@
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, FolderOpened, List, Refresh, RefreshRight, Search, Tickets, VideoPlay, View } from '@element-plus/icons-vue'
+import { ArrowLeft, Document, FolderOpened, Refresh, RefreshRight, Search, Tickets, VideoPlay, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
@@ -455,7 +455,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
           <button class="btn btn--text" type="button" @click.stop="openDetail(row)">
-            <el-icon :size="13"><List /></el-icon>
+            <el-icon :size="13"><Document /></el-icon>
             查看记录
           </button>
         </div>

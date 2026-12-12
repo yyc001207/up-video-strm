@@ -415,9 +415,11 @@ svg { display: block; }
 .page--narrow { max-width: 1180px; }
 .today-page,
 .renamer-page,
+.config-page,
 .page--exec { max-width: none; }
 .today-page { padding: 20px 24px 28px; }
 .renamer-page { padding: 20px 24px 28px; }
+.config-page { padding: 20px 24px 28px; }
 .page--exec { padding: 20px 24px 16px; }
 
 /* ============================================================
@@ -1334,7 +1336,7 @@ select.input option { color: var(--t1); background: var(--surface); }
 .ren-tbl .cell:nth-child(4) .dim { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 1280px) {
-  .today-page, .renamer-page, .page--exec { padding: 18px 18px 24px; }
+  .today-page, .renamer-page, .config-page, .page--exec { padding: 18px 18px 24px; }
   .flow-grid { grid-template-columns: 1fr; }
   .today-grid { grid-template-columns: 1fr; }
   .settings-rows { padding: 0 16px 4px; }
@@ -1669,7 +1671,8 @@ select.input option { color: var(--t1); background: var(--surface); }
 /* ============================================================
    连接与格式
    ============================================================ */
-.cfg-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
+.cfg-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); gap: 16px; align-items: stretch; }
+.cfg-grid > .panel { height: 100%; }
 .cfg-gen { grid-column: 1 / -1; }
 .server-head-status { display: inline-flex; align-items: center; gap: 8px; }
 .server-url { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -4500,7 +4503,7 @@ function renderConfig() {
     ['OpenList 远程前缀', cfg.openlist_remote_prefix || '—', '追更比对时拼接']
   ];
 
-  return '<div class="page page--narrow">' +
+  return '<div class="page config-page">' +
     '<div class="page-head"><div><h1 class="page-title">连接与格式</h1>' +
       '<p class="page-desc">单台 OpenList / AList 服务器与生成参数；服务器连通性每 60 秒自动探测，状态变化会同步到侧栏与顶栏。</p></div>' +
       '<div class="page-actions">' +

@@ -451,24 +451,6 @@ onMounted(async () => {
 
 <template>
   <div class="page page--list task-manage">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">
-          任务
-          <span class="count-badge">{{ rawList.length }}</span>
-        </h1>
-        <p class="page-desc">
-          维护云端处理路径与本地输出目录。任务自动绑定唯一服务器，限流留空时沿用「连接与格式 · 生成设置」。
-        </p>
-      </div>
-      <div class="page-actions">
-        <button class="btn btn--primary" type="button" @click="openQuickAdd">
-          <el-icon :size="16"><FolderAdd /></el-icon>
-          快速添加
-        </button>
-      </div>
-    </div>
-
     <QueryTable
       ref="tableRef"
       :columns="columns"
@@ -505,6 +487,10 @@ onMounted(async () => {
             </button>
             <span class="toolbar-divider" />
           </template>
+          <button class="btn btn--sm btn--primary" type="button" @click="openQuickAdd">
+            <el-icon :size="14"><FolderAdd /></el-icon>
+            快速添加
+          </button>
           <button
             class="btn btn--icon btn--sm btn--ghost"
             type="button"

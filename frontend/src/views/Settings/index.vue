@@ -113,19 +113,6 @@ onMounted(load)
 
 <template>
   <div class="page settings-page" v-loading="loading">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">设置</h1>
-        <p class="page-desc">桌面外壳、数据目录与版本信息。桌面能力仅在 Windows 安装版中可用。</p>
-      </div>
-      <div class="page-actions">
-        <button class="btn btn--sm btn--ghost" type="button" @click="load">
-          <el-icon :size="14"><Refresh /></el-icon>
-          刷新
-        </button>
-      </div>
-    </div>
-
     <div v-if="info && !info.is_desktop" class="settings-tip">
       <el-icon :size="15"><InfoFilled /></el-icon>
       <div><b>当前为网页版（源码运行）</b>：开机自启、托盘等桌面能力不可用，下方开关为只读展示。</div>
@@ -134,8 +121,13 @@ onMounted(load)
     <!-- 常规 -->
     <section class="panel settings-card">
       <div class="panel-head">
-        <div class="panel-title">常规</div>
-        <span class="panel-sub">写入本机后立即生效，托盘偏好重启后生效</span>
+        <div class="panel-title">
+          常规
+          <span class="panel-sub">写入本机后立即生效，托盘偏好重启后生效</span>
+        </div>
+        <button class="btn btn--icon btn--sm btn--ghost" type="button" title="刷新设置" :disabled="loading" @click="load">
+          <el-icon :size="15"><Refresh /></el-icon>
+        </button>
       </div>
       <div v-if="info" class="settings-rows">
         <div class="set-row">

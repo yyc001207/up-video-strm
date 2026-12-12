@@ -527,21 +527,6 @@ function tagChipClass(type: '' | 'success' | 'warning' | 'danger' | 'info'): str
 
 <template>
   <div class="page renamer-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">批量改名</h1>
-        <p class="page-desc">
-          扫描本机目录，按剧集 / 季解析集数并批量重命名。先预览目标名，确认后再执行；扫描只读，执行前可逐行修改。
-        </p>
-      </div>
-      <div class="page-actions">
-        <button class="btn btn--sm" type="button" @click="openLogs">
-          <el-icon :size="14"><View /></el-icon>
-          操作日志
-        </button>
-      </div>
-    </div>
-
     <!-- 选择文件夹 -->
     <section class="panel">
       <div class="panel-head">
@@ -549,6 +534,10 @@ function tagChipClass(type: '' | 'success' | 'warning' | 'danger' | 'info'): str
           选择文件夹
           <span class="panel-sub">支持一级结构（剧集内直接放视频）与二级结构（剧集 + 季文件夹）</span>
         </div>
+        <button class="btn btn--sm" type="button" @click="openLogs">
+          <el-icon :size="14"><View /></el-icon>
+          操作日志
+        </button>
       </div>
       <div class="ren-path-row">
         <div class="ren-path-input">

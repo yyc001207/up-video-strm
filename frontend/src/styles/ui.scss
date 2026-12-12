@@ -3,48 +3,8 @@
 // 类名刻意保持简短（btn / panel / pill / tbl / qt …），与 Element Plus 的 el-* 命名不重叠。
 
 // ============================================================
-// 页头
+// 页头已下线：标题与简介统一由顶栏面包屑承载，页面不再渲染 page-head
 // ============================================================
-.page-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 18px;
-}
-
-.page-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--t1);
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.page-desc {
-  max-width: 760px;
-  margin-top: 5px;
-  color: var(--t2);
-  font-size: 13px;
-}
-
-.page-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 10px;
-  padding-top: 4px;
-}
-
-.count-badge {
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: var(--surface-3);
-  color: var(--t3);
-  font: 12px/1 var(--mono);
-}
 
 .inline-link {
   color: var(--brand);

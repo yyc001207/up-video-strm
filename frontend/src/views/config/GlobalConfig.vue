@@ -248,21 +248,6 @@ defineExpose({ reload: load })
 
 <template>
   <div class="page config-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">连接与格式</h1>
-        <p class="page-desc">
-          服务器连接、视频与字幕格式、生成设置。服务器全局唯一，任务保存时自动绑定；格式与生成设置对全部任务生效。
-        </p>
-      </div>
-      <div class="page-actions">
-        <button class="btn btn--sm btn--ghost" type="button" :disabled="loading" @click="load">
-          <el-icon :size="14"><Refresh /></el-icon>
-          刷新
-        </button>
-      </div>
-    </div>
-
     <div class="cfg-grid">
       <!-- 服务器 -->
       <section v-loading="loading" class="panel">
@@ -274,19 +259,30 @@ defineExpose({ reload: load })
               <span class="panel-sub">{{ serverStatusText }}</span>
             </span>
           </div>
-          <div v-if="server" class="head-actions">
-            <button class="btn btn--sm" type="button" :disabled="refreshingCache" @click="handleRefreshCache(server)">
-              <el-icon :size="14"><Refresh /></el-icon>
-              刷新缓存
+          <div class="head-actions">
+            <button
+              class="btn btn--icon btn--sm btn--ghost"
+              type="button"
+              title="重新读取配置"
+              :disabled="loading"
+              @click="load"
+            >
+              <el-icon :size="15"><Refresh /></el-icon>
             </button>
-            <button class="btn btn--sm" type="button" @click="openEditServer(server)">
-              <el-icon :size="14"><Edit /></el-icon>
-              编辑
-            </button>
-            <button class="btn btn--sm btn--danger" type="button" @click="handleDeleteServer(server)">
-              <el-icon :size="14"><Delete /></el-icon>
-              删除
-            </button>
+            <template v-if="server">
+              <button class="btn btn--sm" type="button" :disabled="refreshingCache" @click="handleRefreshCache(server)">
+                <el-icon :size="14"><Refresh /></el-icon>
+                刷新缓存
+              </button>
+              <button class="btn btn--sm" type="button" @click="openEditServer(server)">
+                <el-icon :size="14"><Edit /></el-icon>
+                编辑
+              </button>
+              <button class="btn btn--sm btn--danger" type="button" @click="handleDeleteServer(server)">
+                <el-icon :size="14"><Delete /></el-icon>
+                删除
+              </button>
+            </template>
           </div>
         </div>
 

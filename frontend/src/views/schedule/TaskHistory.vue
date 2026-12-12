@@ -257,21 +257,6 @@ onMounted(async () => {
 <template>
   <!-- 一级：任务概览 -->
   <div v-if="!viewingDetail" class="page page--list history-page">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">运行记录</h1>
-        <p class="page-desc">
-          先按任务汇总查看整体情况；进入某个任务后，可回看它的全部执行记录、错误码与完整日志。
-        </p>
-      </div>
-      <div class="page-actions">
-        <button class="btn" type="button" @click="goExecution">
-          <el-icon :size="16"><VideoPlay /></el-icon>
-          开始执行
-        </button>
-      </div>
-    </div>
-
     <QueryTable
       ref="listRef"
       :columns="listColumns"
@@ -300,6 +285,10 @@ onMounted(async () => {
             异常 <b class="is-danger">{{ overview.abnormal }}</b>
           </span>
           <span class="toolbar-divider" />
+          <button class="btn btn--sm" type="button" @click="goExecution">
+            <el-icon :size="14"><VideoPlay /></el-icon>
+            开始执行
+          </button>
           <button
             class="btn btn--icon btn--sm btn--ghost"
             type="button"
@@ -375,29 +364,6 @@ onMounted(async () => {
 
   <!-- 二级：某任务的执行记录 -->
   <div v-else class="page page--list history-page">
-    <div class="page-head">
-      <div>
-        <button class="btn btn--sm btn--ghost hist-back" type="button" @click="backToList">
-          <el-icon :size="14"><ArrowLeft /></el-icon>
-          全部任务
-        </button>
-        <h1 class="page-title hist-title">{{ detailTaskName }}</h1>
-        <p class="page-desc">
-          <span class="mono">{{ detailProcessPath || '—' }}</span>
-          · 共 {{ detailStats?.total_executions ?? detailTotal }} 条执行记录
-        </p>
-      </div>
-      <div class="page-actions">
-        <button class="btn btn--sm" type="button" @click="goExecution">
-          <el-icon :size="14"><VideoPlay /></el-icon>
-          开始执行
-        </button>
-        <button class="btn btn--sm btn--ghost" type="button" @click="router.push('/schedule/realtime')">
-          运行详情
-        </button>
-      </div>
-    </div>
-
     <QueryTable
       ref="detailRef"
       :columns="detailColumns"
@@ -412,10 +378,17 @@ onMounted(async () => {
       :query="queryDetail"
     >
       <template #toolbar>
-        <div class="qt-title">
-          执行记录
+        <div class="qt-title hist-title">
+          <button class="btn btn--sm btn--ghost hist-back" type="button" @click="backToList">
+            <el-icon :size="14"><ArrowLeft /></el-icon>
+            全部任务
+          </button>
+          <span>执行记录</span>
           <span class="qt-count">{{ detailTotal }}</span>
-          <span class="panel-sub qt-title-sub">{{ detailTaskName }} · 按开始时间倒序</span>
+          <span class="panel-sub qt-title-sub hist-sub">
+            {{ detailTaskName }} · {{ detailProcessPath || '—' }} · 共
+            {{ detailStats?.total_executions ?? detailTotal }} 条
+          </span>
         </div>
         <div class="qt-tools">
           <span class="chip chip--sm">
@@ -426,6 +399,13 @@ onMounted(async () => {
           </span>
           <span class="chip chip--sm">累计视频 <b>{{ detailStats?.total_video_success ?? 0 }}</b></span>
           <span class="toolbar-divider" />
+          <button class="btn btn--sm" type="button" @click="goExecution">
+            <el-icon :size="14"><VideoPlay /></el-icon>
+            开始执行
+          </button>
+          <button class="btn btn--sm btn--ghost" type="button" @click="router.push('/schedule/realtime')">
+            运行详情
+          </button>
           <button
             class="btn btn--icon btn--sm btn--ghost"
             type="button"
@@ -606,9 +586,20 @@ onMounted(async () => {
   gap: 0;
 }
 
+.hist-title {
+  flex: 1;
+  min-width: 0;
+}
+
 .hist-back {
-  margin-bottom: 10px;
+  flex: none;
   margin-left: -8px;
+}
+
+.hist-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .qt-title-sub {

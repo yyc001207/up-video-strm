@@ -305,24 +305,6 @@ onUnmounted(() => {
 
 <template>
   <div class="page page--exec">
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">
-          开始执行
-          <span class="count-badge">{{ store.tasks.length }} 个任务</span>
-        </h1>
-        <p class="page-desc">
-          批量启动 STRM 生成：先建执行记录并跳转运行详情，日志连接成功后才真正开始，确保本次日志完整。
-        </p>
-      </div>
-      <div class="page-actions">
-        <button class="btn btn--sm" type="button" @click="router.push(ROUTE_HISTORY)">
-          <el-icon :size="14"><List /></el-icon>
-          运行记录
-        </button>
-      </div>
-    </div>
-
     <div class="exec-grid">
       <!-- 左栏：选择任务 -->
       <section v-loading="loading" class="panel exec-panel">
@@ -331,7 +313,13 @@ onUnmounted(() => {
             选择任务
             <span class="panel-sub">执行中的任务不可重复选择</span>
           </div>
-          <span class="mono dim">已选 {{ selectedTaskIds.length }}</span>
+          <div class="panel-head-side">
+            <span class="mono dim">已选 {{ selectedTaskIds.length }}</span>
+            <button class="btn btn--sm btn--ghost" type="button" @click="router.push(ROUTE_HISTORY)">
+              <el-icon :size="14"><List /></el-icon>
+              运行记录
+            </button>
+          </div>
         </div>
 
         <div class="panel-body">
@@ -575,11 +563,6 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-.page--exec .page-head {
-  flex: none;
-  margin-bottom: 14px;
-}
-
 .exec-grid {
   display: grid;
   flex: 1;
@@ -587,6 +570,13 @@ onUnmounted(() => {
   gap: 16px;
   align-items: stretch;
   min-height: 0;
+}
+
+.panel-head-side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
 }
 
 .exec-panel {

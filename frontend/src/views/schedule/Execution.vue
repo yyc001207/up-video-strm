@@ -10,8 +10,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Check, Close, InfoFilled, List, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Check, Close, InfoFilled, List, Refresh, VideoPlay } from '@element-plus/icons-vue'
 
+import SearchInput from '@/components/SearchInput.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { usePolling } from '@/composables/usePolling'
@@ -335,9 +336,8 @@ onUnmounted(() => {
 
         <div class="panel-body">
           <template v-if="store.server">
-            <div class="pick-search search">
-              <el-icon :size="16"><Search /></el-icon>
-              <input v-model="keyword" class="input" placeholder="搜索任务名称 / 路径" />
+            <div class="pick-search">
+              <SearchInput v-model="keyword" placeholder="搜索任务名称 / 路径" />
             </div>
 
             <div v-if="store.tasks.length === 0" class="pick-empty">
@@ -583,7 +583,7 @@ onUnmounted(() => {
 .exec-grid {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(300px, 1.08fr) 300px minmax(280px, 0.92fr);
+  grid-template-columns: minmax(0, 3fr) minmax(240px, 1fr) minmax(240px, 1fr);
   gap: 16px;
   align-items: stretch;
   min-height: 0;
@@ -943,7 +943,7 @@ onUnmounted(() => {
   }
 
   .exec-grid {
-    grid-template-columns: minmax(260px, 1fr) 290px;
+    grid-template-columns: minmax(260px, 3fr) minmax(240px, 1fr);
     height: auto;
   }
 

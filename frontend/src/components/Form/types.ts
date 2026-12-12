@@ -8,6 +8,7 @@
 /** 配置式表单支持的字段类型 */
 export type FormFieldType =
   | 'input'
+  | 'search'
   | 'textarea'
   | 'number'
   | 'switch'

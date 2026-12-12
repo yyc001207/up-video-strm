@@ -123,12 +123,28 @@ export interface OpenListLog {
   created_time: string | null
 }
 
+/** 单个任务的执行统计（后端聚合，供运行记录一级列表使用）。 */
+export interface HistorySummaryStats {
+  /** 执行总次数 */
+  total_executions: number
+  /** 成功次数 */
+  successful_executions: number
+  /** 失败次数 */
+  failed_executions: number
+  /** 累计视频总数 */
+  total_videos: number
+  /** 累计成功视频数 */
+  total_video_success: number
+}
+
 export interface HistorySummaryItem {
   task_id: number
   task_name: string
   output_dir: string
   process_path: string
   execution: OpenListExecution | null
+  /** 执行统计，旧接口未返回时按 0 处理 */
+  stats?: HistorySummaryStats
 }
 
 /** WebSocket 实时帧（按 type 分派）。 */

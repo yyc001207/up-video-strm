@@ -398,10 +398,11 @@ defineExpose({ reload: load })
       <GenerationSettings />
     </div>
 
-    <el-dialog
+    <!-- 服务器编辑：与原型一致改为右侧抽屉 -->
+    <el-drawer
       v-model="serverDialogVisible"
       :title="editingServerId != null ? '编辑服务器' : '新增服务器'"
-      width="520px"
+      size="520px"
       destroy-on-close
     >
       <el-form label-width="100px">
@@ -447,7 +448,7 @@ defineExpose({ reload: load })
           </div>
         </div>
       </template>
-    </el-dialog>
+    </el-drawer>
 
     <el-drawer v-model="formatDrawerVisible" title="编辑视频与字幕格式" size="460px" destroy-on-close>
       <el-form label-width="96px">

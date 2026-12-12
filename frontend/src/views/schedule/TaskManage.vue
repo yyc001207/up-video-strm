@@ -6,8 +6,9 @@
  * 筛选与排序在客户端完成（单模块数据量小），任务编辑与父级目录新增复用 FormDrawer。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, Edit, FolderAdd, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Delete, Edit, FolderAdd, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
 
 import { openlistApi } from '@/api/openlist'
 import { openFormDrawer } from '@/components/FormDrawer/FormDrawer.element'
@@ -30,6 +31,7 @@ import type {
 import type { OpenListExecution, OpenListTask } from '@/types/openlist'
 
 const store = useOpenlistStore()
+const router = useRouter()
 const { confirmDanger } = useConfirmAction()
 
 const tableRef = ref<QueryTableExpose | null>(null)
@@ -46,12 +48,12 @@ const columns: QueryTableColumn[] = [
   { key: 'output', title: '输出目录', minWidth: 200, ellipsis: true },
   { key: 'throttle', title: '限流', width: 190 },
   { key: 'last', title: '最近执行', width: 210 },
-  { key: 'actions', title: '操作', width: 132, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 156, align: 'right', fixed: 'right' }
 ]
 
 /** 查询字段：任务名称 / 执行状态 / 排序（与原型查询区一致）。 */
 const searchFields: SearchField[] = [
-  { name: 'keyword', label: '任务名称', type: 'input', placeholder: '搜索任务名称或路径' },
+  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称或路径' },
   {
     name: 'status',
     label: '执行状态',
@@ -208,6 +210,51 @@ function buildPayload(values: FormValues) {
     ...(typeof pauseCount === 'number' ? { pause_count: pauseCount } : {}),
     ...(pauseTime ? { pause_time: pauseTime } : {})
   }
+}
+
+// ---------- 执行 ----------
+
+const launching = ref(false)
+
+/**
+ * 立即执行：为任务各建一条执行记录，再跳转运行详情页由日志连接成功后启动。
+ * 与「开始执行」页保持同一时序，避免漏日志。
+ */
+async function runTasks(tasks: OpenListTask[]): Promise<void> {
+  const runnable = tasks.filter(task => !runningTaskIds.value.has(task.id))
+  const skipped = tasks.length - runnable.length
+  if (runnable.length === 0) {
+    ElMessage.warning('所选任务均处于执行中，请等待当前执行结束')
+    return
+  }
+  if (skipped > 0) ElMessage.info(`已跳过 ${skipped} 个正在执行的任务`)
+  if (launching.value) return
+  launching.value = true
+  try {
+    const executions = await store.batchCreateExecution(
+      runnable.map(task => ({ task_id: task.id, is_incremental: true, is_force: false, strm_only: false }))
+    )
+    if (executions.length === 0) {
+      ElMessage.warning('未创建任何执行记录，请重试')
+      return
+    }
+    const nameMap = new Map<number, string>(store.tasks.map(task => [task.id, task.name]))
+    const items = executions.map(execution => ({
+      executionId: execution.id,
+      taskId: execution.task_id,
+      taskName: nameMap.get(execution.task_id) ?? execution.task_name ?? `任务 #${execution.task_id}`,
+      launch: true
+    }))
+    await router.push({ path: '/schedule/realtime', query: { execs: JSON.stringify(items) } })
+  } finally {
+    launching.value = false
+  }
+}
+
+/** 批量执行已选任务。 */
+async function handleBatchRun(): Promise<void> {
+  const picked = rawList.value.filter(task => selectedIds.value.includes(task.id))
+  await runTasks(picked)
 }
 
 // ---------- 删除 ----------
@@ -448,6 +495,10 @@ onMounted(async () => {
           <template v-if="selectedIds.length > 0">
             <span class="qt-selected">已选 <b>{{ selectedIds.length }}</b> 项</span>
             <span class="toolbar-divider" />
+            <button class="btn btn--sm" type="button" :disabled="launching" @click="handleBatchRun">
+              <el-icon :size="14"><VideoPlay /></el-icon>
+              批量执行
+            </button>
             <button class="btn btn--sm btn--danger" type="button" @click="handleBatchDelete">
               <el-icon :size="14"><Delete /></el-icon>
               删除
@@ -501,6 +552,15 @@ onMounted(async () => {
 
       <template #cell-actions="{ row }">
         <div class="row-actions">
+          <button
+            class="btn btn--icon btn--sm"
+            type="button"
+            :title="runningTaskIds.has(row.id) ? '任务正在执行' : '立即执行'"
+            :disabled="runningTaskIds.has(row.id) || launching"
+            @click.stop="runTasks([row])"
+          >
+            <el-icon :size="15"><VideoPlay /></el-icon>
+          </button>
           <button class="btn btn--icon btn--sm" type="button" title="编辑任务" @click.stop="openEdit(row)">
             <el-icon :size="15"><Edit /></el-icon>
           </button>

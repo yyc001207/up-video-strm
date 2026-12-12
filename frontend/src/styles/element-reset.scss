@@ -268,12 +268,28 @@
 }
 
 // 表单：标签 13px / t2，行距 18px，错误提示 12px
+// 标签用 flex 居中，保证与 38px 控件基线对齐；label-position=top 时退回块级排版
 .el-form-item__label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding-right: 12px;
   color: var(--t2);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.6;
-  padding-right: 12px;
+}
+
+.el-form-item.is-label-top .el-form-item__label,
+.el-form--label-top .el-form-item__label {
+  display: block;
+  min-height: 0;
+  padding-right: 0;
+  padding-bottom: 6px;
+}
+
+.el-form-item__content {
+  align-items: center;
 }
 
 .el-form-item {
@@ -593,7 +609,10 @@
 
 .el-checkbox__inner::after {
   left: 5px;
-  top: 1px;
+  top: 2px;
+  width: 3px;
+  height: 7px;
+  border-width: 1px;
 }
 
 .el-checkbox__input.is-checked .el-checkbox__inner,

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { Document, Film, FolderOpened, Refresh, Search, View } from '@element-plus/icons-vue'
+import { Document, Film, FolderOpened, Refresh, View } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { renamerApi } from '@/api/renamer'
+import SearchInput from '@/components/SearchInput.vue'
 import { useLogDir } from '@/composables/useLogDir'
 import type {
   RenameConflictMode,
@@ -550,13 +551,11 @@ function tagChipClass(type: '' | 'success' | 'warning' | 'danger' | 'info'): str
         </div>
       </div>
       <div class="ren-path-row">
-        <div class="search">
-          <el-icon :size="16"><Search /></el-icon>
-          <input
+        <div class="ren-path-input">
+          <SearchInput
             v-model="rootPath"
-            class="input"
             placeholder="输入本机文件夹完整路径，例如 D:/Media/某剧"
-            @keyup.enter="runScan"
+            @search="runScan"
           />
         </div>
         <button class="btn btn--sm" type="button" @click="pickFolder">
@@ -926,7 +925,7 @@ function tagChipClass(type: '' | 'success' | 'warning' | 'danger' | 'info'): str
   padding: 14px 20px 16px;
 }
 
-.ren-path-row .search {
+.ren-path-input {
   flex: 1;
   min-width: 0;
 }

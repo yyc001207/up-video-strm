@@ -13,10 +13,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, FolderOpened, Refresh, Search } from '@element-plus/icons-vue'
+import { Delete, FolderOpened, Refresh } from '@element-plus/icons-vue'
 
 import { desktopApi } from '@/api/desktop'
 import LogViewer from '@/components/LogViewer.vue'
+import SearchInput from '@/components/SearchInput.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { connectWs, disconnectWs, type WsState } from '@/utils/ws'
 import { beijingMillis } from '@/utils/date'
@@ -725,9 +726,8 @@ onBeforeUnmount(() => {
           <option value="warn">警告</option>
           <option value="error">错误</option>
         </select>
-        <div class="search log-search">
-          <el-icon :size="14"><Search /></el-icon>
-          <input v-model="keyword" class="input" placeholder="筛选关键字" />
+        <div class="log-search">
+          <SearchInput v-model="keyword" size="small" placeholder="筛选关键字" />
         </div>
         <div class="right">
           <button
@@ -1048,17 +1048,8 @@ onBeforeUnmount(() => {
   width: 200px;
 }
 
-.log-search .input {
-  height: 32px;
-  padding-left: 30px;
+.log-search :deep(.el-input__inner) {
   font-size: 13px;
-}
-
-.log-search > .el-icon {
-  position: absolute;
-  left: 10px;
-  color: var(--t4);
-  pointer-events: none;
 }
 
 

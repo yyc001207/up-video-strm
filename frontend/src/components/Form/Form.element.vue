@@ -32,6 +32,7 @@ import {
 } from 'element-plus'
 import type { FormInstance, FormItemRule } from 'element-plus'
 import { computed, reactive, ref, watch } from 'vue'
+import SearchInput from '../SearchInput.vue'
 import type {
   FormField,
   FormFieldOption,
@@ -141,6 +142,7 @@ function isFieldDisabled(field: FormField): boolean {
  */
 function defaultMessage(field: FormField): string {
   const textLike = field.type === 'input'
+    || field.type === 'search'
     || field.type === 'textarea'
     || field.type === 'number'
     || field.type === 'autocomplete'
@@ -166,6 +168,7 @@ function placeholder(field: FormField): string {
  */
 function ruleTrigger(field: FormField): 'blur' | 'change' {
   const textLike = field.type === 'input'
+    || field.type === 'search'
     || field.type === 'textarea'
     || field.type === 'number'
     || field.type === 'autocomplete'
@@ -559,8 +562,16 @@ defineExpose({ validate, reset, clearValidate })
             :disabled="isFieldDisabled(field)"
             :set-value="createValueSetter(field)"
           >
+            <SearchInput
+              v-if="field.type === 'search'"
+              :model-value="stringValue(field) ?? ''"
+              :placeholder="placeholder(field)"
+              :disabled="isFieldDisabled(field)"
+              @update:model-value="setFieldValue(field, $event)"
+              @search="handleSubmit"
+            />
             <ElInput
-              v-if="field.type === 'input'"
+              v-else-if="field.type === 'input'"
               :model-value="stringValue(field)"
               :placeholder="placeholder(field)"
               :disabled="isFieldDisabled(field)"

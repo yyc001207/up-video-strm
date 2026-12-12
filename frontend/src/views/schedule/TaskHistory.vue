@@ -2,12 +2,14 @@
 /**
  * STRM 生成 · 运行记录（/schedule/history）。
  *
- * 两级结构（对齐设计原型「运行记录」）：
- *   一级 = 按任务聚合的最近一次执行（QueryTable，客户端筛选与分页）；
- *   二级 = 该任务的全部执行记录（QueryTable，服务端分页），行内可回放日志、打开日志文件夹。
+ * 两级结构对齐设计原型：
+ *   一级「任务概览」：按任务汇总执行次数、最近执行、累计视频与失败数；
+ *   二级「执行记录」：某任务的全部执行（服务端分页），点行打开「执行记录」抽屉——
+ *   抽屉内为任务摘要、三项统计、进度、键值信息与完整日志，可跳转运行详情。
  */
 import { computed, onMounted, ref } from 'vue'
-import { ArrowLeft, FolderOpened, Refresh, View } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
+import { ArrowLeft, FolderOpened, Refresh, VideoPlay } from '@element-plus/icons-vue'
 
 import { openlistApi } from '@/api/openlist'
 import EmptyState from '@/components/EmptyState.vue'
@@ -24,53 +26,59 @@ import type {
   QueryTableResult,
   SearchField
 } from '@/components/QueryTable/types'
-import { beijingMillis, formatDateTime, toBeijingDayRange } from '@/utils/date'
-import { countText, durationText, triggerText } from '@/utils/format'
+import { formatDateTime, formatRelativeTime } from '@/utils/date'
+import { durationText, triggerText } from '@/utils/format'
+import { joinOutputRoot } from '@/utils/openlistPath'
 
+const router = useRouter()
 const store = useOpenlistStore()
 const { open: openLogDir } = useLogDir('openlist')
 
-// ---------- 一级：按任务汇总 ----------
+// ---------------------------------------------------------------- 一级：任务概览
 
 const summaryList = ref<HistorySummaryItem[]>([])
 const dataReady = ref(false)
 const listRef = ref<QueryTableExpose | null>(null)
 const filteredTotal = ref(0)
 const hasFilter = ref(false)
+const refreshing = ref(false)
+
+/** 概览派生指标：任务数、有记录数、最近异常数。 */
+const overview = computed(() => {
+  const rows = summaryList.value
+  const withRecord = rows.filter(item => (item.stats?.total_executions ?? 0) > 0).length
+  const abnormal = rows.filter(item => {
+    const status = item.execution?.status
+    return status === 'fail' || status === 'cancelled'
+  }).length
+  return { total: rows.length, withRecord, abnormal }
+})
 
 const listColumns: QueryTableColumn[] = [
-  { key: 'task', title: '任务', minWidth: 260 },
-  { key: 'status', title: '最近状态', width: 140 },
-  { key: 'videos', title: '视频', width: 96, align: 'right' },
-  { key: 'subtitles', title: '字幕', width: 96, align: 'right' },
-  { key: 'duration', title: '耗时', width: 110 },
-  { key: 'time', title: '执行时间', width: 172 },
-  { key: 'actions', title: '操作', width: 96, align: 'right', fixed: 'right' }
+  { key: 'task', title: '任务', minWidth: 240 },
+  { key: 'count', title: '执行次数', width: 170 },
+  { key: 'last', title: '最近执行', width: 170 },
+  { key: 'videos', title: '累计视频', width: 110, align: 'right' },
+  { key: 'fail', title: '失败', width: 90, align: 'right' },
+  { key: 'actions', title: '操作', width: 124, align: 'right', fixed: 'right' }
 ]
 
 const listFields: SearchField[] = [
-  { name: 'keyword', label: '任务名称', type: 'input', placeholder: '搜索任务名称' },
-  { name: 'status', label: '执行状态', type: 'select', placeholder: '全部状态', options: STATUS_FIELD_OPTIONS() },
-  { name: 'range', label: '时间范围', type: 'dateRange' }
+  { name: 'keyword', label: '任务', type: 'search', placeholder: '任务名称 / 处理路径' },
+  {
+    name: 'status',
+    label: '最近状态',
+    type: 'select',
+    placeholder: '全部状态',
+    options: [
+      { label: '全部状态', value: 'all' },
+      { label: '执行中', value: 'running' },
+      { label: '成功', value: 'success' },
+      { label: '异常', value: 'fail' },
+      { label: '未运行', value: 'none' }
+    ]
+  }
 ]
-
-/** 状态筛选项（含「未执行」哨兵）。 */
-function STATUS_FIELD_OPTIONS() {
-  return [
-    { label: '全部状态', value: '' },
-    { label: '成功', value: 'success' },
-    { label: '失败', value: 'fail' },
-    { label: '已取消', value: 'cancelled' },
-    { label: '未执行', value: 'unexecuted' }
-  ]
-}
-
-/** 该任务最近一次执行的时间戳：优先完成时间，其次开始/创建时间。 */
-function executionMillis(item: HistorySummaryItem): number | null {
-  const exec = item.execution
-  if (!exec) return null
-  return beijingMillis(exec.finished_time ?? exec.started_time ?? exec.created_time)
-}
 
 async function loadSummary(): Promise<void> {
   const res = await openlistApi.historySummary()
@@ -78,28 +86,23 @@ async function loadSummary(): Promise<void> {
   dataReady.value = true
 }
 
-/** 一级数据源：关键字 / 状态 / 时间范围筛选后切片。 */
+/** 一级数据源：按任务名称 / 处理路径与最近状态筛选，客户端分页。 */
 async function querySummary(params: QueryTableParams): Promise<QueryTableResult<HistorySummaryItem>> {
   if (!dataReady.value) await loadSummary()
 
   const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
-  const status = String(params.search.status ?? '')
-  const range = params.search.range as string[] | undefined
-  const bounds = toBeijingDayRange(range && range.length === 2 ? [range[0], range[1]] : null)
+  const status = String(params.search.status ?? 'all')
 
   const rows = summaryList.value.filter(item => {
-    if (keyword && !item.task_name.toLowerCase().includes(keyword)) return false
-    if (status === 'unexecuted') {
-      if (item.execution) return false
-    } else if (status && item.execution?.status !== status) {
-      return false
+    if (keyword) {
+      const haystack = `${item.task_name} ${item.process_path ?? ''}`.toLowerCase()
+      if (!haystack.includes(keyword)) return false
     }
-    if (bounds) {
-      const millis = executionMillis(item)
-      if (millis == null) return false
-      if (bounds.startMs != null && millis < bounds.startMs) return false
-      if (bounds.endMs != null && millis > bounds.endMs) return false
+    if (status === 'none') return !item.execution
+    if (status === 'fail') {
+      return item.execution?.status === 'fail' || item.execution?.status === 'cancelled'
     }
+    if (status !== 'all') return item.execution?.status === status
     return true
   })
 
@@ -108,60 +111,102 @@ async function querySummary(params: QueryTableParams): Promise<QueryTableResult<
   return { list: rows.slice(start, start + params.pageSize), total: rows.length }
 }
 
-/** 一级筛选是否有生效条件（用于空态文案与「清除筛选」）。 */
 function syncFilterState(params: QueryTableParams): void {
-  const range = params.search.range as string[] | undefined
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
-    Boolean(String(params.search.status ?? '')) ||
-    Boolean(range && range.length === 2)
+    String(params.search.status ?? 'all') !== 'all'
 }
 
-// ---------- 二级：某任务的全部执行 ----------
+async function handleRefresh(): Promise<void> {
+  refreshing.value = true
+  try {
+    await loadSummary()
+    await listRef.value?.refresh()
+  } finally {
+    refreshing.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 二级：执行记录
 
 const detailTaskId = ref<number | null>(null)
 const detailTaskName = ref('')
 const detailProcessPath = ref('')
+const detailStats = ref<HistorySummaryItem['stats']>()
 const detailRef = ref<QueryTableExpose | null>(null)
+const detailTotal = ref(0)
 const viewingDetail = computed(() => detailTaskId.value !== null)
 
 const detailColumns: QueryTableColumn[] = [
-  { key: 'id', title: '编号', width: 90, dataIndex: 'id' },
+  { key: 'rec', title: '执行记录', width: 190 },
+  { key: 'task', title: '任务', minWidth: 200 },
+  { key: 'mode', title: '模式', width: 96 },
+  { key: 'videos', title: '视频', width: 130 },
+  { key: 'subtitles', title: '字幕', width: 110, align: 'right' },
+  { key: 'duration', title: '用时', width: 100 },
   { key: 'status', title: '状态', width: 120 },
-  { key: 'trigger', title: '谁启动的', width: 150 },
-  { key: 'videos', title: '视频', width: 96, align: 'right' },
-  { key: 'subtitles', title: '字幕', width: 96, align: 'right' },
-  { key: 'duration', title: '耗时', width: 110 },
-  { key: 'time', title: '执行时间', width: 172 },
-  { key: 'actions', title: '操作', width: 150, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '', width: 92, align: 'right', fixed: 'right' }
 ]
 
-/** 二级数据源：服务端分页。 */
+const detailFields: SearchField[] = [
+  {
+    name: 'status',
+    label: '结果',
+    type: 'select',
+    placeholder: '全部结果',
+    options: [
+      { label: '全部结果', value: 'all' },
+      { label: '成功', value: 'success' },
+      { label: '失败', value: 'fail' },
+      { label: '已取消', value: 'cancelled' },
+      { label: '执行中', value: 'running' }
+    ]
+  }
+]
+
+/** 二级数据源：服务端分页（结果筛选在当前页内生效，页大小跟随分页器）。 */
 async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<OpenListExecution>> {
   if (detailTaskId.value === null) return { list: [], total: 0 }
+  const status = String(params.search.status ?? 'all')
   const res = await openlistApi.historyByTask(detailTaskId.value, params.page, params.pageSize)
   const total = (res as unknown as { total?: number }).total ?? 0
-  return { list: res.data.list, total }
+  detailTotal.value = total
+  const list = status === 'all' ? res.data.list : res.data.list.filter(item => item.status === status)
+  return { list, total }
 }
 
 function openDetail(item: HistorySummaryItem): void {
   detailTaskId.value = item.task_id
   detailTaskName.value = item.task_name
   detailProcessPath.value = item.process_path ?? ''
+  detailStats.value = item.stats
   void detailRef.value?.refresh()
 }
 
 function backToList(): void {
   detailTaskId.value = null
+  detailStats.value = undefined
   void listRef.value?.refresh()
 }
 
-// ---------- 日志回放 ----------
+/** 执行模式文案：仅 strm / 全量 / 增量。 */
+function modeText(execution: OpenListExecution): string {
+  if (execution.strm_only) return '仅 strm'
+  return execution.is_force ? '全量' : '增量'
+}
 
-const logVisible = ref(false)
-const logLoading = ref(false)
+/** 视频进度百分比。 */
+function execPercent(execution: OpenListExecution): number {
+  if (!execution.video_total_count) return 0
+  return Math.round((execution.video_success_count / execution.video_total_count) * 100)
+}
+
+// ---------------------------------------------------------------- 执行记录抽屉
+
+const drawerOpen = ref(false)
+const current = ref<OpenListExecution | null>(null)
+const logsLoading = ref(false)
 const logs = ref<OpenListLog[]>([])
-const logExecution = ref<OpenListExecution | null>(null)
 
 /** 后端日志 → LogViewer 行（时间只保留时分秒）。 */
 const logLines = computed(() =>
@@ -173,22 +218,35 @@ const logLines = computed(() =>
   }))
 )
 
-async function openLogs(row: OpenListExecution): Promise<void> {
-  logExecution.value = row
-  logVisible.value = true
-  logLoading.value = true
+async function openExecution(execution: OpenListExecution): Promise<void> {
+  current.value = execution
+  drawerOpen.value = true
+  logsLoading.value = true
   logs.value = []
   try {
-    const res = await openlistApi.listExecutionLogs(row.id, 1, 500)
+    const res = await openlistApi.listExecutionLogs(execution.id, 1, 500)
     logs.value = res.data.list
   } finally {
-    logLoading.value = false
+    logsLoading.value = false
   }
 }
 
-async function handleRefresh(): Promise<void> {
-  await loadSummary()
-  await listRef.value?.refresh()
+/** 打开该执行的运行详情页（只查看，不重新启动）。 */
+async function goRealtime(execution: OpenListExecution): Promise<void> {
+  const items = [
+    {
+      executionId: execution.id,
+      taskId: execution.task_id,
+      taskName: execution.task_name,
+      launch: false
+    }
+  ]
+  drawerOpen.value = false
+  await router.push({ path: '/schedule/realtime', query: { execs: JSON.stringify(items) } })
+}
+
+function goExecution(): void {
+  void router.push('/schedule/execution')
 }
 
 onMounted(async () => {
@@ -197,21 +255,19 @@ onMounted(async () => {
 </script>
 
 <template>
+  <!-- 一级：任务概览 -->
   <div v-if="!viewingDetail" class="page page--list history-page">
     <div class="page-head">
       <div>
-        <h1 class="page-title">
-          运行记录
-          <span class="count-badge">{{ summaryList.length }}</span>
-        </h1>
+        <h1 class="page-title">运行记录</h1>
         <p class="page-desc">
-          按任务汇总最近一次执行与累计次数，点击任务进入执行记录查看日志；需要重跑请到「开始执行」重新选择任务。
+          先按任务汇总查看整体情况；进入某个任务后，可回看它的全部执行记录、错误码与完整日志。
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn btn--sm" type="button" @click="openLogDir()">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          日志文件夹
+        <button class="btn" type="button" @click="goExecution">
+          <el-icon :size="16"><VideoPlay /></el-icon>
+          开始执行
         </button>
       </div>
     </div>
@@ -220,100 +276,124 @@ onMounted(async () => {
       ref="listRef"
       :columns="listColumns"
       :fields="listFields"
-      :initial-search="{ status: '' }"
+      :initial-search="{ status: 'all' }"
       :search-columns="4"
       :page-size="20"
       :page-sizes="[10, 20, 50]"
       row-key="task_id"
       fit-height
-      empty-text="暂无运行记录"
+      empty-text="暂无任务记录"
       :query="querySummary"
       @search="syncFilterState"
       @reset="syncFilterState"
     >
       <template #toolbar>
         <div class="qt-title">
-          任务列表
+          任务概览
           <span class="qt-count">{{ filteredTotal }}</span>
+          <span class="panel-sub qt-title-sub">按最近执行排序</span>
         </div>
         <div class="qt-tools">
-          <button class="btn btn--icon btn--sm btn--ghost" type="button" title="刷新列表" @click="handleRefresh">
+          <span class="chip chip--sm">任务 <b>{{ overview.total }}</b></span>
+          <span class="chip chip--sm">有记录 <b>{{ overview.withRecord }}</b></span>
+          <span v-if="overview.abnormal" class="chip chip--sm">
+            异常 <b class="is-danger">{{ overview.abnormal }}</b>
+          </span>
+          <span class="toolbar-divider" />
+          <button
+            class="btn btn--icon btn--sm btn--ghost"
+            type="button"
+            title="刷新任务概览"
+            :disabled="refreshing"
+            @click="handleRefresh"
+          >
             <el-icon :size="15"><Refresh /></el-icon>
           </button>
         </div>
       </template>
 
       <template #cell-task="{ row }">
-        <div class="cell-main">
-          <div class="l1">
-            <a class="inline-link nm" :title="row.task_name" @click="openDetail(row)">{{ row.task_name }}</a>
-          </div>
+        <div class="cell-main row-clickable" @click="openDetail(row)">
+          <div class="l1"><span class="nm" :title="row.task_name">{{ row.task_name }}</span></div>
           <div class="l2" :title="row.process_path">{{ row.process_path || '—' }}</div>
         </div>
       </template>
 
-      <template #cell-status="{ row }">
-        <StatusPill v-if="row.execution" :status="row.execution.status" :breathe="false" />
-        <span v-else class="pill pill--idle"><i />未执行</span>
+      <template #cell-count="{ row }">
+        <div class="cell-main">
+          <div class="l1 count-main">{{ row.stats?.total_executions ?? 0 }} 次</div>
+          <div class="sub-meta">
+            成功 {{ row.stats?.successful_executions ?? 0 }} · 异常 {{ row.stats?.failed_executions ?? 0 }}
+          </div>
+        </div>
+      </template>
+
+      <template #cell-last="{ row }">
+        <div class="cell-status">
+          <StatusPill v-if="row.execution" :status="row.execution.status" :breathe="false" />
+          <span v-else class="pill pill--idle"><i />未运行</span>
+          <span class="sub-meta">
+            {{
+              row.execution
+                ? formatRelativeTime(row.execution.started_time ?? row.execution.created_time)
+                : '尚无执行记录'
+            }}
+          </span>
+        </div>
       </template>
 
       <template #cell-videos="{ row }">
-        <span class="num-cell">{{ row.execution ? countText(row.execution.video_success_count, row.execution.video_total_count) : '—' }}</span>
+        <span class="num-cell">{{ row.stats?.total_videos ?? 0 }}</span>
       </template>
 
-      <template #cell-subtitles="{ row }">
-        <span class="num-cell">{{ row.execution ? countText(row.execution.subtitle_success_count, row.execution.subtitle_total_count) : '—' }}</span>
-      </template>
-
-      <template #cell-duration="{ row }">
-        <span class="sub-meta">{{ row.execution ? durationText(row.execution.duration_seconds) : '—' }}</span>
-      </template>
-
-      <template #cell-time="{ row }">
-        <span class="sub-meta">{{ row.execution ? formatDateTime(row.execution.started_time) : '—' }}</span>
+      <template #cell-fail="{ row }">
+        <span class="num-cell" :class="{ 'is-danger': (row.stats?.failed_executions ?? 0) > 0 }">
+          {{ (row.stats?.failed_executions ?? 0) || '—' }}
+        </span>
       </template>
 
       <template #cell-actions="{ row }">
-        <div class="row-actions">
-          <button class="btn btn--text" type="button" :disabled="!row.execution" @click="openDetail(row)">详情</button>
+        <div class="row-actions row-actions--always">
+          <button class="btn btn--text" type="button" @click.stop="openDetail(row)">查看记录</button>
         </div>
       </template>
 
       <template #empty>
         <EmptyState
-          :title="hasFilter ? '没有匹配的运行记录' : '暂无运行记录'"
+          :title="hasFilter ? '没有符合条件的任务' : '还没有任务记录'"
           :description="
             hasFilter
-              ? '调整任务名称、执行状态或时间范围后重新查询。'
-              : '执行任务后才会生成记录，先去「开始执行」跑一次。'
+              ? '调整任务名称或最近状态后重新查询，处理路径也参与关键字匹配。'
+              : '先创建任务并执行一次，这里会按任务汇总执行次数、最近状态与异常数量。'
           "
-          :action-text="hasFilter ? '清除筛选' : '前往开始执行'"
-          @action="hasFilter ? listRef?.reset() : $router.push('/schedule/execution')"
-        >
-          <template #icon>
-            <el-icon :size="24"><View /></el-icon>
-          </template>
-        </EmptyState>
+          :action-text="hasFilter ? '清除查询条件' : '去添加任务'"
+          @action="hasFilter ? listRef?.reset() : router.push('/schedule/tasks')"
+        />
       </template>
     </QueryTable>
   </div>
 
+  <!-- 二级：某任务的执行记录 -->
   <div v-else class="page page--list history-page">
     <div class="page-head">
       <div>
-        <h1 class="page-title">
-          <button class="btn btn--icon btn--sm btn--ghost back-btn" type="button" title="返回列表" @click="backToList">
-            <el-icon :size="15"><ArrowLeft /></el-icon>
-          </button>
-          {{ detailTaskName }}
-          <span class="count-badge">执行历史</span>
-        </h1>
-        <p class="page-desc">{{ detailProcessPath || '—' }}</p>
+        <button class="btn btn--sm btn--ghost hist-back" type="button" @click="backToList">
+          <el-icon :size="14"><ArrowLeft /></el-icon>
+          全部任务
+        </button>
+        <h1 class="page-title hist-title">{{ detailTaskName }}</h1>
+        <p class="page-desc">
+          <span class="mono">{{ detailProcessPath || '—' }}</span>
+          · 共 {{ detailStats?.total_executions ?? detailTotal }} 条执行记录
+        </p>
       </div>
       <div class="page-actions">
-        <button class="btn btn--sm" type="button" @click="openLogDir()">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          日志文件夹
+        <button class="btn btn--sm" type="button" @click="goExecution">
+          <el-icon :size="14"><VideoPlay /></el-icon>
+          开始执行
+        </button>
+        <button class="btn btn--sm btn--ghost" type="button" @click="router.push('/schedule/realtime')">
+          运行详情
         </button>
       </div>
     </div>
@@ -321,7 +401,9 @@ onMounted(async () => {
     <QueryTable
       ref="detailRef"
       :columns="detailColumns"
-      :show-search="false"
+      :fields="detailFields"
+      :initial-search="{ status: 'all' }"
+      :search-columns="2"
       :page-size="20"
       :page-sizes="[20]"
       row-key="id"
@@ -330,12 +412,24 @@ onMounted(async () => {
       :query="queryDetail"
     >
       <template #toolbar>
-        <div class="qt-title">执行记录</div>
+        <div class="qt-title">
+          执行记录
+          <span class="qt-count">{{ detailTotal }}</span>
+          <span class="panel-sub qt-title-sub">{{ detailTaskName }} · 按开始时间倒序</span>
+        </div>
         <div class="qt-tools">
+          <span class="chip chip--sm">
+            成功 <b class="is-success">{{ detailStats?.successful_executions ?? 0 }}</b>
+          </span>
+          <span class="chip chip--sm">
+            异常 <b class="is-danger">{{ detailStats?.failed_executions ?? 0 }}</b>
+          </span>
+          <span class="chip chip--sm">累计视频 <b>{{ detailStats?.total_video_success ?? 0 }}</b></span>
+          <span class="toolbar-divider" />
           <button
             class="btn btn--icon btn--sm btn--ghost"
             type="button"
-            title="刷新"
+            title="刷新运行记录"
             @click="detailRef?.refresh()"
           >
             <el-icon :size="15"><Refresh /></el-icon>
@@ -343,48 +437,167 @@ onMounted(async () => {
         </div>
       </template>
 
-      <template #cell-status="{ row }">
-        <StatusPill :status="row.status" :breathe="false" />
+      <template #cell-rec="{ row }">
+        <div class="cell-main">
+          <div class="l1 rec-main">
+            <span class="mono rec-id">#{{ row.id }}</span>
+            <span class="dim rec-time">{{ String(row.started_time ?? row.created_time ?? '').slice(5, 16) }}</span>
+          </div>
+          <div class="l2">{{ triggerText(row) }}</div>
+        </div>
       </template>
 
-      <template #cell-trigger="{ row }">
-        <span class="chip chip--sm" :class="{ 'chip--accent': row.trigger_source === 'automation' }">
-          {{ triggerText(row) }}
-        </span>
+      <template #cell-task="{ row }">
+        <div class="cell-main">
+          <div class="l1"><span class="nm" :title="row.task_name">{{ row.task_name }}</span></div>
+          <div class="l2" :title="row.process_path">{{ row.process_path || '—' }}</div>
+        </div>
+      </template>
+
+      <template #cell-mode="{ row }">
+        <span class="chip chip--sm">{{ modeText(row) }}</span>
       </template>
 
       <template #cell-videos="{ row }">
-        <span class="num-cell">{{ countText(row.video_success_count, row.video_total_count) }}</span>
+        <div class="cell-main">
+          <div class="vid-line">
+            <span class="mono">{{ row.video_success_count }}</span>
+            <span class="dim"> / {{ row.video_total_count }}</span>
+          </div>
+          <span class="bar bar--thin bar--row vid-bar">
+            <i :style="{ width: `${execPercent(row)}%` }" />
+          </span>
+        </div>
       </template>
 
       <template #cell-subtitles="{ row }">
-        <span class="num-cell">{{ countText(row.subtitle_success_count, row.subtitle_total_count) }}</span>
+        <span class="num-cell mono">
+          {{ row.subtitle_success_count }}<span class="dim"> / {{ row.subtitle_total_count }}</span>
+        </span>
       </template>
 
       <template #cell-duration="{ row }">
         <span class="sub-meta">{{ durationText(row.duration_seconds) }}</span>
       </template>
 
-      <template #cell-time="{ row }">
-        <span class="sub-meta">{{ formatDateTime(row.started_time) }}</span>
+      <template #cell-status="{ row }">
+        <StatusPill :status="row.status" :breathe="false" />
       </template>
 
       <template #cell-actions="{ row }">
-        <div class="row-actions">
-          <button class="btn btn--text" type="button" @click="openLogs(row)">日志</button>
-          <button class="btn btn--icon btn--sm btn--ghost" type="button" title="打开日志文件夹" @click="openLogDir()">
-            <el-icon :size="14"><FolderOpened /></el-icon>
+        <div class="row-actions row-actions--always">
+          <button class="btn btn--text" type="button" @click.stop="openExecution(row)">
+            日志
+            <el-icon :size="12" class="chev"><ArrowLeft /></el-icon>
           </button>
         </div>
       </template>
     </QueryTable>
   </div>
 
-  <!-- 日志回放：复用终端组件 -->
-  <el-drawer v-model="logVisible" :title="`执行日志 #${logExecution?.id ?? ''}`" size="640px" destroy-on-close>
-    <div v-loading="logLoading" class="log-drawer">
-      <LogViewer :lines="logLines" :max-lines="5000" empty-text="暂无日志" />
+  <!-- 执行记录抽屉：摘要 + 统计 + 键值 + 完整日志 -->
+  <el-drawer
+    v-model="drawerOpen"
+    :title="current ? `执行记录 #${current.id}` : '执行记录'"
+    size="660px"
+    destroy-on-close
+  >
+    <div v-if="current" class="exec-detail">
+      <div class="detail-hero">
+        <div>
+          <h2>
+            {{ current.task_name }}
+            <StatusPill :status="current.status" :breathe="false" />
+          </h2>
+          <div class="path">#{{ current.id }} · {{ current.process_path || '—' }}</div>
+        </div>
+        <div class="acts">
+          <span class="chip chip--sm">{{ modeText(current) }}</span>
+        </div>
+      </div>
+
+      <div class="stat-grid">
+        <div>
+          <span class="k">视频成功</span>
+          <span class="v">{{ current.video_success_count }}<small>/{{ current.video_total_count }}</small></span>
+        </div>
+        <div>
+          <span class="k">字幕成功</span>
+          <span class="v">{{ current.subtitle_success_count }}<small>/{{ current.subtitle_total_count }}</small></span>
+        </div>
+        <div>
+          <span class="k">用时</span>
+          <span class="v v--text">
+            {{ current.status === 'running' ? '进行中' : durationText(current.duration_seconds) }}
+          </span>
+        </div>
+      </div>
+
+      <div v-if="current.status === 'running' || current.status === 'success'" class="progress-line">
+        <span class="bar"><i :style="{ width: `${execPercent(current)}%` }" /></span>
+        <span class="pct">{{ execPercent(current) }}%</span>
+      </div>
+
+      <dl class="kv-list">
+        <div class="kv kv--wide">
+          <dt>开始 / 结束</dt>
+          <dd class="mono kv-mono">
+            {{ formatDateTime(current.started_time) }} →
+            {{ current.finished_time ? formatDateTime(current.finished_time) : '进行中' }}
+          </dd>
+        </div>
+        <div class="kv kv--wide">
+          <dt>触发来源</dt>
+          <dd>{{ triggerText(current) }}</dd>
+        </div>
+        <div class="kv kv--wide">
+          <dt>输出目录</dt>
+          <dd class="mono kv-mono">{{ joinOutputRoot(store.config?.output_root, current.output_dir) }}</dd>
+        </div>
+        <div class="kv kv--wide">
+          <dt>日志文件</dt>
+          <dd class="mono kv-mono">{{ current.log_path || 'openlist_logs/' }}</dd>
+        </div>
+        <div v-if="current.error_code" class="kv kv--wide">
+          <dt>错误码</dt>
+          <dd>
+            <span class="err-code">{{ current.error_code }}</span>
+            <div v-if="current.error_message" class="hint err-hint">{{ current.error_message }}</div>
+          </dd>
+        </div>
+      </dl>
+
+      <div class="param-block">
+        <span class="lab">完整日志 · 共 {{ logLines.length }} 行</span>
+        <div v-loading="logsLoading" class="detail-term">
+          <LogViewer :lines="logLines" :max-lines="5000" empty-text="该执行没有日志行" />
+        </div>
+        <div class="term-foot">
+          <span>日志文件为权威源，WebSocket 断线不影响执行</span>
+          <span class="mono">{{ current.log_path || 'openlist_logs/' }}</span>
+        </div>
+      </div>
     </div>
+
+    <template #footer>
+      <div class="drawer-footer">
+        <button class="btn btn--sm" type="button" @click="openLogDir()">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          打开日志文件夹
+        </button>
+        <div class="drawer-footer__right">
+          <button class="btn btn--sm" type="button" @click="drawerOpen = false">关闭</button>
+          <button
+            class="btn btn--sm btn--primary"
+            type="button"
+            :disabled="!current"
+            @click="current && goRealtime(current)"
+          >
+            查看运行详情
+          </button>
+        </div>
+      </div>
+    </template>
   </el-drawer>
 </template>
 
@@ -393,8 +606,56 @@ onMounted(async () => {
   gap: 0;
 }
 
-.back-btn {
-  margin-right: 2px;
+.hist-back {
+  margin-bottom: 10px;
+  margin-left: -8px;
+}
+
+.qt-title-sub {
+  margin-left: 6px;
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+}
+
+.chip b {
+  color: var(--t1);
+  font-weight: 600;
+}
+
+.chip b.is-success {
+  color: var(--success);
+}
+
+.chip b.is-danger,
+.is-danger {
+  color: var(--danger);
+}
+
+.row-clickable {
+  cursor: pointer;
+}
+
+.row-clickable:hover .l1 .nm {
+  color: var(--brand);
+}
+
+.count-main {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sub-meta {
+  color: var(--t4);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.num-cell {
+  font-variant-numeric: tabular-nums;
 }
 
 .cell-status {
@@ -404,20 +665,161 @@ onMounted(async () => {
   gap: 4px;
 }
 
-.sub-meta {
-  color: var(--t4);
+.row-actions--always {
+  opacity: 1;
+}
+
+.rec-main {
+  gap: 8px;
+}
+
+.rec-id {
+  font-size: 13px;
+}
+
+.rec-time {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.num-cell {
-  display: block;
-  text-align: right;
+.vid-line {
+  color: var(--t1);
+  font-size: 12.5px;
+}
+
+.vid-bar {
+  margin-top: 5px;
+}
+
+.chev {
+  transform: rotate(180deg);
+}
+
+// ---- 执行记录抽屉 ----
+.exec-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.detail-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.detail-hero h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--t1);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.detail-hero .path {
+  margin-top: 6px;
+  color: var(--t4);
+  font-family: var(--mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.detail-hero .acts {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.stat-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.stat-grid .k {
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.stat-grid .v {
+  color: var(--t1);
+  font-size: 20px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.log-drawer {
-  height: 100%;
-  min-height: 420px;
+.stat-grid .v small {
+  margin-left: 2px;
+  color: var(--t4);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.stat-grid .v--text {
+  font-size: 15px;
+  line-height: 27px;
+}
+
+.kv-list {
+  margin: 0;
+}
+
+.kv-mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.err-hint {
+  margin-top: 5px;
+}
+
+.detail-term {
+  height: 360px;
+}
+
+.term-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  color: var(--t4);
+  font-size: 11.5px;
+}
+
+.term-foot .mono {
+  font-size: 11.5px;
+}
+
+.drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.drawer-footer__right {
+  display: flex;
+  gap: 10px;
+}
+
+@media (max-width: 700px) {
+  .stat-grid {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 </style>

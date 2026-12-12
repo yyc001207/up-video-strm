@@ -88,14 +88,11 @@ const GROUPS: NavGroup[] = [
       { path: '/automation/realtime', label: '运行详情', icon: Monitor, badge: 'automation' },
       { path: '/automation/history', label: '运行记录', icon: Clock }
     ]
-  },
-  {
-    id: 'renamer',
-    label: '本地改名',
-    icon: FolderOpened,
-    pages: [{ path: '/renamer', label: '批量改名', icon: Edit }]
   }
 ]
+
+/** 一级菜单项：与「今天」一致，点击即进入，不参与分组手风琴。 */
+const RENAMER: NavPage = { path: '/renamer', label: '本地改名', icon: FolderOpened }
 
 const FOOTER: NavPage[] = [
   { path: '/config', label: '连接与格式', icon: Connection },
@@ -255,6 +252,17 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </div>
+        <div class="rail-group">
+          <button
+            class="nav-item"
+            type="button"
+            :class="{ 'is-active': pageActive(RENAMER.path) }"
+            :title="RENAMER.label"
+            @click="go(RENAMER.path)"
+          >
+            <el-icon :size="18"><component :is="RENAMER.icon" /></el-icon>
+          </button>
+        </div>
       </template>
 
       <template v-else>
@@ -307,6 +315,19 @@ onBeforeUnmount(() => {
               </span>
             </button>
           </div>
+        </div>
+
+        <!-- 本地改名：一级菜单，点击即进入 -->
+        <div class="nav-group nav-group--flat">
+          <button
+            class="nav-item"
+            type="button"
+            :class="{ 'is-active': pageActive(RENAMER.path) }"
+            @click="go(RENAMER.path)"
+          >
+            <el-icon :size="18"><component :is="RENAMER.icon" /></el-icon>
+            <span class="nav-txt">{{ RENAMER.label }}</span>
+          </button>
         </div>
       </template>
     </nav>
@@ -448,6 +469,11 @@ onBeforeUnmount(() => {
 }
 
 .nav-group {
+  margin-top: 18px;
+}
+
+// 一级项（本地改名）：与分组之间留出同样间距，但不显示组标题
+.nav-group--flat {
   margin-top: 18px;
 }
 

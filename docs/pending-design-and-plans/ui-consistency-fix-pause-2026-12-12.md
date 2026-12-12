@@ -99,3 +99,9 @@
 - **任务页**：行内「立即执行」改名「执行」，与「批量执行」统一跳转 `/schedule/execution?tasks=id1,id2`；不再在任务页创建执行记录。执行中的任务仍跳过并提示。
 - **开始执行页**：新增 `?tasks=` 预选逻辑，任务加载完成后并入「已选任务」，随后 `router.replace` 清掉 query；新增纯函数 `utils/execution.ts#parseTaskIds` 并补 2 条单测。
 - **验证**：实际点击行内执行与批量执行，均落到 `/schedule/execution`，左侧任务行选中、「已选任务」卡显示任务、按钮为「执行 1 个任务」；`vue-tsc`、`npm test`（78 项）、`npm run build` 全绿。
+
+---
+
+## 九、交付后修订（5.3.4）
+
+用户要求清理今天页面的页头，已移除 `.today-head`（日期、「今天」大标题与一句话概览）及对应样式，并删除不再使用的 `todayText / overview / totalRunning` 计算属性与 `WEEK_CN` 常量；页面直接从三张流水线卡开始。浅色 / 深色截图核对通过；`vue-tsc`、`npm test`（78 项）、`npm run build` 全绿。

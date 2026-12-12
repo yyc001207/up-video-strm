@@ -253,6 +253,8 @@ const records = ref<UploadFileRecord[]>([])
 const recordsTotal = ref(0)
 const recordsPage = ref(1)
 const recordsExecutionId = ref<number | null>(null)
+/** 当前打开明细的执行快照：抽屉顶部展示执行摘要。 */
+const recordsExecution = ref<UploadExecution | null>(null)
 const RECORD_PAGE_SIZE = 20
 
 async function loadRecords(): Promise<void> {
@@ -269,6 +271,7 @@ async function loadRecords(): Promise<void> {
 
 async function openRecords(row: UploadExecution): Promise<void> {
   recordsExecutionId.value = row.id
+  recordsExecution.value = row
   recordsPage.value = 1
   recordsVisible.value = true
   await loadRecords()
@@ -610,11 +613,90 @@ async function handleRetry(row: UploadExecution): Promise<void> {
   <!-- 文件粒度明细 -->
   <el-drawer
     v-model="recordsVisible"
-    :title="`文件明细 #${recordsExecutionId ?? ''}`"
+    :title="`执行明细 #${recordsExecutionId ?? ''}`"
     size="760px"
     destroy-on-close
   >
     <div v-loading="recordsLoading" class="records-body">
+      <div v-if="recordsExecution" class="exec-detail records-summary">
+        <div class="detail-hero">
+          <div>
+            <h2>
+              {{ recordsExecution.task_name }}
+              <StatusPill :status="recordsExecution.status" :breathe="false" />
+            </h2>
+            <div class="path">
+              #{{ recordsExecution.id }} · {{ recordsExecution.local_dir || '—' }} →
+              {{ recordsExecution.remote_dir || '—' }}
+            </div>
+          </div>
+          <div class="acts">
+            <span class="chip chip--sm">{{ conflictText(recordsExecution.conflict_policy) }}</span>
+          </div>
+        </div>
+
+        <div class="stat-grid">
+          <div>
+            <span class="k">文件成功</span>
+            <span class="v">
+              {{ recordsExecution.file_success }}<small>/{{ recordsExecution.file_total }}</small>
+            </span>
+          </div>
+          <div>
+            <span class="k">跳过 / 失败</span>
+            <span class="v">
+              {{ recordsExecution.file_skipped }}<small>/{{ recordsExecution.file_failed }}</small>
+            </span>
+          </div>
+          <div>
+            <span class="k">用时</span>
+            <span class="v v--text">
+              {{ recordsExecution.status === 'running' ? '进行中' : durationText(recordsExecution.duration_seconds) }}
+            </span>
+          </div>
+        </div>
+
+        <div v-if="recordsExecution.status === 'running' || recordsExecution.status === 'success'" class="progress-line">
+          <span class="bar"><i :style="{ width: `${uploadProgress(recordsExecution) ?? 0}%` }" /></span>
+          <span class="pct">{{ uploadProgress(recordsExecution) ?? 0 }}%</span>
+        </div>
+
+        <dl class="kv-list">
+          <div class="kv">
+            <dt>开始 / 结束</dt>
+            <dd class="kv-mono">
+              {{ formatDateTime(recordsExecution.started_time) }} →
+              {{ recordsExecution.finished_time ? formatDateTime(recordsExecution.finished_time) : '进行中' }}
+            </dd>
+          </div>
+          <div class="kv">
+            <dt>触发来源</dt>
+            <dd>{{ triggerText(recordsExecution) }}</dd>
+          </div>
+          <div class="kv">
+            <dt>执行参数</dt>
+            <dd>
+              冲突策略 {{ conflictText(recordsExecution.conflict_policy) }} · 并发
+              {{ recordsExecution.concurrency }} · 重试 {{ recordsExecution.retry_times }} 次
+              <span v-if="recordsExecution.dry_run" class="chip chip--sm chip--accent">试运行</span>
+            </dd>
+          </div>
+          <div class="kv">
+            <dt>日志文件</dt>
+            <dd class="kv-mono">{{ recordsExecution.log_path || 'upload_logs/' }}</dd>
+          </div>
+          <div v-if="recordsExecution.error_code" class="kv">
+            <dt>错误码</dt>
+            <dd>
+              <span class="err-code">{{ recordsExecution.error_code }}</span>
+              <div v-if="recordsExecution.error_message" class="hint err-hint">
+                {{ recordsExecution.error_message }}
+              </div>
+            </dd>
+          </div>
+        </dl>
+      </div>
+
       <el-table :data="records" row-key="id" class="records-table">
         <el-table-column label="本地文件" min-width="200" show-overflow-tooltip>
           <template #default="{ row }"><span class="cell-path">{{ row.local_path }}</span></template>
@@ -655,98 +737,15 @@ async function handleRetry(row: UploadExecution): Promise<void> {
     </div>
   </el-drawer>
 
-  <!-- 执行记录抽屉：摘要 + 统计 + 键值 + 完整日志（与 STRM 运行记录一致） -->
+  <!-- 执行日志抽屉：只显示该次执行的日志 -->
   <el-drawer
     v-model="logVisible"
-    :title="logExecution ? `执行记录 #${logExecution.id}` : '执行记录'"
-    size="660px"
+    :title="logExecution ? `执行日志 #${logExecution.id}` : '执行日志'"
+    size="720px"
     destroy-on-close
   >
-    <div v-if="logExecution" class="exec-detail">
-      <div class="detail-hero">
-        <div>
-          <h2>
-            {{ logExecution.task_name }}
-            <StatusPill :status="logExecution.status" :breathe="false" />
-          </h2>
-          <div class="path">
-            #{{ logExecution.id }} · {{ logExecution.local_dir || '—' }} → {{ logExecution.remote_dir || '—' }}
-          </div>
-        </div>
-        <div class="acts">
-          <span class="chip chip--sm">{{ conflictText(logExecution.conflict_policy) }}</span>
-        </div>
-      </div>
-
-      <div class="stat-grid">
-        <div>
-          <span class="k">文件成功</span>
-          <span class="v">
-            {{ logExecution.file_success }}<small>/{{ logExecution.file_total }}</small>
-          </span>
-        </div>
-        <div>
-          <span class="k">跳过 / 失败</span>
-          <span class="v">
-            {{ logExecution.file_skipped }}<small>/{{ logExecution.file_failed }}</small>
-          </span>
-        </div>
-        <div>
-          <span class="k">用时</span>
-          <span class="v v--text">
-            {{ logExecution.status === 'running' ? '进行中' : durationText(logExecution.duration_seconds) }}
-          </span>
-        </div>
-      </div>
-
-      <div v-if="logExecution.status === 'running' || logExecution.status === 'success'" class="progress-line">
-        <span class="bar"><i :style="{ width: `${uploadProgress(logExecution) ?? 0}%` }" /></span>
-        <span class="pct">{{ uploadProgress(logExecution) ?? 0 }}%</span>
-      </div>
-
-      <dl class="kv-list">
-        <div class="kv">
-          <dt>开始 / 结束</dt>
-          <dd class="kv-mono">
-            {{ formatDateTime(logExecution.started_time) }} →
-            {{ logExecution.finished_time ? formatDateTime(logExecution.finished_time) : '进行中' }}
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>触发来源</dt>
-          <dd>{{ triggerText(logExecution) }}</dd>
-        </div>
-        <div class="kv">
-          <dt>执行参数</dt>
-          <dd>
-            冲突策略 {{ conflictText(logExecution.conflict_policy) }} · 并发 {{ logExecution.concurrency }} · 重试
-            {{ logExecution.retry_times }} 次
-            <span v-if="logExecution.dry_run" class="chip chip--sm chip--accent">试运行</span>
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>日志文件</dt>
-          <dd class="kv-mono">{{ logExecution.log_path || 'upload_logs/' }}</dd>
-        </div>
-        <div v-if="logExecution.error_code" class="kv">
-          <dt>错误码</dt>
-          <dd>
-            <span class="err-code">{{ logExecution.error_code }}</span>
-            <div v-if="logExecution.error_message" class="hint err-hint">{{ logExecution.error_message }}</div>
-          </dd>
-        </div>
-      </dl>
-
-      <div class="param-block">
-        <span class="lab">完整日志 · 共 {{ logLines.length }} 行</span>
-        <div v-loading="logLoading" class="detail-term">
-          <LogViewer :lines="logLines" :max-lines="5000" empty-text="该执行没有日志行" />
-        </div>
-        <div class="term-foot">
-          <span>日志文件为权威源，WebSocket 断线不影响执行</span>
-          <span class="mono">{{ logExecution.log_path || 'upload_logs/' }}</span>
-        </div>
-      </div>
+    <div v-loading="logLoading" class="log-drawer">
+      <LogViewer :lines="logLines" :max-lines="5000" empty-text="该执行没有日志行" />
     </div>
 
     <template #footer>
@@ -824,10 +823,19 @@ async function handleRetry(row: UploadExecution): Promise<void> {
   flex-direction: column;
   gap: 12px;
   height: 100%;
+  overflow-y: auto;
+}
+
+.records-summary {
+  flex: none;
 }
 
 .records-pager {
   display: flex;
   justify-content: flex-end;
+}
+
+.log-drawer {
+  height: 60vh;
 }
 </style>

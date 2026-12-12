@@ -674,88 +674,15 @@ onMounted(async () => {
     </template>
   </el-drawer>
 
-  <!-- 执行记录抽屉：摘要 + 统计 + 键值 + 完整日志 -->
+  <!-- 执行日志抽屉：只显示该次执行的日志 -->
   <el-drawer
     v-model="drawerOpen"
-    :title="current ? `执行记录 #${current.id}` : '执行记录'"
-    size="660px"
+    :title="current ? `执行日志 #${current.id}` : '执行日志'"
+    size="720px"
     destroy-on-close
   >
-    <div v-if="current" class="exec-detail">
-      <div class="detail-hero">
-        <div>
-          <h2>
-            {{ current.task_name }}
-            <StatusPill :status="current.status" :breathe="false" />
-          </h2>
-          <div class="path">#{{ current.id }} · {{ current.process_path || '—' }}</div>
-        </div>
-        <div class="acts">
-          <span class="chip chip--sm">{{ modeText(current) }}</span>
-        </div>
-      </div>
-
-      <div class="stat-grid">
-        <div>
-          <span class="k">视频成功</span>
-          <span class="v">{{ current.video_success_count }}<small>/{{ current.video_total_count }}</small></span>
-        </div>
-        <div>
-          <span class="k">字幕成功</span>
-          <span class="v">{{ current.subtitle_success_count }}<small>/{{ current.subtitle_total_count }}</small></span>
-        </div>
-        <div>
-          <span class="k">用时</span>
-          <span class="v v--text">
-            {{ current.status === 'running' ? '进行中' : durationText(current.duration_seconds) }}
-          </span>
-        </div>
-      </div>
-
-      <div v-if="current.status === 'running' || current.status === 'success'" class="progress-line">
-        <span class="bar"><i :style="{ width: `${execPercent(current)}%` }" /></span>
-        <span class="pct">{{ execPercent(current) }}%</span>
-      </div>
-
-      <dl class="kv-list">
-        <div class="kv kv--wide">
-          <dt>开始 / 结束</dt>
-          <dd class="mono kv-mono">
-            {{ formatDateTime(current.started_time) }} →
-            {{ current.finished_time ? formatDateTime(current.finished_time) : '进行中' }}
-          </dd>
-        </div>
-        <div class="kv kv--wide">
-          <dt>触发来源</dt>
-          <dd>{{ triggerText(current) }}</dd>
-        </div>
-        <div class="kv kv--wide">
-          <dt>输出目录</dt>
-          <dd class="mono kv-mono">{{ joinOutputRoot(store.config?.output_root, current.output_dir) }}</dd>
-        </div>
-        <div class="kv kv--wide">
-          <dt>日志文件</dt>
-          <dd class="mono kv-mono">{{ current.log_path || 'openlist_logs/' }}</dd>
-        </div>
-        <div v-if="current.error_code" class="kv kv--wide">
-          <dt>错误码</dt>
-          <dd>
-            <span class="err-code">{{ current.error_code }}</span>
-            <div v-if="current.error_message" class="hint err-hint">{{ current.error_message }}</div>
-          </dd>
-        </div>
-      </dl>
-
-      <div class="param-block">
-        <span class="lab">完整日志 · 共 {{ logLines.length }} 行</span>
-        <div v-loading="logsLoading" class="detail-term">
-          <LogViewer :lines="logLines" :max-lines="5000" empty-text="该执行没有日志行" />
-        </div>
-        <div class="term-foot">
-          <span>日志文件为权威源，WebSocket 断线不影响执行</span>
-          <span class="mono">{{ current.log_path || 'openlist_logs/' }}</span>
-        </div>
-      </div>
+    <div v-loading="logsLoading" class="log-drawer">
+      <LogViewer :lines="logLines" :max-lines="5000" empty-text="该执行没有日志行" />
     </div>
 
     <template #footer>
@@ -973,24 +900,6 @@ onMounted(async () => {
   margin-top: 5px;
 }
 
-.detail-term {
-  height: 360px;
-}
-
-.term-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-top: 8px;
-  color: var(--t4);
-  font-size: 11.5px;
-}
-
-.term-foot .mono {
-  font-size: 11.5px;
-}
-
 .drawer-footer {
   display: flex;
   align-items: center;
@@ -1001,6 +910,10 @@ onMounted(async () => {
 .drawer-footer__right {
   display: flex;
   gap: 10px;
+}
+
+.log-drawer {
+  height: 60vh;
 }
 
 @media (max-width: 700px) {

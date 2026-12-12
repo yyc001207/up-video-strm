@@ -692,98 +692,15 @@ onMounted(() => {
     </template>
   </el-drawer>
 
-  <!-- 执行记录抽屉：摘要 + 统计 + 键值 + 完整日志（与 STRM 运行记录一致） -->
+  <!-- 执行日志抽屉：只显示该轮日志 -->
   <el-drawer
     v-model="drawerVisible"
-    :title="current ? `执行记录 #${current.id}` : '执行记录'"
-    size="660px"
+    :title="current ? `执行日志 #${current.id}` : '执行日志'"
+    size="720px"
     destroy-on-close
   >
-    <div v-if="current" class="exec-detail">
-      <div class="detail-hero">
-        <div>
-          <h2>
-            {{ current.task_name }}
-            <span class="pill" :class="statusTone(current.status)"><i />{{ statusText(current.status) }}</span>
-          </h2>
-          <div class="path">#{{ current.id }} · 第 {{ current.round_no }} 轮 · {{ phaseText(current.phase) }}</div>
-        </div>
-        <div class="acts">
-          <span class="chip chip--sm">{{ phaseText(current.phase) }}</span>
-        </div>
-      </div>
-
-      <div class="stat-grid">
-        <div>
-          <span class="k">新增文件</span>
-          <span class="v">{{ current.new_file_count }}</span>
-        </div>
-        <div>
-          <span class="k">跳过文件</span>
-          <span class="v">{{ current.skipped_file_count }}</span>
-        </div>
-        <div>
-          <span class="k">空闲等待</span>
-          <span class="v v--text">{{ current.idle_wait_seconds }} 秒</span>
-        </div>
-      </div>
-
-      <dl class="kv-list">
-        <div class="kv">
-          <dt>开始 / 结束</dt>
-          <dd class="kv-mono">
-            {{ current.started_time ?? '—' }} → {{ current.finished_time ?? '—' }}
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>上传执行</dt>
-          <dd>
-            <template v-if="current.upload">
-              <span class="mono">{{ briefText(current.upload) }}</span>
-              <span v-if="current.upload.error_code" class="err-code">{{ current.upload.error_code }}</span>
-              <div class="hint kv-mono">
-                {{ current.upload.started_time ?? '—' }} → {{ current.upload.finished_time ?? '—' }}
-              </div>
-            </template>
-            <span v-else class="dim">—</span>
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>STRM 执行</dt>
-          <dd>
-            <template v-if="current.openlist">
-              <span class="mono">{{ briefText(current.openlist) }}</span>
-              <span v-if="current.openlist.error_code" class="err-code">{{ current.openlist.error_code }}</span>
-              <div class="hint kv-mono">
-                {{ current.openlist.started_time ?? '—' }} → {{ current.openlist.finished_time ?? '—' }}
-              </div>
-            </template>
-            <span v-else class="dim">—</span>
-          </dd>
-        </div>
-        <div v-if="current.error_code" class="kv">
-          <dt>错误码</dt>
-          <dd>
-            <span class="err-code">{{ current.error_code }}</span>
-            <div v-if="current.error_message" class="hint err-hint">{{ current.error_message }}</div>
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>日志文件</dt>
-          <dd class="kv-mono">{{ current.log_path || 'automation_logs/' }}</dd>
-        </div>
-      </dl>
-
-      <div class="param-block">
-        <span class="lab">完整日志 · 共 {{ viewerLines.length }} 行</span>
-        <div v-loading="drawerLoading" class="detail-term">
-          <LogViewer :lines="viewerLines" :max-lines="5000" empty-text="该轮没有日志行" />
-        </div>
-        <div class="term-foot">
-          <span>日志文件为权威源，WebSocket 断线不影响执行</span>
-          <span class="mono">{{ current.log_path || 'automation_logs/' }}</span>
-        </div>
-      </div>
+    <div v-loading="drawerLoading" class="log-drawer">
+      <LogViewer :lines="viewerLines" :max-lines="5000" empty-text="该轮没有日志行" />
     </div>
 
     <template #footer>
@@ -850,5 +767,9 @@ onMounted(() => {
 .brief-line {
   font-size: 12.5px;
   font-weight: 400;
+}
+
+.log-drawer {
+  height: 60vh;
 }
 </style>

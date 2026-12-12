@@ -228,7 +228,7 @@ asyncio.create_task(run_generation(...))
 | 命名规则 | `/upload/rename` | 模板 CRUD、集数正则、预览 |
 | 开始执行 | `/upload/execution` | 选任务 / 执行参数 / 启动；支持 `?tasks=1,2` 从任务页带入 |
 | 运行详情 | `/upload/realtime` | 文件进度与逐文件日志、批量排队（与 STRM 运行详情同骨架） |
-| 运行记录 | `/upload/history` | 按任务汇总 → 执行记录 → 文件明细、日志回放、重跑 |
+| 运行记录 | `/upload/history` | 按任务汇总 → 执行记录 → 执行明细（摘要 + 文件明细）、日志回放（仅日志）、重跑 |
 
 ### 3.2 数据对象
 
@@ -347,7 +347,7 @@ run_upload → _run_pipeline：
 | 任务 | `/automation/tasks` | 名称沿用所选 STRM 任务；绑定上传/STRM 任务（保存时校验同服务器 + 目录在扫描路径下）、上传与生成参数；行内 / 批量执行跳转开始执行 |
 | 开始执行 | `/automation/execution` | 批量启动/停止、3 项时间参数；支持 `?tasks=1,2` 从任务页带入 |
 | 运行详情 | `/automation/realtime` | 任务 / 本轮 / 连接三层状态、A/B 日志镜像（与 STRM 运行详情同骨架） |
-| 运行记录 | `/automation/history` | 任务概览 → 该任务执行记录（服务端分页），明细 / 日志抽屉（摘要、统计、键值、A/B 执行摘要与完整日志）/ 重跑（运行中置灰） |
+| 运行记录 | `/automation/history` | 任务概览 → 该任务执行记录（服务端分页），明细（摘要 / 统计 / 键值 / A/B 执行）/ 日志（仅日志终端）/ 重跑（运行中置灰） |
 
 ### 4.2 数据对象
 

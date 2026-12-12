@@ -893,6 +893,7 @@ select.input option { color: var(--t1); background: #fff; }
   gap: 10px;
 }
 .modal--sm { width: 400px; }
+.modal--wide { width: 660px; }
 
 .palette-wrap {
   position: fixed;
@@ -997,6 +998,243 @@ select.input option { color: var(--t1); background: #fff; }
   white-space: pre-line;
 }
 #tip.is-on { opacity: 1; transform: none; }
+
+/* ============================================================
+   今天 · 每日总览
+   ============================================================ */
+.today-head { flex: none; margin-bottom: 18px; }
+.today-date {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 12.5px; color: var(--t4); font-variant-numeric: tabular-nums;
+}
+.today-date svg { width: 14px; height: 14px; }
+.today-title { margin-top: 8px; font-size: 26px; font-weight: 600; letter-spacing: -.02em; color: var(--t1); }
+.today-intro { margin-top: 7px; font-size: 13px; color: var(--t3); line-height: 1.7; }
+.flow-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.flow-card {
+  display: flex; flex-direction: column; gap: 11px;
+  text-align: left;
+  padding: 18px 20px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  box-shadow: var(--sh-1);
+  cursor: pointer;
+  transition: border-color .16s var(--ease), box-shadow .16s var(--ease), transform .16s var(--ease);
+}
+.flow-card:hover { border-color: var(--brand-line); box-shadow: var(--sh-2); transform: translateY(-1px); }
+.flow-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.flow-mod { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--t3); }
+.flow-mod svg { width: 15px; height: 15px; color: var(--t4); }
+.flow-card h3, .flow-title { display: block; font-size: 17px; font-weight: 600; color: var(--t1); letter-spacing: -.01em; }
+.flow-sum { font-size: 12.5px; color: var(--t3); line-height: 1.7; min-height: 42px; }
+.flow-progress { display: flex; align-items: center; gap: 9px; }
+.flow-progress .bar { flex: 1; height: 5px; }
+.flow-progress .pct { font-size: 11.5px; color: var(--t4); font-variant-numeric: tabular-nums; }
+.flow-foot {
+  margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12.5px; color: var(--brand);
+}
+.flow-foot svg { width: 14px; height: 14px; }
+.flow-tone { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--t3); }
+.flow-tone i { width: 6px; height: 6px; border-radius: 50%; background: var(--t4); }
+.flow-tone.is-running i { background: var(--brand); box-shadow: 0 0 0 3px rgba(10, 89, 247, .14); animation: pulse 1.6s infinite; }
+.flow-tone.is-success i { background: var(--success); }
+.flow-tone.is-fail i { background: var(--danger); }
+.flow-tone.is-running { color: var(--brand); }
+
+.today-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 16px; align-items: start; }
+.today-block { display: flex; flex-direction: column; }
+.today-block .panel-head { padding: 14px 18px; }
+.today-block-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.today-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  transition: background .14s var(--ease);
+}
+.today-row:first-child { border-top: 0; }
+.today-row:hover { background: var(--hover); }
+.today-row .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.today-row .t { font-size: 13px; color: var(--t1); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-row .d { font-size: 12px; color: var(--t4); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-row .meta { flex: none; font-size: 12px; color: var(--t4); font-variant-numeric: tabular-nums; }
+.today-row .pri { flex: none; }
+.att-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--danger); box-shadow: 0 0 0 3px rgba(217, 58, 43, .1); }
+.att-dot.is-warn { background: #d99a1f; box-shadow: 0 0 0 3px rgba(217, 154, 31, .12); }
+.today-empty { padding: 34px 18px; text-align: center; color: var(--t4); font-size: 12.5px; line-height: 1.8; }
+.today-empty b { display: block; font-size: 13px; color: var(--t2); font-weight: 500; margin-bottom: 3px; }
+
+/* ============================================================
+   设置
+   ============================================================ */
+.settings-page { max-width: 960px; }
+.settings-tip {
+  display: flex; gap: 10px;
+  padding: 13px 16px; margin-bottom: 16px;
+  border-radius: var(--r-lg);
+  background: var(--warn-bg, #fdf6e7);
+  border: 1px solid #f3e3bd;
+  color: #7a5a17;
+  font-size: 12.5px; line-height: 1.65;
+}
+.settings-tip svg { width: 15px; height: 15px; flex: none; margin-top: 1px; color: #b8860b; }
+.settings-tip b { font-weight: 600; }
+.settings-card { margin-bottom: 16px; }
+.settings-card .panel-head { padding: 14px 20px; }
+.settings-rows { padding: 0 20px 6px; }
+.set-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 28px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.set-row:first-child { border-top: 0; }
+.set-label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.set-title { font-size: 13.5px; color: var(--t1); font-weight: 500; }
+.set-desc { font-size: 12px; color: var(--t4); line-height: 1.65; max-width: 560px; }
+.set-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.set-kv { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 14px; align-items: start; padding: 14px 20px; border-top: 1px solid var(--line); }
+.set-kv:first-child { border-top: 0; }
+.set-kv .k { font-size: 12.5px; color: var(--t3); line-height: 1.7; }
+.set-kv .v { font-size: 12.5px; color: var(--t1); line-height: 1.7; min-width: 0; word-break: break-all; }
+.set-kv .v.mono { font-family: var(--mono); font-size: 12px; color: var(--t2); }
+.set-path { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.set-path .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-about { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 20px; }
+.set-about .ver-big { font-size: 20px; font-weight: 600; color: var(--t1); font-variant-numeric: tabular-nums; }
+.set-about .sub { font-size: 12px; color: var(--t4); margin-top: 4px; }
+
+.sw {
+  position: relative; flex: none;
+  width: 40px; height: 22px; padding: 0;
+  border-radius: 999px;
+  background: #dfe3e8;
+  border: 0;
+  cursor: pointer;
+  transition: background .18s var(--ease);
+}
+.sw::after {
+  content: ""; position: absolute; top: 3px; left: 3px;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(24, 36, 49, .22);
+  transition: transform .18s var(--ease);
+}
+.sw.is-on { background: var(--brand); }
+.sw.is-on::after { transform: translateX(18px); }
+.sw[disabled] { opacity: .45; cursor: not-allowed; }
+.sw.is-busy::after { animation: pulse 1s infinite; }
+
+/* ============================================================
+   本地改名
+   ============================================================ */
+.renamer-page { max-width: 1280px; }
+.ren-path-row { display: flex; align-items: center; gap: 10px; padding: 14px 20px 16px; }
+.ren-path-row .search { flex: 1; min-width: 0; }
+.ren-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 20px 14px; }
+.ren-scan-note { padding: 0 20px 16px; font-size: 12px; color: var(--t4); line-height: 1.7; }
+.ren-warn {
+  margin: 0 20px 14px; padding: 10px 12px;
+  border-radius: 10px; background: #fdf6e7; border: 1px solid #f3e3bd;
+  font-size: 12px; color: #7a5a17; line-height: 1.7;
+}
+.ren-warn ul { margin: 0; padding-left: 17px; }
+.show-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+.show-head .l { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.show-head h3 { font-size: 15px; font-weight: 600; color: var(--t1); }
+.show-head .p { font-family: var(--mono); font-size: 11.5px; color: var(--t4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.season-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 20px; background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.season-head .l { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.season-head .s { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--brand); }
+.season-head .f { font-size: 12px; color: var(--t3); }
+.season-head .c { font-size: 11.5px; color: var(--t4); }
+.season-head .r { display: flex; align-items: center; gap: 12px; flex: none; }
+.ren-tbl { --cols: 34px minmax(180px, 1.2fr) minmax(200px, 1fr) minmax(190px, 1fr); min-width: 620px; }
+.ren-table-wrap { overflow-x: auto; }
+.ren-tbl .tbl-head, .ren-tbl .trow { padding: 0 20px; }
+.file-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.file-cell svg { width: 15px; height: 15px; flex: none; color: var(--t4); }
+.file-cell .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--t1); }
+.target-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.target-cell .input { height: 32px; min-width: 0; font-family: var(--mono); font-size: 12px; }
+.target-cell .input.is-edited { border-color: var(--brand-line); background: var(--brand-soft-2); }
+.ren-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 14px 20px; }
+.ren-actions .l { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ren-actions .r { display: flex; align-items: center; gap: 10px; }
+.ren-actions .cnt { font-size: 12.5px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.ren-actions .cnt b { color: var(--t1); font-weight: 600; }
+.ren-actions select.input { width: 132px; height: 32px; }
+.ren-split { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--surface-2); flex-wrap: wrap; }
+.ren-split .lab { font-size: 12.5px; color: var(--t3); }
+.ren-split .input { height: 32px; width: 210px; }
+.ren-split .sel { width: 120px; }
+.ren-progress-box { padding: 4px 0; }
+.ren-progress-meta { margin-top: 12px; font-size: 12.5px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.ren-result-sum { display: flex; gap: 16px; padding: 2px 0 14px; font-size: 13px; color: var(--t3); }
+.ren-result-sum b { font-size: 17px; font-weight: 600; }
+.ren-log-item { padding: 10px 0; border-top: 1px solid var(--line); }
+.ren-log-item:first-child { border-top: 0; }
+.ren-log-item .h { display: flex; justify-content: space-between; font: 11px/1.6 var(--mono); color: var(--t4); }
+.ren-log-item .m { margin-top: 3px; font-size: 12.5px; color: var(--t2); line-height: 1.6; }
+.ren-log-item.lv-warn .h .lv { color: #b8860b; }
+.ren-log-item.lv-error .m { color: var(--danger); }
+.ren-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap; }
+.ren-chip.is-brand { color: var(--brand); background: var(--brand-soft); }
+.ren-chip.is-success { color: #0f7b3f; background: #e8f6ee; }
+.ren-chip.is-warn { color: #8a6410; background: #fdf3dc; }
+.ren-chip.is-danger { color: var(--danger); background: var(--danger-bg); }
+.ren-chip.is-muted { color: var(--t3); background: var(--surface-3); }
+.ren-check { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--t3); cursor: pointer; }
+.ren-check:hover { color: var(--t1); }
+.ren-switch { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--t3); }
+.ren-switch .sw { width: 32px; height: 18px; }
+.ren-switch .sw::after { width: 12px; height: 12px; top: 3px; left: 3px; }
+.ren-switch .sw.is-on::after { transform: translateX(14px); }
+.season-head .cb { width: 17px; height: 17px; }
+.ren-result-tbl { --cols: minmax(140px, 1fr) minmax(130px, 1fr) 84px minmax(120px, 1fr); min-width: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.ren-result-tbl .tbl-head, .ren-result-tbl .trow { padding: 0 12px; }
+.ren-result-tbl .trow { cursor: default; }
+.ren-result-tbl .cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ren-tbl .trow { cursor: pointer; }
+.ren-tbl .cell:nth-child(4) { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ren-tbl .cell:nth-child(4) .dim { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 1280px) {
+  .flow-grid { grid-template-columns: 1fr; }
+  .today-grid { grid-template-columns: 1fr; }
+  .settings-rows { padding: 0 16px 4px; }
+}
+
+@media (max-width: 900px) {
+  .ren-tbl .tbl-head, .ren-tbl .trow { padding: 0 14px; }
+  .ren-path-row { flex-wrap: wrap; }
+  .ren-path-row .search { width: 100%; }
+  .ren-actions .l { width: 100%; }
+  .set-row { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .set-actions { width: 100%; justify-content: flex-start; }
+  .settings-card .panel-head { flex-wrap: wrap; }
+}
+
+@media (max-width: 700px) {
+  .flow-grid { gap: 12px; }
+  .today-row { flex-wrap: wrap; }
+  .ren-split { gap: 8px; }
+  .ren-split .input { width: 100%; }
+  .ren-actions .r { width: 100%; justify-content: flex-end; }
+}
+
+@media (max-width: 900px) {
+  .tbl.ren-tbl { --cols: 30px minmax(160px, 1.1fr) minmax(190px, .9fr) 160px; min-width: 620px; }
+}
+@media (max-width: 700px) {
+  .tbl.ren-tbl { --cols: 28px minmax(140px, 1fr) minmax(168px, .9fr) 146px; min-width: 560px; }
+  .tbl.ren-result-tbl { --cols: minmax(110px, 1fr) 116px 74px minmax(96px, 1fr); min-width: 500px; }
+}
 
 /* ============================================================
    空态 / 骨架 / 占位
@@ -1543,6 +1781,7 @@ select.input option { color: var(--t1); background: #fff; }
     <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17.5 3.5 20.5 6.5l-3 3M20.5 6.5H8a4 4 0 0 0-4 4v1M6.5 20.5 3.5 17.5l3-3M3.5 17.5H16a4 4 0 0 0 4-4v-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 13.5h.01M9.5 13.5h.01M13 13.5h.01M16.5 13.5h.01M8 16.5h8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.5l-1.8-5.9L4.5 10.8 10.2 9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M18.5 16.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M19.4 13.5a7.9 7.9 0 0 0 0-3l1.8-1.4-1.9-3.3-2.1.9a7.8 7.8 0 0 0-2.6-1.5L14.3 2h-4.6l-.3 3.2a7.8 7.8 0 0 0-2.6 1.5l-2.1-.9L2.8 9.1l1.8 1.4a7.9 7.9 0 0 0 0 3l-1.8 1.4 1.9 3.3 2.1-.9a7.8 7.8 0 0 0 2.6 1.5l.3 3.2h4.6l.3-3.2a7.8 7.8 0 0 0 2.6-1.5l2.1.9 1.9-3.3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
     <symbol id="i-square-dashed" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M9 9h6v6H9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 2"/></symbol>
   </defs>
 </svg>
@@ -1713,6 +1952,131 @@ const SEED = {
       { name: '进击的巨人', path: '/emby/动漫/进击的巨人', children: [{ name: 'Season 4', path: '/emby/动漫/进击的巨人/Season 4' }] },
       { name: '间谍过家家', path: '/emby/动漫/间谍过家家', children: [{ name: 'Season 2', path: '/emby/动漫/间谍过家家/Season 2' }] }
     ]
+  },
+  /* 云盘上传执行记录（字段与 UploadExecution 一致，供「今天」汇总与最近活动） */
+  uploads: [
+    {
+      id: 7006, task_id: 301, task_name: '纪录片 · 地球脉动', local_dir: 'D:\\Downloads\\地球脉动',
+      remote_dir: '/media/documentary/地球脉动', server_id: 1, season: 1, start_episode: 1, rename_rule_id: 2,
+      template: '{name}.S{season}E{episode}.{ext}', episode_pattern: null, conflict_policy: 'skip',
+      concurrency: 2, retry_times: 2, dry_run: false, status: 'running',
+      file_total: 96, file_success: 41, file_skipped: 3, file_failed: 0, bytes_uploaded: 12884901888,
+      duration_seconds: null, log_path: 'upload_logs/execution_7006.log',
+      started_time: '2026-12-12 13:58:12', finished_time: null, created_time: '2026-12-12 13:57:40',
+      error_code: null, error_message: null, trigger_source: 'automation', trigger_ref: 'round 3', trigger_name: '纪录片追更'
+    },
+    {
+      id: 7005, task_id: 302, task_name: '电视剧 · 大江大河', local_dir: 'D:\\Downloads\\大江大河',
+      remote_dir: '/media/tv/大江大河', server_id: 1, season: 1, start_episode: 1, rename_rule_id: 1,
+      template: '{name}.S{season}E{episode}.{ext}', episode_pattern: null, conflict_policy: 'skip',
+      concurrency: 2, retry_times: 2, dry_run: false, status: 'success',
+      file_total: 24, file_success: 24, file_skipped: 2, file_failed: 0, bytes_uploaded: 9663676416,
+      duration_seconds: 398, log_path: 'upload_logs/execution_7005.log',
+      started_time: '2026-12-12 11:20:03', finished_time: '2026-12-12 11:26:41', created_time: '2026-12-12 11:19:36',
+      error_code: null, error_message: null, trigger_source: 'manual', trigger_ref: null, trigger_name: null
+    },
+    {
+      id: 7004, task_id: 303, task_name: '动漫 · 进击的巨人', local_dir: 'D:\\Downloads\\进击的巨人',
+      remote_dir: '/media/anime/进击的巨人', server_id: 1, season: 4, start_episode: 1, rename_rule_id: 1,
+      template: '{name}.S{season}E{episode}.{ext}', episode_pattern: null, conflict_policy: 'suffix',
+      concurrency: 2, retry_times: 2, dry_run: false, status: 'fail',
+      file_total: 18, file_success: 12, file_skipped: 0, file_failed: 6, bytes_uploaded: 5368709120,
+      duration_seconds: 246, log_path: 'upload_logs/execution_7004.log',
+      started_time: '2026-12-12 09:12:00', finished_time: '2026-12-12 09:16:06', created_time: '2026-12-12 09:11:28',
+      error_code: 'B_UPLOAD_FAILED', error_message: 'PUT /api/fs/put 失败：503 Service Unavailable', trigger_source: 'manual', trigger_ref: null, trigger_name: null
+    }
+  ],
+  /* 自动追更任务（字段与 AutomationTask 一致） */
+  automationTasks: [
+    {
+      id: 501, name: '纪录片追更', upload_task_id: 301, upload_task_name: '纪录片 · 地球脉动',
+      openlist_task_id: 4, openlist_task_name: '纪录片', upload_concurrency: 2, upload_retry_times: 2,
+      openlist_mode: 'incremental', idle_wait_timeout: 600, stage_timeout: 3600, interval_seconds: 1800,
+      last_round_no: 3, consecutive_failures: 4, scan_time: '2026-12-12 13:50:00', is_running: true,
+      created_time: '2026-12-01 10:20:00', updated_time: '2026-12-12 13:58:00'
+    },
+    {
+      id: 502, name: '电视剧追更', upload_task_id: 302, upload_task_name: '电视剧 · 大江大河',
+      openlist_task_id: 2, openlist_task_name: '电视剧', upload_concurrency: 2, upload_retry_times: 2,
+      openlist_mode: 'incremental', idle_wait_timeout: 600, stage_timeout: 3600, interval_seconds: 1800,
+      last_round_no: 12, consecutive_failures: 0, scan_time: '2026-12-12 14:00:00', is_running: true,
+      created_time: '2026-11-20 21:05:00', updated_time: '2026-12-12 14:00:00'
+    },
+    {
+      id: 503, name: '动漫追更', upload_task_id: 303, upload_task_name: '动漫 · 进击的巨人',
+      openlist_task_id: 3, openlist_task_name: '动漫', upload_concurrency: 2, upload_retry_times: 2,
+      openlist_mode: 'incremental', idle_wait_timeout: 600, stage_timeout: 3600, interval_seconds: 3600,
+      last_round_no: 7, consecutive_failures: 1, scan_time: '2026-12-12 09:10:00', is_running: false,
+      created_time: '2026-12-02 08:40:00', updated_time: '2026-12-12 09:16:00'
+    }
+  ],
+  /* 追更活跃轮次（字段与 AutomationActiveTask 一致） */
+  automationActive: [
+    {
+      task_id: 501, task_name: '纪录片追更', phase: 'upload', run_id: 8801, round_no: 3,
+      next_round_at: '2026-12-12 14:58:00', log_path: 'automation_logs/run_8801.log', started_time: '2026-12-12 13:58:00'
+    },
+    {
+      task_id: 502, task_name: '电视剧追更', phase: 'wait_next_round', run_id: 8802, round_no: 12,
+      next_round_at: '2026-12-12 14:30:00', log_path: 'automation_logs/run_8802.log', started_time: '2026-12-12 13:59:00'
+    }
+  ],
+  /* 本地改名扫描示例（字段与 RenameScanResult 一致） */
+  renameScan: {
+    root: 'D:\\Media\\Anime',
+    root_name: 'Anime',
+    warnings: [],
+    stats: { shows: 2, seasons: 2, files: 9, unrecognized: 1, conflicts: 2, noop: 1, half_episodes: 1 },
+    shows: [
+      {
+        name: '进击的巨人', path: 'D:\\Media\\Anime\\进击的巨人', level: 2, warnings: [],
+        seasons: [
+          {
+            season: 4, folder_name: 'Season 4', folder_path: 'D:\\Media\\Anime\\进击的巨人\\Season 4', warnings: [],
+            files: [
+              { name: '进击的巨人 第01话.mp4', folder: 'D:\\Media\\Anime\\进击的巨人\\Season 4', season: 4, ext: '.mp4', kind: 'video', episode: 1, auto_number: null, lang_tag: 'CHS', half: false, renumber: 0, new_name: 'S04E01.CHS.mp4', status: 'ok', conflict_with: null },
+              { name: '进击的巨人 第02话.mp4', folder: 'D:\\Media\\Anime\\进击的巨人\\Season 4', season: 4, ext: '.mp4', kind: 'video', episode: 2, auto_number: null, lang_tag: 'CHS', half: false, renumber: 0, new_name: 'S04E02.CHS.mp4', status: 'ok', conflict_with: null },
+              { name: '进击的巨人 第03话.mp4', folder: 'D:\\Media\\Anime\\进击的巨人\\Season 4', season: 4, ext: '.mp4', kind: 'video', episode: 3, auto_number: null, lang_tag: 'CHS', half: false, renumber: 0, new_name: 'S04E03.CHS.mp4', status: 'exists', conflict_with: 'S04E03.CHS.mp4' },
+              { name: 'S04E04.CHS.mp4', folder: 'D:\\Media\\Anime\\进击的巨人\\Season 4', season: 4, ext: '.mp4', kind: 'video', episode: 4, auto_number: null, lang_tag: null, half: false, renumber: 0, new_name: 'S04E04.CHS.mp4', status: 'noop', conflict_with: null },
+              { name: '进击的巨人 第05话.5.mkv', folder: 'D:\\Media\\Anime\\进击的巨人\\Season 4', season: 4, ext: '.mkv', kind: 'video', episode: 5, auto_number: null, lang_tag: 'CHS', half: true, renumber: 0, new_name: 'S04E05.5.CHS.mkv', status: 'ok', conflict_with: null },
+              { name: '进击的巨人 SP.mkv', folder: 'D:\\Media\\Anime\\进击的巨人\\Season 4', season: 4, ext: '.mkv', kind: 'video', episode: null, auto_number: 6, lang_tag: 'CHS', half: false, renumber: 0, new_name: '', status: 'duplicate', conflict_with: null }
+            ]
+          }
+        ]
+      },
+      {
+        name: '间谍过家家', path: 'D:\\Media\\Anime\\间谍过家家', level: 1, warnings: ['一级结构：剧集文件夹内直接放视频，已按 Season 2 处理'],
+        seasons: [
+          {
+            season: 2, folder_name: 'Season 2', folder_path: 'D:\\Media\\Anime\\间谍过家家\\Season 2', warnings: [],
+            files: [
+              { name: '[Lilith-Raws] SPY×FAMILY - 01 [Baha][WEB-DL][1080p][AVC AAC][CHT][MP4].mp4', folder: 'D:\\Media\\Anime\\间谍过家家\\Season 2', season: 2, ext: '.mp4', kind: 'video', episode: 1, auto_number: null, lang_tag: 'CHT', half: false, renumber: 0, new_name: 'S02E01.CHT.mp4', status: 'ok', conflict_with: null },
+              { name: '[Lilith-Raws] SPY×FAMILY - 02 [Baha][WEB-DL][1080p][AVC AAC][CHT][MP4].mp4', folder: 'D:\\Media\\Anime\\间谍过家家\\Season 2', season: 2, ext: '.mp4', kind: 'video', episode: 2, auto_number: null, lang_tag: 'CHT', half: false, renumber: 0, new_name: 'S02E02.CHT.mp4', status: 'ok', conflict_with: null },
+              { name: '[Lilith-Raws] SPY×FAMILY - 02v2 [Baha][WEB-DL][1080p][AVC AAC][CHT][MP4].mp4', folder: 'D:\\Media\\Anime\\间谍过家家\\Season 2', season: 2, ext: '.mp4', kind: 'video', episode: 2, auto_number: null, lang_tag: 'CHT', half: false, renumber: 0, new_name: 'S02E02.CHT.mp4', status: 'duplicate', conflict_with: 'S02E02.CHT.mp4' }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  /* 本地改名操作日志（字段与 RenameLogEntry 一致） */
+  renameLogs: [
+    { ts: '2026-12-12 14:02:11', level: 'info', message: '批量重命名完成：成功 6，跳过 2，失败 1', detail: null },
+    { ts: '2026-12-12 14:02:10', level: 'warn', message: '跳过 进击的巨人 第03话.mp4：目标 S04E03.CHS.mp4 已存在', detail: null },
+    { ts: '2026-12-12 14:02:07', level: 'error', message: '重命名失败：S02E03.CHT.mp4 被其他程序占用', detail: null },
+    { ts: '2026-12-11 21:30:04', level: 'info', message: '扫描 D://Media//Anime：2 个剧集 / 2 个季 / 9 个文件', detail: null }
+  ],
+  /* 设置页数据（字段与 DesktopInfo 一致） */
+  desktop: {
+    is_desktop: true,
+    version: '5.0.0',
+    autostart_supported: true,
+    autostart: true,
+    start_minimized: true,
+    close_to_tray: true,
+    data_dir: 'C:\\Users\\15363\\AppData\\Roaming\\up-video-strm',
+    log_file: 'C:\\Users\\15363\\AppData\\Roaming\\up-video-strm\\logs\\app.log',
+    exe_path: 'C:\\Program Files\\up-video-strm\\up-video-strm.exe'
   }
 };
 
@@ -1724,6 +2088,30 @@ const state = {
   module: 'STRM 生成',
   tasks: JSON.parse(JSON.stringify(SEED.tasks)),
   executions: JSON.parse(JSON.stringify(SEED.executions)),
+  uploads: JSON.parse(JSON.stringify(SEED.uploads)),
+  automationTasks: JSON.parse(JSON.stringify(SEED.automationTasks)),
+  automationActive: JSON.parse(JSON.stringify(SEED.automationActive)),
+  desktop: JSON.parse(JSON.stringify(SEED.desktop)),
+  settingsSaving: '',
+  rename: {
+    root: '',
+    scanned: false,
+    scanning: false,
+    checked: new Set(),
+    edited: {},
+    keepLang: true,
+    autoNumber: false,
+    conflictMode: 'skip',
+    splits: {},
+    splitDraft: {},
+    renumber: {},
+    logsOpen: false,
+    executing: false,
+    progress: { done: 0, total: 0, renamed: 0, skipped: 0, failed: 0 },
+    results: [],
+    logs: JSON.parse(JSON.stringify(SEED.renameLogs)),
+    scan: JSON.parse(JSON.stringify(SEED.renameScan))
+  },
   server: JSON.parse(JSON.stringify(SEED.server)),
   config: JSON.parse(JSON.stringify(SEED.config)),
   cache: JSON.parse(JSON.stringify(SEED.cache)),
@@ -1786,14 +2174,15 @@ const PAGES = {
   realtime: { mod: 'STRM 生成', title: '运行详情', sub: '实时进度与日志' },
   history: { mod: 'STRM 生成', title: '运行记录', sub: '历次执行与日志回放' },
   config: { mod: '连接与格式', title: '服务器与格式', sub: '连接、格式与生成设置' },
-  today: { mod: '概览', title: '今天', ghost: '今天' },
+  today: { mod: '概览', title: '今天' },
+  settings: { mod: '全局', title: '设置' },
   upload: { mod: '云盘上传', title: '任务', ghost: '云盘上传' },
   automation: { mod: '自动追更', title: '任务', ghost: '自动追更' },
-  renamer: { mod: '本地改名', title: '批量改名', ghost: '本地改名' }
+  renamer: { mod: '本地改名', title: '批量改名' }
 };
 
 const NAV = [
-  { group: '概览', items: [{ id: 'today', label: '今天', icon: 'sun', tag: '占位' }] },
+  { group: '概览', items: [{ id: 'today', label: '今天', icon: 'sun' }] },
   {
     group: 'STRM 生成',
     items: [
@@ -1808,7 +2197,7 @@ const NAV = [
     items: [
       { id: 'upload', label: '云盘上传', icon: 'upload', tag: '占位' },
       { id: 'automation', label: '自动追更', icon: 'repeat', tag: '占位' },
-      { id: 'renamer', label: '本地改名', icon: 'edit', tag: '占位' }
+      { id: 'renamer', label: '本地改名', icon: 'edit' }
     ]
   }
 ];
@@ -1844,6 +2233,9 @@ function renderSidebar() {
       '<button class="nav-item' + (state.page === 'config' ? ' is-active' : '') + '" data-page="config">' +
         icon('server') + '<span class="nav-txt">连接与格式</span><span class="dot dot--' + dotCls + '"></span>' +
       '</button>' +
+      '<button class="nav-item' + (state.page === 'settings' ? ' is-active' : '') + '" data-page="settings">' +
+        icon('settings') + '<span class="nav-txt">设置</span>' +
+      '</button>' +
       '<div class="server-mini"><span class="dot dot--' + dotCls + '"></span><span>' + esc(serverHost()) + '</span><em>' + statusText + '</em></div>' +
     '</div>';
 }
@@ -1869,16 +2261,36 @@ function renderTopbar() {
     '</div>';
 }
 
+function pageSkeleton() {
+  return '<div class="page"><div class="today-head">' +
+    '<div class="sk" style="width:132px;height:12px"></div>' +
+    '<div class="sk" style="width:220px;height:26px;margin-top:10px"></div>' +
+    '<div class="sk" style="width:360px;height:13px;margin-top:10px"></div></div>' +
+    '<div class="flow-grid">' + new Array(3).fill('<div class="panel" style="padding:18px 20px;gap:12px"><div class="sk" style="width:96px;height:12px"></div>' +
+      '<div class="sk" style="width:70%;height:20px"></div><div class="sk" style="width:90%;height:12px"></div>' +
+      '<div class="sk" style="width:100%;height:6px;margin-top:16px"></div></div>').join('') + '</div>' +
+    '<div class="today-grid"><div class="panel" style="padding:18px"><div class="sk" style="width:120px;height:14px"></div>' +
+      '<div class="sk" style="width:100%;height:44px;margin-top:16px"></div><div class="sk" style="width:100%;height:44px;margin-top:8px"></div></div>' +
+      '<div class="panel" style="padding:18px"><div class="sk" style="width:96px;height:14px"></div>' +
+      '<div class="sk" style="width:100%;height:40px;margin-top:16px"></div><div class="sk" style="width:100%;height:40px;margin-top:8px"></div><div class="sk" style="width:100%;height:40px;margin-top:8px"></div></div></div></div>';
+}
 function renderView() {
+  if (state.skeleton && (state.page === 'today' || state.page === 'settings' || state.page === 'renamer')) {
+    $('#view').innerHTML = pageSkeleton();
+    return;
+  }
   if (PAGES[state.page] && PAGES[state.page].ghost) {
     $('#view').innerHTML = renderGhost(PAGES[state.page].ghost);
     return;
   }
-  if (state.page === 'tasks') $('#view').innerHTML = renderTasks();
+  if (state.page === 'today') $('#view').innerHTML = renderToday();
+  else if (state.page === 'settings') $('#view').innerHTML = renderSettings();
+  else if (state.page === 'tasks') $('#view').innerHTML = renderTasks();
   else if (state.page === 'exec') $('#view').innerHTML = renderExec();
   else if (state.page === 'realtime') $('#view').innerHTML = renderRealtime();
   else if (state.page === 'history') $('#view').innerHTML = renderHistory();
   else if (state.page === 'config') $('#view').innerHTML = renderConfig();
+  else if (state.page === 'renamer') $('#view').innerHTML = renderRenamer();
 }
 
 function renderAll() {
@@ -1909,17 +2321,581 @@ function go(page) {
 function renderGhost(name) {
   return '<div class="page page--narrow">' +
     '<div class="page-head"><div><h1 class="page-title">' + esc(name) + '</h1>' +
-      '<p class="page-desc">本次重构仅覆盖「STRM 生成」与「连接与格式」，其他模块保留原有实现，菜单仅作占位。</p></div></div>' +
+      '<p class="page-desc">本次重构覆盖「今天」「STRM 生成」「连接与格式」「本地改名」与「设置」；云盘上传与自动追更保留原有实现，菜单仅作占位。</p></div></div>' +
     '<div class="ghost-frame">' +
       '<span class="tag">PLACEHOLDER</span>' +
       '<h3>' + esc(name) + ' 模块未纳入本次演示</h3>' +
-      '<p>该模块的任务列表、执行与记录页面仍使用现有界面；此处不展开内容，避免与重构范围混在一起评审。从左侧「STRM 生成」或「连接与格式」进入完整流程。</p>' +
+      '<p>该模块的任务列表、执行与记录页面仍使用现有界面；此处不展开内容，避免与重构范围混在一起评审。可从左侧「今天」「STRM 生成」「连接与格式」或「本地改名」进入完整流程。</p>' +
       '<div class="ghost-skeleton"><div class="ln short"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div></div>' +
       '<div class="empty" style="padding:0"><div class="acts"><button class="btn btn--sm" data-page="tasks">' + icon('list') + '前往 STRM 任务</button>' +
       '<button class="btn btn--sm" data-page="config">' + icon('server') + '前往连接与格式</button></div></div>' +
     '</div></div>';
 }
 
+/* ============================================================
+   3.5 今天 / 设置 / 本地改名
+   ============================================================ */
+const WEEK_CN = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+function shortTime(s) {
+  if (!s) return '—';
+  const t = String(s);
+  return t.length >= 16 ? t.slice(5, 16) : t;
+}
+function latestByStart(list) {
+  return list.slice()
+    .sort((a, b) => (parseTs(b.started_time || b.created_time) || 0) - (parseTs(a.started_time || a.created_time) || 0))[0] || null;
+}
+function uploadLatest() {
+  return latestByStart(state.uploads);
+}
+function todayCounts() {
+  const s = runningExecs().length;
+  const u = state.uploads.filter((x) => x.status === 'running').length;
+  const a = state.automationActive.length;
+  return { s: s, u: u, a: a, total: s + u + a };
+}
+function todayIsEmpty() {
+  if (state.demoEmpty) return true;
+  return !state.tasks.length && !state.executions.length && !state.uploads.length && !state.automationTasks.length;
+}
+function flowTone(t) {
+  const map = { running: '执行中', success: '上次成功', fail: '上次失败', neutral: '未运行' };
+  return '<span class="flow-tone is-' + t + '"><i></i>' + map[t] + '</span>';
+}
+function flowCard(o) {
+  return '<button class="flow-card" data-page="' + o.page + '">' +
+    '<span class="flow-top"><span class="flow-mod">' + icon(o.icon) + o.mod + '</span>' + flowTone(o.tone) + '</span>' +
+    '<span class="flow-title">' + esc(o.headline) + '</span>' +
+    '<span class="flow-sum">' + esc(o.summary) + '</span>' +
+    (o.progress != null ? '<span class="flow-progress"><span class="bar"><i style="width:' + o.progress + '%"></i></span><span class="pct">' + o.progress + '%</span></span>' : '') +
+    '<span class="flow-foot"><span>' + esc(o.action) + '</span>' + icon('arrow-right') + '</span>' +
+  '</button>';
+}
+function attentionItems() {
+  const items = [];
+  state.tasks.forEach((t) => {
+    const le = lastExecOf(t);
+    if (le && le.status === 'fail') {
+      items.push({ title: t.name, reason: le.error_message || '上次生成失败，去运行记录看原因', page: 'history', act: 'attention-hist', id: le.id, tone: 'fail' });
+    }
+  });
+  const u = uploadLatest();
+  if (u && u.status === 'fail') {
+    items.push({ title: u.task_name, reason: u.error_message || '上次上传失败，去运行记录看原因', page: 'upload', tone: 'fail' });
+  }
+  state.automationTasks.forEach((t) => {
+    if (t.consecutive_failures >= 3) {
+      items.push({ title: t.name, reason: '连续失败 ' + t.consecutive_failures + ' 次，已暂停自动执行', page: 'automation', tone: 'warn' });
+    }
+  });
+  return items.slice(0, 3);
+}
+function activityItems() {
+  const merged = [];
+  state.executions.forEach((e) => merged.push({
+    kind: 'strm', id: e.id, name: e.task_name, status: e.status,
+    time: e.started_time || e.created_time,
+    meta: 'STRM 生成 · ' + num(e.video_success_count) + '/' + num(e.video_total_count) + ' 个视频'
+  }));
+  state.uploads.forEach((u) => merged.push({
+    kind: 'upload', id: u.id, name: u.task_name, status: u.status,
+    time: u.started_time || u.created_time,
+    meta: '云盘上传 · ' + num(u.file_success) + '/' + num(u.file_total) + ' 个文件'
+  }));
+  return merged
+    .filter((x) => x.time)
+    .sort((a, b) => (parseTs(b.time) || 0) - (parseTs(a.time) || 0))
+    .slice(0, 5);
+}
+function renderToday() {
+  const c = todayCounts();
+  const d = new Date();
+  const dateStr = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 · ' + WEEK_CN[d.getDay()];
+  const sLast = latestByStart(state.executions);
+  const uLast = uploadLatest();
+  const flowHtml =
+    flowCard({
+      mod: 'STRM 生成', icon: 'list', page: 'tasks',
+      headline: c.s > 0 ? c.s + ' 个任务正在生成' : '生成链路空闲',
+      summary: sLast ? '上次 ' + shortTime(sLast.started_time) + ' · ' + num(sLast.video_success_count) + '/' + num(sLast.video_total_count) + ' 个视频' : '还没有运行记录，可以先建一个任务试试。',
+      tone: c.s > 0 ? 'running' : sLast && sLast.status === 'fail' ? 'fail' : sLast ? 'success' : 'neutral',
+      progress: sLast ? pct(sLast.video_success_count, sLast.video_total_count) : null,
+      action: '去看生成任务'
+    }) +
+    flowCard({
+      mod: '云盘上传', icon: 'upload', page: 'upload',
+      headline: c.u > 0 ? c.u + ' 个任务正在上传' : '上传链路空闲',
+      summary: uLast ? '上次 ' + shortTime(uLast.started_time) + ' · 成功 ' + num(uLast.file_success) + ' / 共 ' + num(uLast.file_total) + ' 个文件' : '还没有上传记录，先把要追的剧集放进来。',
+      tone: c.u > 0 ? 'running' : uLast && uLast.status === 'fail' ? 'fail' : uLast ? 'success' : 'neutral',
+      progress: uLast ? pct(uLast.file_success, uLast.file_total) : null,
+      action: '去看上传任务'
+    }) +
+    flowCard({
+      mod: '自动追更', icon: 'repeat', page: 'automation',
+      headline: state.automationTasks.length ? '已配置 ' + state.automationTasks.length + ' 个追更任务' : '还没有自动追更任务',
+      summary: c.a > 0 ? c.a + ' 个轮次进行中，追更会按轮次自动串起生成与上传。' : '把「生成」和「上传」串起来后，追更会自己按轮次跑。',
+      tone: c.a > 0 ? 'running' : 'neutral',
+      progress: null,
+      action: '去看追更配置'
+    });
+
+  let body;
+  if (todayIsEmpty()) {
+    body = '<section class="panel"><div class="empty" style="padding:64px 24px">' +
+      '<div class="ico">' + icon('sparkle') + '</div>' +
+      '<h4>先从连接开始</h4>' +
+      '<p>三步就能跑起来：连接 OpenList 与云盘 → 新建一个任务 → 点击开始执行。这里会变成你的每日总览。</p>' +
+      '<div class="acts"><button class="btn btn--sm btn--primary" data-page="config">' + icon('server') + '去连接与格式</button>' +
+      '<button class="btn btn--sm" data-page="tasks">' + icon('plus') + '新建任务</button></div>' +
+    '</div></section>';
+  } else {
+    const att = attentionItems();
+    const acts = activityItems();
+    const attHtml = att.length
+      ? att.map((it) => '<div class="today-row"><span class="att-dot' + (it.tone === 'warn' ? ' is-warn' : '') + '"></span>' +
+          '<div class="main"><span class="t">' + esc(it.title) + '</span><span class="d" data-tip="' + esc(it.reason) + '">' + esc(it.reason) + '</span></div>' +
+          '<button class="btn btn--text" data-act="' + (it.act || 'today-goto') + '" data-page="' + it.page + '"' + (it.id ? ' data-id="' + it.id + '"' : '') + '>去处理' + icon('chevron-right') + '</button>' +
+        '</div>').join('')
+      : '<div class="today-empty"><b>没有需要处理的事</b>最近一次执行都正常。</div>';
+    const actHtml = acts.length
+      ? acts.map((a) => '<div class="today-row">' + statusPill(a.status) +
+          '<div class="main"><span class="t">' + esc(a.name) + '</span><span class="d">' + esc(a.meta) + '</span></div>' +
+          '<span class="meta">' + relTime(a.time) + '</span>' +
+          '<button class="btn btn--text" data-act="today-open" data-kind="' + a.kind + '" data-id="' + a.id + '">看详情</button>' +
+        '</div>').join('')
+      : '<div class="today-empty"><b>还没有运行记录</b>点任意模块的「开始执行」后，这里会出现最近的活动。</div>';
+    body = '<div class="today-grid">' +
+      '<section class="panel today-block"><div class="panel-head"><div class="panel-title">' + icon('alert') + '需要你处理</div><span class="panel-sub">最多 3 条</span></div>' +
+        '<div class="today-block-body">' + attHtml + '</div></section>' +
+      '<section class="panel today-block"><div class="panel-head"><div class="panel-title">' + icon('activity') + '最近活动</div><span class="panel-sub">最近 5 条</span></div>' +
+        '<div class="today-block-body">' + actHtml + '</div></section>' +
+    '</div>';
+  }
+
+  return '<div class="page page--narrow today-page">' +
+    '<div class="today-head">' +
+      '<span class="today-date">' + icon('sun') + esc(dateStr) + '</span>' +
+      '<h1 class="today-title">今天</h1>' +
+      '<p class="today-intro">' + (c.total > 0 ? c.total + ' 个任务正在执行' : '当前没有正在执行的链路') +
+        '<span class="dim" style="margin-left:8px">生成 → 上传 → 追更，一屏看清。</span></p>' +
+    '</div>' +
+    '<div class="flow-grid">' + flowHtml + '</div>' +
+    body +
+  '</div>';
+}
+
+/* ------------------------------------------------------------ 设置 */
+function swHtml(act, on, disabled, busy, attrs) {
+  return '<button class="sw' + (on ? ' is-on' : '') + (busy ? ' is-busy' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"' +
+    ' aria-label="' + act + '" data-act="' + act + '"' + (attrs || '') + (disabled ? ' disabled aria-disabled="true"' : '') + '></button>';
+}
+function setRow(title, desc, ctrl) {
+  return '<div class="set-row"><div class="set-label"><span class="set-title">' + esc(title) + '</span>' +
+    '<span class="set-desc">' + esc(desc) + '</span></div><div class="set-actions">' + ctrl + '</div></div>';
+}
+function setPathRow(k, path, canOpen) {
+  const val = path || '—';
+  return '<div class="set-kv"><span class="k">' + esc(k) + '</span><span class="v mono"><span class="set-path">' +
+    '<span class="p" data-tip="' + esc(val) + '">' + esc(val) + '</span>' +
+    (canOpen && path ? '<button class="btn btn--icon btn--sm btn--ghost" data-act="copy" data-copy="' + esc(path) + '" data-tip="复制路径">' + icon('copy') + '</button>' : '') +
+  '</span></span></div>';
+}
+function renderSettings() {
+  const d = state.desktop;
+  const busy = (k) => state.settingsSaving === k;
+  const web = !d.is_desktop;
+  const modeSeg = '<div class="segmented" role="group" aria-label="演示运行模式">' +
+    '<button data-act="demo-desktop" data-key="desktop" class="' + (d.is_desktop ? 'is-active' : '') + '">桌面版</button>' +
+    '<button data-act="demo-desktop" data-key="web" class="' + (web ? 'is-active' : '') + '">网页版</button>' +
+  '</div>';
+  return '<div class="page settings-page">' +
+    '<div class="page-head"><div><h1 class="page-title">设置</h1>' +
+      '<p class="page-desc">桌面外壳、数据目录与版本信息。桌面能力仅在 Windows 安装版中可用。</p></div>' +
+      '<div class="page-actions">' + modeSeg +
+        '<button class="btn btn--sm" data-act="settings-refresh">' + icon('refresh') + '刷新</button></div></div>' +
+    (web ? '<div class="settings-tip">' + icon('info') +
+      '<div><b>当前为网页版（源码运行）</b>：开机自启、托盘等桌面能力不可用，下方开关为只读展示。</div></div>' : '') +
+    '<section class="panel settings-card"><div class="panel-head">' +
+      '<div class="panel-title">' + icon('sliders') + '常规</div>' +
+      '<span class="panel-sub">写入本机后立即生效，托盘偏好重启后生效</span></div>' +
+      '<div class="settings-rows">' +
+        setRow('开机自动启动', '登录 Windows 后自动在后台启动服务（不弹窗口）。写入 HKCU Run，立即生效。',
+          swHtml('set-autostart', d.autostart, web || !d.autostart_supported, busy('autostart'))) +
+        setRow('启动时最小化到托盘', '双击启动时不显示窗口，只在托盘常驻；左键托盘图标可打开。',
+          swHtml('set-pref-start', d.start_minimized, web, busy('start_minimized'))) +
+        setRow('关闭窗口时最小化到托盘', '点 × 后服务继续运行；关闭后需从托盘菜单「退出」才会结束。',
+          swHtml('set-pref-close', d.close_to_tray, web, busy('close_to_tray'))) +
+        setRow('托盘图标显示', 'Windows 11 默认把新图标折叠进「^」，可写入固定标记（重启资源管理器后生效），或到任务栏设置手动开启。',
+          '<button class="btn btn--sm" data-act="fix-tray"' + (web || busy('tray') ? ' disabled' : '') + '>' + icon('lock') + (busy('tray') ? '写入中…' : '固定到任务栏') + '</button>' +
+          '<button class="btn btn--text" data-act="taskbar-settings"' + (web ? ' disabled' : '') + '>任务栏设置</button>') +
+      '</div></section>' +
+    '<section class="panel settings-card"><div class="panel-head">' +
+      '<div class="panel-title">' + icon('folder') + '数据与日志</div>' +
+      '<button class="btn btn--sm"' + (web ? ' disabled' : '') + ' data-act="open-data-dir">' + icon('folder-open') + '打开数据目录</button></div>' +
+      setPathRow('数据目录', d.data_dir, !web) +
+      setPathRow('日志文件', d.log_file, !web) +
+      setPathRow('程序路径', web ? '' : d.exe_path, false) +
+    '</section>' +
+    '<section class="panel settings-card"><div class="panel-head"><div class="panel-title">' + icon('info') + '关于</div></div>' +
+      '<div class="set-about"><div><div class="ver-big">v' + esc(d.version) + '</div>' +
+        '<div class="sub">up-video-strm · 本地优先，数据留在自己电脑上</div></div>' +
+        (d.is_desktop ? '<span class="pill pill--success"><i></i>Windows 桌面版</span>' : '<span class="chip">网页版</span>') +
+      '</div></section>' +
+  '</div>';
+}
+
+/* ------------------------------------------------------------ 本地改名 · 动作与模拟 */
+let renTimer = null;
+
+function renInitChecked() {
+  const r = state.rename;
+  r.checked = new Set();
+  r.scan.shows.forEach((show, si) => show.seasons.forEach((season, sei) => season.files.forEach((f, fi) => {
+    const usable = f.episode != null && !f.half && f.status !== 'unrecognized';
+    if (usable) r.checked.add(renK(si, sei, fi));
+  })));
+}
+function renScan(useSample) {
+  const r = state.rename;
+  const input = $('#ren-root');
+  let root = (input ? input.value : r.root).trim();
+  if (useSample && !root) root = SEED.renameScan.root;
+  if (!root) { toast('warn', '请先填写文件夹路径', '例如 D://Media//某剧'); if (input) input.focus(); return; }
+  r.root = root;
+  r.scanning = true;
+  renderView();
+  setTimeout(() => {
+    r.scanning = false;
+    r.scanned = true;
+    r.scan = JSON.parse(JSON.stringify(SEED.renameScan));
+    r.scan.root = root;
+    r.scan.root_name = root.replace(/^.*[\\/]/, '') || root;
+    r.scan.shows.forEach((sh) => sh.seasons.forEach((se) => se.files.forEach((f) => { delete f._done; })));
+    r.edited = {};
+    r.results = [];
+    r.splits = {};
+    r.splitDraft = {};
+    r.renumber = {};
+    renInitChecked();
+    renderView();
+    const total = renTotalCount();
+    toast('success', '扫描完成', r.scan.stats.shows + ' 个剧集 · ' + r.scan.stats.seasons + ' 个季 · ' + total + ' 个文件；默认勾选可识别的文件');
+  }, 620);
+}
+function renCheckedList() {
+  const r = state.rename;
+  const out = [];
+  r.scan.shows.forEach((show, si) => show.seasons.forEach((season, sei) => season.files.forEach((f, fi) => {
+    if (r.checked.has(renK(si, sei, fi))) out.push({ show: show, season: season, f: f, si: si, sei: sei, fi: fi });
+  })));
+  return out;
+}
+function renProgressHtml() {
+  return '<div class="ren-progress-box"><div class="progress-line">' +
+    '<div class="bar"><i id="ren-bar" style="width:0%"></i></div><span class="pct" id="ren-pct">0%</span></div>' +
+    '<div class="ren-progress-meta" id="ren-meta">已处理 0 / ' + renCheckedCount() + ' · 成功 0 · 跳过 0 · 失败 0</div></div>';
+}
+function renUpdateProgress() {
+  const r = state.rename;
+  const p = r.progress;
+  const percent = p.total ? Math.round((p.done / p.total) * 100) : 0;
+  const bar = $('#ren-bar');
+  const pctEl = $('#ren-pct');
+  const meta = $('#ren-meta');
+  if (bar) bar.style.width = percent + '%';
+  if (pctEl) pctEl.textContent = percent + '%';
+  if (meta) meta.textContent = '已处理 ' + p.done + ' / ' + p.total + ' · 成功 ' + p.renamed + ' · 跳过 ' + p.skipped + ' · 失败 ' + p.failed;
+}
+function renRun() {
+  const r = state.rename;
+  if (r.executing) return;
+  const picked = renCheckedList();
+  if (!picked.length) { toast('warn', '还没有勾选文件'); return; }
+  r.executing = true;
+  r.results = [];
+  r.progress = { done: 0, total: picked.length, renamed: 0, skipped: 0, failed: 0 };
+  renderView();
+  openModal({
+    title: '正在重命名',
+    small: true,
+    body: renProgressHtml(),
+    footHtml: '<button class="btn btn--sm" data-act="ren-abort">停止后续批次</button>'
+  });
+  let idx = 0;
+  clearInterval(renTimer);
+  renTimer = setInterval(() => {
+    if (!document.getElementById('modal')) { clearInterval(renTimer); r.executing = false; renderView(); return; }
+    const batch = picked.slice(idx, idx + 2);
+    batch.forEach((it) => {
+      const key = renK(it.si, it.sei, it.fi);
+      const target = r.edited[key] != null ? r.edited[key] : renTarget(it.show, it.season, it.f, it.fi);
+      let status = 'renamed';
+      let reason = '';
+      if (it.f.status === 'noop') { status = 'skipped'; reason = '已符合命名规则'; }
+      else if ((it.f.status === 'exists' || it.f.status === 'duplicate') && r.conflictMode === 'skip') {
+        status = 'skipped';
+        reason = '目标 ' + (it.f.conflict_with || target) + ' 已存在';
+      } else if (it.f.name.indexOf('v2') >= 0) {
+        status = 'failed';
+        reason = '文件被其他程序占用，重命名失败';
+      }
+      r.results.push({ name: it.f.name, new_name: target, status: status, reason: reason, note: '' });
+      r.progress.done += 1;
+      r.progress[status] += 1;
+      it.f._done = status;
+      r.checked.delete(key);
+    });
+    idx += batch.length;
+    renUpdateProgress();
+    if (idx >= picked.length) {
+      clearInterval(renTimer);
+      renFinish();
+    }
+  }, 110);
+}
+function renFinish() {
+  const r = state.rename;
+  r.executing = false;
+  closeModal();
+  renderView();
+  const sum = { renamed: 0, skipped: 0, failed: 0 };
+  r.results.forEach((x) => { sum[x.status] += 1; });
+  r.logs.unshift({
+    ts: nowStr(),
+    level: sum.failed ? 'warn' : 'info',
+    message: '批量重命名完成：成功 ' + sum.renamed + '，跳过 ' + sum.skipped + '，失败 ' + sum.failed,
+    detail: null
+  });
+  const problems = r.results.filter((x) => x.status !== 'renamed');
+  const body = '<div class="ren-result-sum"><span>成功 <b style="color:var(--success)">' + sum.renamed + '</b></span>' +
+    '<span>跳过 <b style="color:var(--t2)">' + sum.skipped + '</b></span>' +
+    '<span>失败 <b style="color:var(--danger)">' + sum.failed + '</b></span></div>' +
+    (problems.length
+      ? '<div class="tbl ren-result-tbl"><div class="tbl-head"><div class="cell">原文件名</div><div class="cell">目标文件名</div><div class="cell">状态</div><div class="cell">原因</div></div>' +
+        problems.map((x) => '<div class="trow"><div class="cell"><span class="nm" style="font-size:12px">' + esc(x.name) + '</span></div>' +
+          '<div class="cell mono" style="font-size:11.5px">' + esc(x.new_name) + '</div>' +
+          '<div class="cell">' + renChip(x.status === 'skipped' ? 'muted' : 'danger', x.status === 'skipped' ? '已跳过' : '失败') + '</div>' +
+          '<div class="cell" style="font-size:12px;color:var(--t3)">' + esc(x.reason || '—') + '</div></div>').join('') +
+        '</div>'
+      : '<div class="ren-result-sum" style="color:var(--success)">全部文件已按目标名称重命名完成。</div>');
+  openModal({
+    title: '重命名结果',
+    wide: true,
+    body: body,
+    footHtml: '<button class="btn btn--sm" data-act="close-modal">关闭</button>' +
+      '<button class="btn btn--sm btn--primary" data-act="ren-rescan">' + icon('refresh') + '重新扫描</button>'
+  });
+  const summary = sum.renamed + ' 个文件已重命名';
+  if (sum.renamed) toast('success', summary, sum.skipped + ' 个跳过 · ' + sum.failed + ' 个失败');
+  else toast('info', '本次没有文件被重命名', '可调整冲突策略或目标名后重试');
+}
+function renLogsHtml() {
+  const r = state.rename;
+  if (!r.logs.length) return '<div class="today-empty">暂无操作日志</div>';
+  return r.logs.map((l) => '<div class="ren-log-item lv-' + esc(l.level) + '">' +
+    '<div class="h"><span>' + esc(l.ts) + '</span><span class="lv">' + esc(l.level) + '</span></div>' +
+    '<div class="m">' + esc(l.message) + '</div></div>').join('');
+}
+function openRenLogs() {
+  openDrawer({
+    title: '操作日志',
+    sub: 'rename_logs',
+    body: '<div class="ren-log-toolbar" style="display:flex;gap:8px;margin-bottom:6px">' +
+      '<button class="btn btn--sm" data-act="ren-open-folder">' + icon('folder-open') + '打开日志文件夹</button>' +
+      '<button class="btn btn--sm" data-act="ren-log-refresh">' + icon('refresh') + '刷新</button></div>' +
+      '<div id="ren-log-list">' + renLogsHtml() + '</div>',
+    foot: '<span class="hint">日志文件为权威源，最多显示最近 200 条</span>' +
+      '<div class="right"><button class="btn btn--sm" data-act="close-drawer">关闭</button></div>',
+    wide: false
+  });
+}
+function renSplitApply(si, sei) {
+  const r = state.rename;
+  const season = r.scan.shows[si].seasons[sei];
+  const key = renSeasonKey(r.scan.shows[si], season);
+  const raw = (r.splitDraft[key] || '').trim();
+  const counts = raw.split(/[,，\s]+/).filter(Boolean).map((x) => Number(x));
+  if (!counts.length || counts.some((n) => !Number.isFinite(n) || n <= 0)) {
+    toast('warn', '拆分格式不正确', '填写每季集数，用逗号分隔，例如 2,1');
+    return;
+  }
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (total !== season.files.length) {
+    toast('error', '集数合计与文件数不一致', '当前 ' + total + '，文件 ' + season.files.length + ' 个');
+    return;
+  }
+  r.splits[key] = counts;
+  r.edited = {};
+  renderView();
+  toast('success', '已按拆分计划更新目标名', '共 ' + counts.length + ' 季 · 目标文件夹 Season 01 / Season 02 …');
+}
+
+/* ------------------------------------------------------------ 本地改名 */
+function pad2(n) { return String(n).padStart(2, '0'); }
+function renK(si, sei, fi) { return si + '-' + sei + '-' + fi; }
+function renSeasonKey(show, season) { return show.path + '\u0000' + (season.folder_name || ''); }
+function renLang(f) { return state.rename.keepLang && f.lang_tag ? '.' + f.lang_tag : ''; }
+function renTarget(show, season, f, fi) {
+  if (f.episode == null) {
+    if (!state.rename.autoNumber) return '';
+    return 'S' + pad2(season.season) + 'E' + pad2(f.auto_number || 1) + renLang(f) + f.ext;
+  }
+  const split = state.rename.splits[renSeasonKey(show, season)];
+  if (split) {
+    let off = 0;
+    for (let i = 0; i < split.length; i++) {
+      if (f.episode <= off + split[i]) {
+        return 'S' + pad2(i + 1) + 'E' + pad2(f.episode - off) + (f.half ? '.5' : '') + renLang(f) + f.ext;
+      }
+      off += split[i];
+    }
+  }
+  const renumberKey = renSeasonKey(show, season);
+  const ep = state.rename.renumber[renumberKey] ? (fi + 1) : f.episode;
+  return 'S' + pad2(season.season) + 'E' + pad2(ep) + (f.half ? '.5' : '') + renLang(f) + f.ext;
+}
+function renStateOf(f, done) {
+  if (done === 'renamed') return { cls: 'success', label: '已重命名' };
+  if (done === 'skipped') return { cls: 'muted', label: '已跳过' };
+  if (done === 'failed') return { cls: 'danger', label: '失败' };
+  if (f.episode == null && !state.rename.autoNumber) return { cls: 'danger', label: '无法识别集数' };
+  if (f.half) return { cls: 'warn', label: '.5 特殊集' };
+  if (f.status === 'noop') return { cls: 'muted', label: '已符合命名' };
+  if (f.status === 'exists') return { cls: 'warn', label: '目标冲突' };
+  if (f.status === 'duplicate') return { cls: 'danger', label: '同集重复' };
+  return { cls: 'brand', label: '将重命名' };
+}
+function renChip(cls, label) {
+  return '<span class="ren-chip is-' + cls + '">' + esc(label) + '</span>';
+}
+function renSeasonEditable(season) {
+  return season.files.some((f) => f.episode != null || state.rename.autoNumber);
+}
+function renSeasonAllChecked(si, sei) {
+  const season = state.rename.scan.shows[si].seasons[sei];
+  const usable = season.files.map((f, fi) => ({ f: f, fi: fi })).filter((x) => x.f.episode != null || state.rename.autoNumber);
+  if (!usable.length) return false;
+  return usable.every((x) => state.rename.checked.has(renK(si, sei, x.fi)));
+}
+function renCheckedCount() { return state.rename.checked.size; }
+function renTotalCount() {
+  return state.rename.scan.shows.reduce((n, sh) => n + sh.seasons.reduce((m, se) => m + se.files.length, 0), 0);
+}
+function renFileRow(show, season, f, si, sei, fi) {
+  const key = renK(si, sei, fi);
+  const checked = state.rename.checked.has(key);
+  const edited = state.rename.edited[key] != null;
+  const done = f._done;
+  const st = renStateOf(f, done);
+  const target = edited ? state.rename.edited[key] : renTarget(show, season, f, fi);
+  const usable = (f.episode != null || state.rename.autoNumber) && !done;
+  return '<div class="trow' + (checked ? ' is-selected' : '') + '">' +
+    '<div class="cell"><button class="cb' + (checked ? ' is-checked' : '') + '" role="checkbox" aria-checked="' + checked + '"' +
+      (usable ? '' : ' disabled') + ' data-act="ren-toggle-file" data-si="' + si + '" data-sei="' + sei + '" data-fi="' + fi + '" aria-label="选择文件">' + icon('check') + '</button></div>' +
+    '<div class="cell"><div class="file-cell">' + icon('file') + '<span class="nm" data-tip="' + esc(f.name) + '">' + esc(f.name) + '</span></div></div>' +
+    '<div class="cell"><div class="target-cell">' +
+      '<input class="input' + (edited ? ' is-edited' : '') + '" data-input="ren-target" data-si="' + si + '" data-sei="' + sei + '" data-fi="' + fi + '" value="' + esc(target) + '" placeholder="无法识别集数，需手动填写" spellcheck="false" />' +
+      (edited ? '<button class="btn btn--icon btn--sm btn--ghost" data-act="ren-reset-target" data-si="' + si + '" data-sei="' + sei + '" data-fi="' + fi + '" data-tip="恢复自动生成">' + icon('refresh') + '</button>' : '') +
+    '</div></div>' +
+    '<div class="cell">' + renChip(st.cls, st.label) + (f.conflict_with && !done ? '<span class="dim" style="margin-left:6px;font-size:11px">' + esc(f.conflict_with) + '</span>' : '') + '</div>' +
+  '</div>';
+}
+function renSeasonHtml(show, season, si, sei) {
+  const all = renSeasonAllChecked(si, sei);
+  const allUsable = season.files.filter((f) => f.episode != null || state.rename.autoNumber);
+  const some = allUsable.some((f) => state.rename.checked.has(renK(si, sei, season.files.indexOf(f))));
+  const split = state.rename.splits[renSeasonKey(show, season)];
+  const draft = state.rename.splitDraft[renSeasonKey(show, season)] || '';
+  return '<div class="season-head"><div class="l">' +
+      '<span class="s">S' + pad2(season.season) + '</span>' +
+      (season.season === 0 ? '<span class="chip chip--sm">特别篇</span>' : '') +
+      '<span class="f">' + esc(season.folder_name || '根目录') + '</span>' +
+      '<span class="c">' + season.files.length + ' 个文件</span></div>' +
+    '<div class="r">' +
+      '<button class="btn btn--sm btn--ghost" data-act="ren-toggle-season" data-si="' + si + '" data-sei="' + sei + '">' +
+        '<span class="cb' + (all ? ' is-checked' : some && !all ? ' is-mixed' : '') + '">' + icon('check') + '</span>全选</button>' +
+      '<label class="ren-switch">' + swHtml('ren-renumber', !!state.rename.renumber[renSeasonKey(show, season)], false, false, ' data-si="' + si + '" data-sei="' + sei + '"') + '从头开始</label>' +
+    '</div></div>' +
+    (show.level === 1 && season.files.length > 1
+      ? '<div class="ren-split"><span class="lab">按集数拆分季</span>' +
+          '<input class="input" data-input="ren-split" data-si="' + si + '" data-sei="' + sei + '" value="' + esc(draft) + '" placeholder="每季集数，如 1,2（合计需等于 ' + season.files.length + '）" />' +
+          '<button class="btn btn--sm" data-act="ren-split-apply" data-si="' + si + '" data-sei="' + sei + '">应用</button>' +
+          (split ? '<span class="dim" style="font-size:12px">已拆分为 ' + split.length + ' 季 · 目标文件夹 Season 01 / Season 02 …</span><button class="btn btn--text" data-act="ren-split-clear" data-si="' + si + '" data-sei="' + sei + '">清除拆分</button>' : '') +
+        '</div>'
+      : '') +
+    '<div class="ren-table-wrap"><div class="tbl ren-tbl"><div class="tbl-head"><div class="cell"></div><div class="cell">原文件名</div>' +
+      '<div class="cell">目标文件名</div><div class="cell">状态</div></div>' +
+      season.files.map((f, fi) => renFileRow(show, season, f, si, sei, fi)).join('') + '</div></div>';
+}
+function renShowCard(show, si) {
+  return '<section class="panel settings-card" style="padding:0;overflow:hidden">' +
+    '<div class="show-head"><div class="l"><h3>' + esc(show.name) + '</h3>' +
+      (show.level === 2 ? '<span class="chip chip--sm">二级结构</span>' : show.level === 1 ? '<span class="chip chip--sm">一级结构</span>' : '<span class="ren-chip is-danger">无法识别结构</span>') +
+      '</div><span class="p" data-tip="' + esc(show.path) + '">' + esc(show.path) + '</span></div>' +
+    (show.warnings.length ? '<div class="ren-warn"><ul>' + show.warnings.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ul></div>' : '') +
+    show.seasons.map((se, sei) => renSeasonHtml(show, se, si, sei)).join('') +
+  '</section>';
+}
+function renderRenamer() {
+  const r = state.rename;
+  const scanned = r.scanned;
+  const scan = r.scan;
+  const total = renTotalCount();
+  const checked = renCheckedCount();
+  const stats = scanned
+    ? '<div class="ren-stats">' +
+        '<span class="chip chip--sm">' + scan.stats.shows + ' 个剧集</span>' +
+        '<span class="chip chip--sm">' + scan.stats.seasons + ' 个季</span>' +
+        '<span class="chip chip--sm">' + scan.stats.files + ' 个文件</span>' +
+        (scan.stats.unrecognized ? '<span class="ren-chip is-danger">' + scan.stats.unrecognized + ' 个无法识别集数</span>' : '') +
+        (scan.stats.conflicts ? '<span class="ren-chip is-warn">' + scan.stats.conflicts + ' 个目标冲突</span>' : '') +
+        (scan.stats.noop ? '<span class="ren-chip is-muted">' + scan.stats.noop + ' 个已符合命名</span>' : '') +
+        (scan.stats.half_episodes ? '<span class="ren-chip is-warn">' + scan.stats.half_episodes + ' 个 .5 特殊集</span>' : '') +
+      '</div>' +
+      '<div class="ren-scan-note mono" data-tip="' + esc(scan.root) + '">' + esc(scan.root) + '</div>' +
+      (scan.warnings.length ? '<div class="ren-warn"><ul>' + scan.warnings.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ul></div>' : '')
+    : '';
+  const showsHtml = scanned ? scan.shows.map((sh, si) => renShowCard(sh, si)).join('') : '';
+  const empty = scanned && total === 0
+    ? '<section class="panel"><div class="empty" style="padding:56px 24px"><div class="ico">' + icon('folder') + '</div>' +
+      '<h4>未发现视频 / 字幕文件</h4><p>请确认路径下是剧集文件夹（一级或二级结构）后重新扫描。</p></div></section>'
+    : '';
+  const idle = !scanned
+    ? '<section class="panel"><div class="empty" style="padding:56px 24px"><div class="ico">' + icon('square-dashed') + '</div>' +
+      '<h4>输入本机文件夹路径开始扫描</h4><p>支持一级结构（剧集文件夹内直接放视频）与二级结构（剧集文件夹 + 季文件夹）。扫描只读，不会改动文件；目标名确认后再执行。</p>' +
+      '<div class="acts"><button class="btn btn--sm btn--primary" data-act="ren-sample">' + icon('sparkle') + '载入示例目录</button></div></div></section>'
+    : '';
+  const actions = scanned && total
+    ? '<section class="panel settings-card"><div class="ren-actions">' +
+        '<div class="l"><span class="cnt">已勾选 <b>' + checked + '</b> / ' + total + '</span>' +
+          '<select class="input" data-change="ren-conflict" aria-label="冲突策略">' +
+            '<option value="skip"' + (r.conflictMode === 'skip' ? ' selected' : '') + '>冲突时跳过</option>' +
+            '<option value="autonum"' + (r.conflictMode === 'autonum' ? ' selected' : '') + '>冲突时自动编号</option>' +
+            '<option value="overwrite"' + (r.conflictMode === 'overwrite' ? ' selected' : '') + '>冲突时覆盖</option>' +
+          '</select>' +
+          '<label class="ren-check"><span class="cb' + (r.keepLang ? ' is-checked' : '') + '" data-act="ren-keep-lang">' + icon('check') + '</span>保留语言标记</label>' +
+          '<label class="ren-check"><span class="cb' + (r.autoNumber ? ' is-checked' : '') + '" data-act="ren-auto-number">' + icon('check') + '</span>无法识别集数时自动编号</label>' +
+        '</div>' +
+        '<div class="r"><button class="btn btn--sm" data-act="ren-rescan">' + icon('refresh') + '重新扫描</button>' +
+          '<button class="btn btn--sm btn--primary" data-act="ren-execute"' + (checked && !r.executing ? '' : ' disabled') + '>' +
+            icon('play') + (r.executing ? '正在重命名…' : '开始重命名') + '</button></div>' +
+      '</div></section>'
+    : '';
+  return '<div class="page renamer-page">' +
+    '<div class="page-head"><div><h1 class="page-title">批量改名</h1>' +
+      '<p class="page-desc">扫描本机目录，按剧集 / 季解析集数并批量重命名。先预览目标名，确认后再执行；扫描只读，执行前可逐行修改。</p></div>' +
+      '<div class="page-actions"><button class="btn btn--sm" data-act="ren-logs">' + icon('history') + '操作日志</button></div></div>' +
+    '<section class="panel settings-card" style="padding:0"><div class="ren-path-row">' +
+      '<div class="search">' + icon('folder') +
+        '<input class="input" id="ren-root" data-input="ren-root" value="' + esc(r.root) + '" placeholder="输入本机文件夹完整路径，例如 D://Media//某剧" spellcheck="false" />' +
+      '</div>' +
+      '<button class="btn btn--sm" data-act="ren-pick">' + icon('folder-open') + '浏览…</button>' +
+      '<button class="btn btn--sm btn--primary" data-act="ren-scan"' + (r.scanning ? ' disabled' : '') + '>' + icon('search') + (r.scanning ? '扫描中…' : '扫描') + '</button>' +
+    '</div>' + stats + '</section>' +
+    idle + empty + showsHtml + actions +
+  '</div>';
+}
 /* ============================================================
    4. 任务列表
    ============================================================ */
@@ -3309,12 +4285,12 @@ function openModal(opt) {
   ensureScrim();
   state.modalOnConfirm = opt.onConfirm || null;
   $('#overlay-root').insertAdjacentHTML('beforeend',
-    '<div class="modal' + (opt.small ? ' modal--sm' : '') + '" id="modal" role="dialog" aria-modal="true">' +
+    '<div class="modal' + (opt.small ? ' modal--sm' : '') + (opt.wide ? ' modal--wide' : '') + '" id="modal" role="dialog" aria-modal="true">' +
       '<div class="modal-head"><div class="ico">' + icon(opt.icon || 'alert') + '</div>' +
         '<div><h3>' + esc(opt.title) + '</h3>' + (opt.desc ? '<p>' + esc(opt.desc) + '</p>' : '') + '</div></div>' +
       (opt.body ? '<div class="modal-body">' + opt.body + '</div>' : '') +
-      '<div class="modal-foot"><button class="btn btn--sm" data-act="close-modal">取消</button>' +
-        '<button class="btn btn--sm ' + (opt.danger ? 'btn--danger' : 'btn--primary') + '" data-act="modal-confirm">' + esc(opt.confirmText || '确认') + '</button></div>' +
+      '<div class="modal-foot">' + (opt.footHtml || ('<button class="btn btn--sm" data-act="close-modal">取消</button>' +
+        '<button class="btn btn--sm ' + (opt.danger ? 'btn--danger' : 'btn--primary') + '" data-act="modal-confirm">' + esc(opt.confirmText || '确认') + '</button>')) + '</div>' +
     '</div>');
 }
 function closeModal() { const m = $('#modal'); if (m) m.remove(); maybeDropScrim(); }
@@ -3371,11 +4347,15 @@ function paletteSource() {
     { group: '页面', label: 'STRM · 开始执行', icon: 'play', run: () => go('exec') },
     { group: '页面', label: 'STRM · 运行详情', icon: 'terminal', run: () => go('realtime') },
     { group: '页面', label: 'STRM · 运行记录', icon: 'history', run: () => go('history') },
+    { group: '页面', label: '今天 · 每日总览', icon: 'sun', run: () => go('today') },
     { group: '页面', label: '连接与格式', icon: 'server', run: () => go('config') },
+    { group: '页面', label: '本地改名 · 批量改名', icon: 'edit', run: () => go('renamer') },
+    { group: '页面', label: '设置', icon: 'settings', run: () => go('settings') },
     { group: '操作', label: '新建任务', icon: 'plus', run: () => { go('tasks'); openTaskEditor(null); } },
     { group: '操作', label: '快速添加任务（目录树）', icon: 'folder-plus', run: () => { go('tasks'); openQuickAdd(); } },
     { group: '操作', label: '开始执行选中任务', icon: 'zap', run: () => go('exec') },
-    { group: '操作', label: '编辑视频 / 字幕格式', icon: 'file', run: () => { go('config'); openFormatsDrawer(); } }
+    { group: '操作', label: '编辑视频 / 字幕格式', icon: 'file', run: () => { go('config'); openFormatsDrawer(); } },
+    { group: '操作', label: '载入改名示例目录', icon: 'sparkle', run: () => { go('renamer'); setTimeout(() => renScan(true), 40); } }
   ];
   state.tasks.forEach((t) => items.push({
     group: '任务', label: t.name, icon: 'file', hint: t.process_path,
@@ -3820,6 +4800,169 @@ function handleAct(act, el, ev) {
     }
     case 'hist-refresh': updateHist(); toast('info', '已刷新运行记录'); break;
 
+    /* 本地改名 */
+    case 'ren-scan': renScan(false); break;
+    case 'ren-rescan': { closeModal(); renScan(false); break; }
+    case 'ren-sample': { const inp = $('#ren-root'); if (inp && !inp.value) inp.value = SEED.renameScan.root; renScan(true); break; }
+    case 'ren-pick': {
+      const inp = $('#ren-root');
+      if (inp && !inp.value) inp.value = SEED.renameScan.root;
+      toast('info', '选择文件夹', '演示环境不调用系统对话框，已填入示例路径');
+      break;
+    }
+    case 'ren-toggle-file': {
+      const k = renK(Number(el.dataset.si), Number(el.dataset.sei), Number(el.dataset.fi));
+      if (state.rename.checked.has(k)) state.rename.checked.delete(k); else state.rename.checked.add(k);
+      renderView();
+      break;
+    }
+    case 'ren-toggle-season': {
+      const r = state.rename;
+      const si = Number(el.dataset.si), sei = Number(el.dataset.sei);
+      const season = r.scan.shows[si].seasons[sei];
+      const all = renSeasonAllChecked(si, sei);
+      season.files.forEach((f, fi) => {
+        const k = renK(si, sei, fi);
+        if (all) r.checked.delete(k); else if ((f.episode != null || r.autoNumber) && !f._done) r.checked.add(k);
+      });
+      renderView();
+      break;
+    }
+    case 'ren-reset-target': {
+      delete state.rename.edited[renK(Number(el.dataset.si), Number(el.dataset.sei), Number(el.dataset.fi))];
+      renderView();
+      break;
+    }
+    case 'ren-keep-lang': {
+      state.rename.keepLang = !state.rename.keepLang;
+      state.rename.edited = {};
+      renderView();
+      break;
+    }
+    case 'ren-auto-number': {
+      state.rename.autoNumber = !state.rename.autoNumber;
+      state.rename.edited = {};
+      renderView();
+      break;
+    }
+    case 'ren-renumber': {
+      const key = renSeasonKey(state.rename.scan.shows[Number(el.dataset.si)], state.rename.scan.shows[Number(el.dataset.si)].seasons[Number(el.dataset.sei)]);
+      state.rename.renumber[key] = !state.rename.renumber[key];
+      renderView();
+      toast('info', state.rename.renumber[key] ? '已按文件顺序从头编号' : '已恢复原集数', '仅影响目标文件名，不会修改源文件');
+      break;
+    }
+    case 'ren-execute': renRun(); break;
+    case 'ren-abort': {
+      clearInterval(renTimer);
+      state.rename.executing = false;
+      closeModal();
+      renderView();
+      toast('warn', '已停止后续批次', '已完成的文件不受影响，可重新扫描查看结果');
+      break;
+    }
+    case 'ren-logs': openRenLogs(); break;
+    case 'ren-log-refresh': {
+      const list = $('#ren-log-list');
+      if (list) list.innerHTML = renLogsHtml();
+      toast('info', '已刷新操作日志');
+      break;
+    }
+    case 'ren-open-folder': toast('info', '打开日志文件夹', 'rename_logs/'); break;
+    case 'ren-split-apply': renSplitApply(Number(el.dataset.si), Number(el.dataset.sei)); break;
+    case 'ren-split-clear': {
+      delete state.rename.splits[renSeasonKey(state.rename.scan.shows[Number(el.dataset.si)], state.rename.scan.shows[Number(el.dataset.si)].seasons[Number(el.dataset.sei)])];
+      state.rename.edited = {};
+      renderView();
+      toast('info', '已清除拆分', '目标名恢复为原始季号');
+      break;
+    }
+
+    /* 今天 / 设置 */
+    case 'today-open': {
+      if (el.dataset.kind === 'strm') {
+        const e = execById(id);
+        if (e) openHistDrawer(e);
+      } else {
+        go('upload');
+        toast('info', '云盘上传未纳入本次演示', '该记录可在现有界面查看完整执行详情');
+      }
+      break;
+    }
+    case 'today-goto': {
+      const p = el.dataset.page;
+      if (p) { go(p); toast('info', '已切换模块', '该模块保留原界面，此处仅作入口'); }
+      break;
+    }
+    case 'attention-hist': {
+      const e = execById(id);
+      if (e) openHistDrawer(e); else go('history');
+      break;
+    }
+    case 'settings-refresh': {
+      toast('info', '已刷新桌面信息', '开机自启与托盘偏好读取自本机');
+      break;
+    }
+    case 'set-autostart': {
+      const d = state.desktop;
+      if (!d.is_desktop || !d.autostart_supported) { toast('warn', '当前环境不支持开机自启'); break; }
+      const next = !d.autostart;
+      state.settingsSaving = 'autostart';
+      renderView();
+      setTimeout(() => {
+        d.autostart = next;
+        state.settingsSaving = '';
+        renderView();
+        toast('success', next ? '已设置开机自启' : '已取消开机自启', '写入 HKCU\\Run，下次登录时生效');
+      }, 420);
+      break;
+    }
+    case 'set-pref-start':
+    case 'set-pref-close': {
+      const d = state.desktop;
+      if (!d.is_desktop) { toast('warn', '网页版不支持托盘偏好'); break; }
+      const key = act === 'set-pref-start' ? 'start_minimized' : 'close_to_tray';
+      const next = !d[key];
+      state.settingsSaving = key;
+      renderView();
+      setTimeout(() => {
+        d[key] = next;
+        state.settingsSaving = '';
+        renderView();
+        toast('success', '已保存', '写入数据目录 desktop.json，重启应用后生效');
+      }, 420);
+      break;
+    }
+    case 'open-data-dir': {
+      if (!state.desktop.is_desktop) { toast('warn', '网页版没有独立数据目录'); break; }
+      toast('info', '已打开数据目录', state.desktop.data_dir);
+      break;
+    }
+    case 'fix-tray': {
+      if (!state.desktop.is_desktop) { toast('warn', '网页版不支持托盘操作'); break; }
+      state.settingsSaving = 'tray';
+      renderView();
+      setTimeout(() => {
+        state.settingsSaving = '';
+        renderView();
+        toast('success', '已写入固定标记', '重启资源管理器或下次登录后生效');
+      }, 620);
+      break;
+    }
+    case 'taskbar-settings': {
+      if (!state.desktop.is_desktop) { toast('warn', '网页版不支持托盘操作'); break; }
+      toast('info', '已打开系统任务栏设置', '在「其他系统托盘图标」中把本程序设为显示');
+      break;
+    }
+    case 'demo-desktop': {
+      const web = el.dataset.key === 'web';
+      state.desktop.is_desktop = !web;
+      state.settingsSaving = '';
+      renderView();
+      toast('info', web ? '已切换到网页版视图' : '已切换到桌面版视图', web ? '桌面能力开关变为只读，并显示提示条' : '恢复桌面版可编辑状态');
+      break;
+    }
+
     /* 连接与格式 */
     case 'cfg-test': testConnection(false); break;
     case 'cfg-drawer-test': testConnection(true); break;
@@ -3926,6 +5069,11 @@ function onChange(e) {
     state.histDraft.status = el.value;
     return;
   }
+  if (el.dataset && el.dataset.change === 'ren-conflict') {
+    state.rename.conflictMode = el.value;
+    renderView();
+    return;
+  }
   if (el.dataset && el.dataset.change === 'task-status') {
     state.taskDraft.filter = el.value;
     return;
@@ -3952,6 +5100,22 @@ function onChange(e) {
 function onInput(e) {
   const el = e.target;
   if (!el.dataset) return;
+  if (el.dataset.input === 'ren-root') {
+    state.rename.root = el.value;
+    return;
+  }
+  if (el.dataset.input === 'ren-target') {
+    const k = renK(Number(el.dataset.si), Number(el.dataset.sei), Number(el.dataset.fi));
+    const v = el.value.trim();
+    if (v) state.rename.edited[k] = v; else delete state.rename.edited[k];
+    return;
+  }
+  if (el.dataset.input === 'ren-split') {
+    const show = state.rename.scan.shows[Number(el.dataset.si)];
+    const season = show.seasons[Number(el.dataset.sei)];
+    state.rename.splitDraft[renSeasonKey(show, season)] = el.value;
+    return;
+  }
   if (el.dataset.input === 'task-search') {
     state.taskDraft.search = el.value;
     return;

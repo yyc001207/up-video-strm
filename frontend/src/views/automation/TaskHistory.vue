@@ -74,7 +74,7 @@ const listColumns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 240 },
   { key: 'upload', title: '上传任务', minWidth: 150 },
   { key: 'strm', title: 'STRM 任务', minWidth: 150 },
-  { key: 'scan', title: '最近扫描', width: 190 },
+  // { key: 'scan', title: '最近扫描', width: 190 },
   { key: 'round', title: '轮次', width: 100, align: 'right' },
   { key: 'status', title: '状态', width: 120 },
   { key: 'actions', title: '操作', width: 120, align: 'right', fixed: 'right' }

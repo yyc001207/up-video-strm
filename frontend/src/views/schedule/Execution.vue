@@ -3,12 +3,13 @@
  * STRM 生成 · 开始执行（/schedule/execution）。
  *
  * 三栏工作区（对齐设计原型 .exec-grid）：左「选择任务」、中「执行参数」、右「已选任务」。
+ * 任务页「执行 / 批量执行」通过 `?tasks=1,2` 进入本页，加载后自动并入已选任务。
  * 执行时序保持不变：本页只调用 batchCreateExecution 落库，随后带参跳转运行详情页，
  * 由运行详情页在 WebSocket 连接成功后再调用 startExecution（避免漏日志）。
  * 「正在执行」面板仅在存在运行中任务时出现，保留取消执行的唯一入口。
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Check, Close, InfoFilled, List, Refresh, VideoPlay } from '@element-plus/icons-vue'
 
@@ -19,6 +20,7 @@ import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { OpenListExecution, OpenListTask } from '@/types/openlist'
 import { formatDateTime } from '@/utils/date'
+import { parseTaskIds } from '@/utils/execution'
 import { countText, triggerText } from '@/utils/format'
 
 /** 执行模式：用互斥分段控件表达，映射到后端三个布尔开关。 */
@@ -61,6 +63,7 @@ const ROUTE_HISTORY = '/schedule/history'
 const POLL_INTERVAL_MS = 5000
 
 const router = useRouter()
+const route = useRoute()
 const store = useOpenlistStore()
 const { confirmDanger } = useConfirmAction()
 
@@ -197,6 +200,27 @@ async function load(): Promise<void> {
   }
 }
 
+/**
+ * 任务页「执行 / 批量执行」带 `?tasks=1,2` 进入本页：
+ * 加载完成后把可选任务并入已选，并清掉 query，避免刷新时反复加入。
+ */
+async function applyPresetSelection(): Promise<void> {
+  const preset = parseTaskIds(route.query.tasks)
+  if (preset.length === 0) return
+  const selectable = new Set(
+    store.tasks.filter(task => !store.runningTaskIds.has(task.id)).map(task => task.id)
+  )
+  const merged = new Set(selectedTaskIds.value)
+  let skipped = 0
+  for (const id of preset) {
+    if (selectable.has(id)) merged.add(id)
+    else skipped += 1
+  }
+  selectedTaskIds.value = [...merged]
+  await router.replace({ query: {} })
+  if (skipped > 0) ElMessage.info(`已跳过 ${skipped} 个不可选任务`)
+}
+
 async function handleStart(): Promise<void> {
   if (selectedTaskIds.value.length === 0) {
     ElMessage.warning('请至少选择一个任务')
@@ -294,6 +318,8 @@ function goTasks(): void {
 
 onMounted(async () => {
   await load()
+  if (disposed) return
+  await applyPresetSelection()
   if (disposed) return
   runningPoll.start()
 })

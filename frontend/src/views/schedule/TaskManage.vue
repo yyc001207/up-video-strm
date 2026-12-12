@@ -214,13 +214,11 @@ function buildPayload(values: FormValues) {
 
 // ---------- 执行 ----------
 
-const launching = ref(false)
-
 /**
- * 立即执行：为任务各建一条执行记录，再跳转运行详情页由日志连接成功后启动。
- * 与「开始执行」页保持同一时序，避免漏日志。
+ * 跳转「开始执行」并把任务加入已选任务。
+ * 执行中的任务无法在开始执行页勾选，这里先跳过并提示。
  */
-async function runTasks(tasks: OpenListTask[]): Promise<void> {
+async function goExecution(tasks: OpenListTask[]): Promise<void> {
   const runnable = tasks.filter(task => !runningTaskIds.value.has(task.id))
   const skipped = tasks.length - runnable.length
   if (runnable.length === 0) {
@@ -228,33 +226,16 @@ async function runTasks(tasks: OpenListTask[]): Promise<void> {
     return
   }
   if (skipped > 0) ElMessage.info(`已跳过 ${skipped} 个正在执行的任务`)
-  if (launching.value) return
-  launching.value = true
-  try {
-    const executions = await store.batchCreateExecution(
-      runnable.map(task => ({ task_id: task.id, is_incremental: true, is_force: false, strm_only: false }))
-    )
-    if (executions.length === 0) {
-      ElMessage.warning('未创建任何执行记录，请重试')
-      return
-    }
-    const nameMap = new Map<number, string>(store.tasks.map(task => [task.id, task.name]))
-    const items = executions.map(execution => ({
-      executionId: execution.id,
-      taskId: execution.task_id,
-      taskName: nameMap.get(execution.task_id) ?? execution.task_name ?? `任务 #${execution.task_id}`,
-      launch: true
-    }))
-    await router.push({ path: '/schedule/realtime', query: { execs: JSON.stringify(items) } })
-  } finally {
-    launching.value = false
-  }
+  await router.push({
+    path: '/schedule/execution',
+    query: { tasks: runnable.map(task => task.id).join(',') }
+  })
 }
 
-/** 批量执行已选任务。 */
+/** 批量执行已选任务：全部带入开始执行页。 */
 async function handleBatchRun(): Promise<void> {
   const picked = rawList.value.filter(task => selectedIds.value.includes(task.id))
-  await runTasks(picked)
+  await goExecution(picked)
 }
 
 // ---------- 删除 ----------
@@ -477,7 +458,7 @@ onMounted(async () => {
           <template v-if="selectedIds.length > 0">
             <span class="qt-selected">已选 <b>{{ selectedIds.length }}</b> 项</span>
             <span class="toolbar-divider" />
-            <button class="btn btn--sm" type="button" :disabled="launching" @click="handleBatchRun">
+            <button class="btn btn--sm" type="button" @click="handleBatchRun">
               <el-icon :size="14"><VideoPlay /></el-icon>
               批量执行
             </button>
@@ -541,9 +522,9 @@ onMounted(async () => {
           <button
             class="btn btn--icon btn--sm"
             type="button"
-            :title="runningTaskIds.has(row.id) ? '任务正在执行' : '立即执行'"
-            :disabled="runningTaskIds.has(row.id) || launching"
-            @click.stop="runTasks([row])"
+            :title="runningTaskIds.has(row.id) ? '任务正在执行' : '执行（加入开始执行）'"
+            :disabled="runningTaskIds.has(row.id)"
+            @click.stop="goExecution([row])"
           >
             <el-icon :size="15"><VideoPlay /></el-icon>
           </button>

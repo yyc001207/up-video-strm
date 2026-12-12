@@ -29,3 +29,17 @@ export function uploadProgress(exec: {
 }): number | null {
   return percentOf(exec.file_success + exec.file_skipped, exec.file_total)
 }
+
+/**
+ * 解析「任务页 → 开始执行」携带的任务 id（`?tasks=1,2,3`）。
+ * 忽略空值、非正整数与重复项，返回按传入顺序排列的 id 列表。
+ */
+export function parseTaskIds(raw: unknown): number[] {
+  const text = Array.isArray(raw) ? raw.join(',') : String(raw ?? '')
+  const ids: number[] = []
+  for (const part of text.split(',')) {
+    const id = Number(part.trim())
+    if (Number.isInteger(id) && id > 0 && !ids.includes(id)) ids.push(id)
+  }
+  return ids
+}

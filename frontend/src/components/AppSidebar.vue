@@ -1,23 +1,31 @@
 <script setup lang="ts">
 /**
- * 左侧导航：232px 单列，模块手风琴（同一时刻只展开一个），可折叠为 72px。
- * 组内只记忆中当前模块（不记忆具体页面）；「开始执行」显示运行中数量徽标。
+ * 左侧导航：232px 单列（折叠 64px 图标轨道），模块按组手风琴展开。
+ * 结构对齐设计原型 docs/prototype/linear-ui-refactor.html：
+ *   工作区标识 → 分组导航（展开态手风琴 / 折叠态悬浮菜单）→ 底部「连接与格式 / 设置 / 收起」+ 服务器摘要。
+ * 窗口宽度小于 1080px 时自动收起并锁定（只提示、不展开），拉宽后解锁。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  ArrowDown,
+  ArrowRight,
+  Clock,
   Cpu,
-  Film,
-  Setting,
-  MagicStick,
-  FolderOpened,
-  Odometer,
-  Connection,
+  Edit,
   Expand,
-  Fold
+  Film,
+  Fold,
+  FolderOpened,
+  List,
+  MagicStick,
+  Monitor,
+  Odometer,
+  Setting,
+  VideoPlay,
+  Connection
 } from '@element-plus/icons-vue'
 
+import { useOpenlistStore } from '@/stores/openlist'
 import { useRunningStore } from '@/stores/running'
 
 const props = defineProps<{ collapsed: boolean }>()
@@ -26,12 +34,17 @@ const emit = defineEmits<{ toggle: [] }>()
 const route = useRoute()
 const router = useRouter()
 const running = useRunningStore()
+const openlist = useOpenlistStore()
+
+/** 侧栏展开态宽度不足时自动收起：低于该宽度锁定折叠状态。 */
+const NAV_LOCK_WIDTH = 1080
 
 interface NavPage {
   path: string
   label: string
-  /** 运行中数量来源：非空时在右侧显示徽标。 */
-  badge?: 'schedule' | 'upload' | 'automation'
+  icon: unknown
+  /** 运行中数量来源：非空时在右侧显示运行胶囊。 */
+  badge?: 'schedule' | 'upload' | 'automation' | 'history'
 }
 
 interface NavGroup {
@@ -47,10 +60,10 @@ const GROUPS: NavGroup[] = [
     label: 'STRM 生成',
     icon: Film,
     pages: [
-      { path: '/schedule/tasks', label: '任务' },
-      { path: '/schedule/execution', label: '开始执行', badge: 'schedule' },
-      { path: '/schedule/realtime', label: '运行详情' },
-      { path: '/schedule/history', label: '运行记录' }
+      { path: '/schedule/tasks', label: '任务', icon: List },
+      { path: '/schedule/execution', label: '开始执行', icon: VideoPlay },
+      { path: '/schedule/realtime', label: '运行详情', icon: Monitor, badge: 'schedule' },
+      { path: '/schedule/history', label: '运行记录', icon: Clock }
     ]
   },
   {
@@ -58,11 +71,11 @@ const GROUPS: NavGroup[] = [
     label: '云盘上传',
     icon: Cpu,
     pages: [
-      { path: '/upload/tasks', label: '任务' },
-      { path: '/upload/rename', label: '命名规则' },
-      { path: '/upload/execution', label: '开始执行', badge: 'upload' },
-      { path: '/upload/realtime', label: '运行详情' },
-      { path: '/upload/history', label: '运行记录' }
+      { path: '/upload/tasks', label: '任务', icon: List },
+      { path: '/upload/rename', label: '命名规则', icon: Edit },
+      { path: '/upload/execution', label: '开始执行', icon: VideoPlay },
+      { path: '/upload/realtime', label: '运行详情', icon: Monitor, badge: 'upload' },
+      { path: '/upload/history', label: '运行记录', icon: Clock }
     ]
   },
   {
@@ -70,23 +83,23 @@ const GROUPS: NavGroup[] = [
     label: '自动追更',
     icon: MagicStick,
     pages: [
-      { path: '/automation/tasks', label: '任务' },
-      { path: '/automation/execution', label: '开始执行', badge: 'automation' },
-      { path: '/automation/realtime', label: '运行详情' },
-      { path: '/automation/history', label: '运行记录' }
+      { path: '/automation/tasks', label: '任务', icon: List },
+      { path: '/automation/execution', label: '开始执行', icon: VideoPlay },
+      { path: '/automation/realtime', label: '运行详情', icon: Monitor, badge: 'automation' },
+      { path: '/automation/history', label: '运行记录', icon: Clock }
     ]
   },
   {
     id: 'renamer',
     label: '本地改名',
     icon: FolderOpened,
-    pages: [{ path: '/renamer', label: '批量改名' }]
+    pages: [{ path: '/renamer', label: '批量改名', icon: Edit }]
   }
 ]
 
 const FOOTER: NavPage[] = [
-  { path: '/config', label: '连接与格式' },
-  { path: '/settings', label: '设置' }
+  { path: '/config', label: '连接与格式', icon: Connection },
+  { path: '/settings', label: '设置', icon: Setting }
 ]
 
 const OPEN_GROUP_KEY = 'up-video-strm-nav-open-group'
@@ -110,13 +123,20 @@ function writeStorage(key: string, value: string): void {
 /** path → 所属模块。 */
 const moduleOfPath = computed(() => {
   for (const group of GROUPS) {
-    const page = group.pages.find(item => route.path.startsWith(item.path))
-    if (page) return group.id
+    if (group.pages.some(item => route.path === item.path)) return group.id
   }
   return ''
 })
 
 const openGroup = ref(readStorage(OPEN_GROUP_KEY) || 'schedule')
+const locked = ref(false)
+/** 前端版本号（vite define 注入，来源 package.json）。 */
+const appVersion = __APP_VERSION__
+
+/** 实际折叠状态：窗口过窄时强制收起，忽略用户展开。 */
+const isCollapsed = computed(() => props.collapsed || locked.value)
+
+const isToday = computed(() => route.path === '/')
 
 watch(
   () => route.path,
@@ -129,22 +149,16 @@ watch(
   { immediate: true }
 )
 
-const isToday = computed(() => route.path === '/')
-
-function groupActive(groupId: string): boolean {
-  return moduleOfPath.value === groupId
-}
-
 function pageActive(path: string): boolean {
   return route.path === path
 }
 
+function groupActive(group: NavGroup): boolean {
+  return group.pages.some(page => pageActive(page.path))
+}
+
 function toggleGroup(group: NavGroup): void {
-  if (props.collapsed) {
-    emit('toggle')
-    openGroup.value = group.id
-    return
-  }
+  if (isCollapsed.value) return
   openGroup.value = openGroup.value === group.id ? '' : group.id
   writeStorage(OPEN_GROUP_KEY, openGroup.value)
 }
@@ -160,344 +174,542 @@ function badgeValue(kind?: NavPage['badge']): number {
   return 0
 }
 
-/**
- * 展开 / 收起手风琴的动画时长（与 `--up-strm-dur-base` 对齐）。
- * 动画由 JS 接管：先锁定当前高度，再过渡到目标高度，结束后才允许 Transition 移除节点，
- * 避免 CSS 离散属性（visibility / display）中途切换造成的闪动与残留。
- */
-const NAV_ANIM_MS = 220
+/** 底部服务器摘要：主机名 + 连接状态。 */
+const serverHost = computed(() => {
+  const url = openlist.server?.server_url
+  if (!url) return '未配置服务器'
+  return url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+})
+const serverState = computed(() => (running.offline ? 'offline' : openlist.server ? 'online' : 'idle'))
+const serverStateText = computed(() => {
+  if (running.offline) return '离线'
+  return openlist.server ? '在线' : '未配置'
+})
 
-function clearAnim(el: Element): void {
-  const node = el as HTMLElement
-  node.style.removeProperty('height')
-  node.style.removeProperty('overflow')
-  node.style.removeProperty('transition')
+function syncLocked(): void {
+  locked.value = window.innerWidth < NAV_LOCK_WIDTH
 }
 
-function onEnter(el: Element, done: () => void): void {
-  const node = el as HTMLElement
-  node.style.overflow = 'hidden'
-  node.style.height = '0px'
-  // 强制回流，确保 0 → 目标高度 的过渡真实发生
-  void node.offsetHeight
-  node.style.transition = `height ${NAV_ANIM_MS}ms var(--up-strm-ease)`
-  node.style.height = `${node.scrollHeight}px`
-  window.setTimeout(() => {
-    clearAnim(node)
-    done()
-  }, NAV_ANIM_MS + 16)
-}
+onMounted(() => {
+  syncLocked()
+  window.addEventListener('resize', syncLocked)
+  if (!openlist.config) void openlist.fetchConfig().catch(() => undefined)
+})
 
-function onLeave(el: Element, done: () => void): void {
-  const node = el as HTMLElement
-  node.style.overflow = 'hidden'
-  node.style.height = `${node.scrollHeight}px`
-  void node.offsetHeight
-  node.style.transition = `height ${NAV_ANIM_MS}ms var(--up-strm-ease)`
-  node.style.height = '0px'
-  window.setTimeout(() => {
-    clearAnim(node)
-    done()
-  }, NAV_ANIM_MS + 16)
-}
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncLocked)
+})
 </script>
 
 <template>
-  <aside class="app-sidebar" :class="{ 'is-collapsed': collapsed }">
-    <div class="app-sidebar__brand">
-      <span class="app-sidebar__logo" aria-hidden="true">uv</span>
-      <span v-if="!collapsed" class="app-sidebar__title">up-video-strm</span>
+  <aside class="sidebar" :class="{ 'is-collapsed': isCollapsed }">
+    <div class="workspace">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+          <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z" />
+          <path d="M12 12v9M12 12 4 7.5M12 12l8-4.5" />
+        </svg>
+      </div>
+      <div class="ws-meta">
+        <span class="ws-name">up-video-strm</span>
+        <span class="ws-sub">本地优先 · 单机运行</span>
+      </div>
+      <span class="ver">v{{ appVersion }}</span>
     </div>
 
-    <nav class="app-sidebar__nav" aria-label="主导航">
-      <button
-        class="nav-item nav-item--today"
-        type="button"
-        :class="{ 'is-active': isToday }"
-        :title="collapsed ? '今天' : undefined"
-        @click="go('/')"
-      >
-        <el-icon :size="20"><Odometer /></el-icon>
-        <span v-if="!collapsed" class="nav-item__label">今天</span>
-      </button>
-
-      <template v-for="group in GROUPS" :key="group.id">
-        <button
-          class="nav-group__head"
-          type="button"
-          :class="{ 'is-active': groupActive(group.id) }"
-          :title="collapsed ? group.label : undefined"
-          @click="toggleGroup(group)"
-        >
-          <el-icon :size="20"><component :is="group.icon" /></el-icon>
-          <span v-if="!collapsed" class="nav-group__label">{{ group.label }}</span>
-          <el-icon
-            v-if="!collapsed"
-            class="nav-group__chevron"
-            :class="{ 'is-open': openGroup === group.id }"
-            :size="14"
+    <nav class="nav" aria-label="主导航">
+      <template v-if="isCollapsed">
+        <div class="rail-group">
+          <button
+            class="nav-item"
+            type="button"
+            :class="{ 'is-active': isToday }"
+            :title="'今天'"
+            @click="go('/')"
           >
-            <ArrowDown />
-          </el-icon>
-        </button>
-        <Transition
-          :css="false"
-          @enter="onEnter"
-          @enter-cancelled="clearAnim"
-          @leave="onLeave"
-          @leave-cancelled="clearAnim"
-        >
-          <div v-if="!collapsed && openGroup === group.id" class="nav-group__wrap">
-            <div class="nav-group__body">
-              <button
-                v-for="page in group.pages"
-                :key="page.path"
-                class="nav-item"
-                type="button"
-                :class="{ 'is-active': pageActive(page.path) }"
-                @click="go(page.path)"
-              >
-                <span class="nav-item__label">{{ page.label }}</span>
-                <span v-if="badgeValue(page.badge) > 0" class="nav-item__badge">
-                  {{ badgeValue(page.badge) }}
-                </span>
-              </button>
-            </div>
+            <el-icon :size="18"><Odometer /></el-icon>
+          </button>
+        </div>
+        <div v-for="group in GROUPS" :key="group.id" class="rail-group">
+          <button
+            class="nav-item"
+            type="button"
+            :class="{ 'is-active': groupActive(group) }"
+            :title="group.label"
+            @click="go(group.pages[0].path)"
+          >
+            <el-icon :size="18"><component :is="group.icon" /></el-icon>
+          </button>
+          <div class="rail-pop">
+            <div class="rail-pop-title">{{ group.label }}</div>
+            <button
+              v-for="page in group.pages"
+              :key="page.path"
+              class="nav-item"
+              type="button"
+              :class="{ 'is-active': pageActive(page.path) }"
+              @click="go(page.path)"
+            >
+              <el-icon :size="16"><component :is="page.icon" /></el-icon>
+              <span class="nav-txt">{{ page.label }}</span>
+            </button>
           </div>
-        </Transition>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="nav-group is-open">
+          <div class="nav-group-head is-static"><span>概览</span></div>
+          <div class="nav-items">
+            <button
+              class="nav-item"
+              type="button"
+              :class="{ 'is-active': isToday }"
+              @click="go('/')"
+            >
+              <el-icon :size="18"><Odometer /></el-icon>
+              <span class="nav-txt">今天</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          v-for="group in GROUPS"
+          :key="group.id"
+          class="nav-group"
+          :class="{ 'is-open': openGroup === group.id }"
+        >
+          <button
+            v-if="group.pages.length > 1"
+            class="nav-group-head"
+            type="button"
+            :aria-expanded="openGroup === group.id"
+            @click="toggleGroup(group)"
+          >
+            <span>{{ group.label }}</span>
+            <el-icon class="chev" :size="12"><ArrowRight /></el-icon>
+          </button>
+          <div v-else class="nav-group-head is-static"><span>{{ group.label }}</span></div>
+          <div class="nav-items">
+            <button
+              v-for="page in group.pages"
+              :key="page.path"
+              class="nav-item"
+              type="button"
+              :class="{ 'is-active': pageActive(page.path) }"
+              @click="go(page.path)"
+            >
+              <el-icon :size="18"><component :is="page.icon" /></el-icon>
+              <span class="nav-txt">{{ page.label }}</span>
+              <span v-if="badgeValue(page.badge) > 0" class="nav-live">
+                <i />
+                {{ badgeValue(page.badge) }}
+              </span>
+            </button>
+          </div>
+        </div>
       </template>
     </nav>
 
-    <div class="app-sidebar__footer">
+    <div class="sidebar-foot">
       <button
         v-for="item in FOOTER"
         :key="item.path"
         class="nav-item"
         type="button"
         :class="{ 'is-active': pageActive(item.path) }"
-        :title="collapsed ? item.label : undefined"
+        :title="isCollapsed ? item.label : undefined"
         @click="go(item.path)"
       >
-        <el-icon :size="20">
-          <Connection v-if="item.path === '/config'" />
-          <Setting v-else />
-        </el-icon>
-        <span v-if="!collapsed" class="nav-item__label">{{ item.label }}</span>
+        <el-icon :size="18"><component :is="item.icon" /></el-icon>
+        <span class="nav-txt">{{ item.label }}</span>
       </button>
 
       <button
-        class="app-sidebar__collapse nav-item"
+        class="nav-item nav-collapse"
+        :class="{ 'is-locked': locked }"
         type="button"
-        :title="collapsed ? '展开导航' : '收起导航'"
-        :aria-label="collapsed ? '展开导航' : '收起导航'"
-        @click="emit('toggle')"
+        :aria-disabled="locked"
+        :title="locked ? `窗口宽度不足 ${NAV_LOCK_WIDTH}px，菜单已自动收起` : isCollapsed ? '展开菜单' : '收起菜单'"
+        @click="!locked && emit('toggle')"
       >
-        <el-icon :size="18"><Expand v-if="collapsed" /><Fold v-else /></el-icon>
-        <span v-if="!collapsed" class="nav-item__label">收起导航</span>
+        <el-icon :size="18"><Expand v-if="isCollapsed" /><Fold v-else /></el-icon>
+        <span class="nav-txt">{{ locked ? '已自动收起' : '收起菜单' }}</span>
       </button>
+
+      <div class="server-mini" :title="isCollapsed ? `${serverHost} · ${serverStateText}` : undefined">
+        <span class="dot" :class="`dot--${serverState}`" />
+        <span>{{ serverHost }}</span>
+        <em :class="`is-${serverState}`">{{ serverStateText }}</em>
+      </div>
     </div>
   </aside>
 </template>
 
 <style scoped lang="scss">
-.app-sidebar {
+.sidebar {
+  position: relative;
+  z-index: 20;
   display: flex;
   flex: none;
   flex-direction: column;
-  width: var(--up-strm-sidebar-width);
-  height: 100%;
-  padding: var(--up-strm-space-3) var(--up-strm-space-2);
-  border-right: 1px solid var(--el-border-color-lighter);
-  background: var(--el-bg-color);
-  transition: width var(--up-strm-dur-base) var(--up-strm-ease);
-
-  &.is-collapsed {
-    width: var(--up-strm-sidebar-collapsed);
-    align-items: center;
-    padding-inline: 4px;
-  }
+  width: var(--sidebar-w);
+  padding: 0 10px 12px;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+  transition:
+    width 0.18s var(--ease),
+    padding 0.18s var(--ease);
 }
 
-.app-sidebar__brand {
+.sidebar.is-collapsed {
+  width: var(--sidebar-w-collapsed);
+  padding: 0 8px 10px;
+}
+
+// ---- 工作区标识 ----
+.workspace {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  height: 40px;
+  gap: 10px;
+  height: 58px;
   padding: 0 6px;
 }
 
-.app-sidebar__logo {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
+.is-collapsed .workspace {
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--up-primary-500);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: -0.5px;
+  padding: 0;
 }
 
-.app-sidebar__title {
+.logo {
+  display: grid;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 9px;
+  background: linear-gradient(150deg, #3d7bff, #0a59f7);
+  box-shadow:
+    0 2px 6px rgba(10, 89, 247, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  color: #fff;
+}
+
+.logo svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ws-meta {
   flex: 1;
-  overflow: hidden;
-  color: var(--el-text-color-primary);
-  font-size: var(--up-strm-font-size-sm);
-  font-weight: 500;
-  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.ws-name {
+  display: block;
+  color: var(--t1);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
-.app-sidebar__collapse {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 36px;
-  margin-top: 2px;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--up-strm-radius-md);
-  background: transparent;
-  color: var(--el-text-color-secondary);
-  font-size: var(--up-strm-font-size-sm);
-  cursor: pointer;
-
-  &:hover {
-    background: var(--el-fill-color-light);
-    color: var(--el-text-color-primary);
-  }
+.ws-sub {
+  display: block;
+  color: var(--t4);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
-.app-sidebar__nav {
-  display: flex;
+.ver {
+  padding: 3px 6px;
+  border-radius: var(--r-xs);
+  background: var(--surface-3);
+  color: var(--t3);
+  font: 11px/1 var(--mono);
+}
+
+.is-collapsed .ws-meta,
+.is-collapsed .ver {
+  display: none;
+}
+
+// ---- 导航 ----
+.nav {
   flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  margin-top: var(--up-strm-space-4);
+  padding-bottom: 8px;
   overflow-y: auto;
 }
 
-.nav-item,
-.nav-group__head {
+.is-collapsed .nav {
+  padding-top: 8px;
+  overflow: visible;
+}
+
+.nav-group {
+  margin-top: 18px;
+}
+
+.nav-group:first-child {
+  margin-top: 4px;
+}
+
+.is-collapsed .nav-group {
+  margin-top: 14px;
+}
+
+.nav-group-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--up-strm-radius-md);
-  background: transparent;
-  color: var(--el-text-color-regular);
-  font-size: var(--up-strm-font-size-sm);
-  font-weight: 400;
+  height: 30px;
+  margin: 2px 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--t4);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-group-head:hover {
+  background: var(--hover);
+  color: var(--t2);
+}
+
+.nav-group-head.is-static {
+  cursor: default;
+}
+
+.nav-group-head.is-static:hover {
+  background: none;
+  color: var(--t4);
+}
+
+.nav-group-head .chev {
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  transition: transform 0.18s var(--ease);
+}
+
+.nav-group.is-open .nav-group-head .chev {
+  transform: rotate(90deg);
+}
+
+.nav-items {
+  display: none;
+}
+
+.nav-group.is-open .nav-items {
+  display: block;
+}
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  height: 38px;
+  margin-bottom: 2px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--t2);
+  font-size: 13.5px;
+  text-align: left;
   cursor: pointer;
   transition:
-    background var(--up-strm-dur-fast) var(--up-strm-ease),
-    color var(--up-strm-dur-fast) var(--up-strm-ease);
-
-  &:hover {
-    background: var(--el-fill-color-light);
-    color: var(--el-text-color-primary);
-  }
-
-  &.is-active {
-    background: var(--up-primary-50);
-    color: var(--up-primary-600);
-  }
+    background 0.16s var(--ease),
+    color 0.16s var(--ease);
 }
 
-.nav-item--today {
-  margin-bottom: 6px;
-}
-
-.nav-group__head {
-  margin-top: 2px;
-}
-
-.nav-group__label {
-  flex: 1;
-  text-align: left;
-}
-
-.nav-group__chevron {
+.nav-item .el-icon {
   flex: none;
-  color: var(--el-text-color-secondary);
-  transition: transform var(--up-strm-dur-fast) var(--up-strm-ease);
-
-  &.is-open {
-    transform: rotate(0deg);
-  }
-
-  &:not(.is-open) {
-    transform: rotate(-90deg);
-  }
+  color: var(--t3);
+  transition: color 0.16s var(--ease);
 }
 
-.nav-group__wrap {
-  flex: none;
-  overflow: hidden;
-  will-change: height;
-}
-
-.nav-group__body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  padding: 2px 0 6px 20px;
-}
-
-.nav-item__label {
+.nav-item .nav-txt {
   flex: 1;
   overflow: hidden;
-  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.nav-item__badge {
+.nav-item:hover {
+  background: var(--hover);
+  color: var(--t1);
+}
+
+.nav-item:hover .el-icon {
+  color: var(--t2);
+}
+
+.nav-item.is-active {
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.nav-item.is-active .el-icon {
+  color: var(--brand);
+}
+
+// 运行中徽标
+.nav-live {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  gap: 5px;
+  padding: 3px 7px;
   border-radius: 999px;
-  background: var(--up-primary-100);
-  color: var(--up-primary-600);
+  background: var(--success-bg);
+  color: var(--success);
   font-size: 11px;
-  font-weight: 500;
 }
 
-.app-sidebar__footer {
+.nav-live i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentcolor;
+  animation: uv-pulse 1.8s infinite;
+}
+
+// ---- 折叠轨道 + 悬浮菜单 ----
+.rail-group {
+  position: relative;
+  margin-bottom: 4px;
+}
+
+.rail-group .nav-item {
+  justify-content: center;
+  padding: 0;
+  margin-bottom: 0;
+}
+
+.is-collapsed .nav-item {
+  justify-content: center;
+  padding: 0;
+}
+
+.is-collapsed .nav-item .nav-txt {
+  display: none;
+}
+
+.rail-pop {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: -6px;
+  z-index: 60;
+  display: none;
+  width: 196px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--sh-2);
+}
+
+.rail-pop::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+}
+
+.rail-group:hover .rail-pop,
+.rail-group:focus-within .rail-pop {
+  display: block;
+}
+
+.rail-pop-title {
+  padding: 5px 9px 4px;
+  color: var(--t4);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.rail-pop .nav-item {
+  justify-content: flex-start;
+  height: 34px;
+  margin-bottom: 1px;
+  padding: 0 9px;
+  font-size: 13px;
+}
+
+.rail-pop .nav-item .nav-txt {
+  display: block;
+}
+
+// ---- 底部 ----
+.sidebar-foot {
+  flex: none;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.nav-collapse.is-locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nav-collapse.is-locked:hover {
+  background: none;
+  color: var(--t2);
+}
+
+.server-mini {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: var(--up-strm-space-3);
-  border-top: 1px solid var(--el-border-color-lighter);
+  align-items: center;
+  gap: 7px;
+  margin: 2px 3px 0;
+  padding: 9px 10px;
+  border-radius: var(--r);
+  background: var(--surface-2);
+  color: var(--t3);
+  font: 11px/1.4 var(--mono);
 }
 
-.is-collapsed {
-  .nav-item,
-  .nav-group__head {
-    justify-content: center;
-    padding: 0;
-  }
+.server-mini span:not(.dot) {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-  .app-sidebar__brand {
-    flex-direction: row;
-    justify-content: center;
-    gap: 4px;
-    height: 40px;
-    padding: 0;
-  }
+.server-mini em {
+  color: var(--t4);
+  font-family: var(--font);
+  font-size: 11px;
+  font-style: normal;
+}
+
+.server-mini em.is-online {
+  color: var(--success);
+}
+
+.server-mini em.is-offline {
+  color: var(--danger);
+}
+
+.is-collapsed .server-mini {
+  justify-content: center;
+  padding: 8px 0;
+}
+
+.is-collapsed .server-mini span:not(.dot),
+.is-collapsed .server-mini em {
+  display: none;
 }
 </style>

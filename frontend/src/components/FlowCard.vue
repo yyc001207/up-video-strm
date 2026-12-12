@@ -1,36 +1,59 @@
 <script setup lang="ts">
-/** 「今天」流水线卡：模块名 → 状态行 → 一句摘要 → 文字行动，右上角进度环。 */
+/**
+ * 「今天」流水线卡：模块标识 + 状态点 → 标题 → 一句摘要 → 进度条 → 行动入口。
+ * 视觉对齐设计原型 .flow-card（白底 / 1px 描边 / 16px 圆角 / 悬停抬升）。
+ */
 import { ArrowRight } from '@element-plus/icons-vue'
 
-import ProgressRing from '@/components/ProgressRing.vue'
-
-withDefaults(
+const props = withDefaults(
   defineProps<{
     moduleLabel: string
     headline: string
     summary: string
     actionText: string
-    /** 0–100；null 表示没有可算的进度（不显示环）。 */
+    /** 0–100；null 表示没有可算的进度（不显示进度条）。 */
     progress?: number | null
-    /** 用于状态色：running / success / fail / pending / never */
+    /** 用于状态色：running / success / fail / warning / neutral */
     tone?: 'running' | 'success' | 'fail' | 'warning' | 'neutral'
   }>(),
   { progress: null, tone: 'neutral' }
 )
 
 const emit = defineEmits<{ action: [] }>()
+
+/** 状态点文案：与原型 flowTone 一致。 */
+const TONE_LABEL: Record<string, string> = {
+  running: '执行中',
+  success: '上次成功',
+  fail: '上次失败',
+  warning: '需关注',
+  neutral: '未运行'
+}
+
+/** 进度值取整，避免出现 33.333%。 */
+const percent = () => Math.round(props.progress ?? 0)
 </script>
 
 <template>
-  <button class="flow-card" type="button" :class="`flow-card--${tone}`" @click="emit('action')">
-    <div class="flow-card__top">
-      <span class="flow-card__module">{{ moduleLabel }}</span>
-      <ProgressRing v-if="progress !== null" :value="progress" :size="48" />
-    </div>
-    <span class="flow-card__headline">{{ headline }}</span>
-    <span class="flow-card__summary">{{ summary }}</span>
-    <span class="flow-card__action">
-      {{ actionText }}
+  <button class="flow-card" type="button" @click="emit('action')">
+    <span class="flow-top">
+      <span class="flow-mod">
+        <slot name="icon" />
+        {{ moduleLabel }}
+      </span>
+      <span class="flow-tone" :class="`is-${tone}`">
+        <i />
+        {{ TONE_LABEL[tone] }}
+      </span>
+    </span>
+    <span class="flow-title">{{ headline }}</span>
+    <span class="flow-sum">{{ summary }}</span>
+    <span v-if="progress !== null" class="flow-progress">
+      <span class="bar"><i :style="{ width: `${percent()}%` }" /></span>
+      <span class="pct">{{ percent() }}%</span>
+    </span>
+    <span class="flow-foot">
+      <span>{{ actionText }}</span>
       <el-icon :size="14"><ArrowRight /></el-icon>
     </span>
   </button>
@@ -40,84 +63,127 @@ const emit = defineEmits<{ action: [] }>()
 .flow-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  min-height: 176px;
-  padding: var(--up-strm-space-5);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--up-strm-radius-lg);
-  background: var(--el-bg-color);
-  box-shadow: var(--up-strm-shadow-sm);
+  gap: 11px;
+  min-width: 0;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: var(--sh-1);
   text-align: left;
   cursor: pointer;
   transition:
-    transform var(--up-strm-dur-fast) var(--up-strm-ease),
-    box-shadow var(--up-strm-dur-fast) var(--up-strm-ease),
-    border-color var(--up-strm-dur-fast) var(--up-strm-ease);
+    border-color 0.16s var(--ease),
+    box-shadow 0.16s var(--ease),
+    transform 0.16s var(--ease);
+}
 
-  &:hover {
-    transform: translateY(-2px);
-    border-color: var(--el-border-color);
-    box-shadow: var(--up-strm-shadow-md);
-  }
+.flow-card:hover {
+  border-color: var(--brand-line);
+  box-shadow: var(--sh-2);
+  transform: translateY(-1px);
+}
 
-  &__top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    min-height: 48px;
-  }
+.flow-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
 
-  &__module {
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-sm);
-    line-height: 20px;
-  }
+.flow-mod {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--t3);
+  font-size: 12.5px;
+}
 
-  &__headline {
-    overflow: hidden;
-    color: var(--el-text-color-primary);
-    font-size: var(--up-strm-fs-15);
-    font-weight: 600;
-    line-height: 22px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+.flow-mod .el-icon {
+  color: var(--t4);
+}
 
-  &__summary {
-    flex: 1;
-    overflow: hidden;
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-xs);
-    line-height: 18px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+.flow-title {
+  display: block;
+  overflow: hidden;
+  color: var(--t1);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-  &__action {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--up-primary-600);
-    font-size: var(--up-strm-font-size-sm);
-    font-weight: 600;
-  }
+.flow-sum {
+  min-height: 42px;
+  color: var(--t3);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
 
-  &--running .flow-card__headline {
-    color: var(--up-primary-600);
-  }
+.flow-progress {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
 
-  &--success .flow-card__headline {
-    color: var(--up-success-text);
-  }
+.flow-progress .bar {
+  flex: 1;
+  height: 5px;
+}
 
-  &--fail .flow-card__headline {
-    color: var(--up-danger-text);
-  }
+.flow-progress .pct {
+  color: var(--t4);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
 
-  &--warning .flow-card__headline {
-    color: var(--up-warning-text);
-  }
+.flow-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--brand);
+  font-size: 12.5px;
+}
+
+.flow-tone {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.flow-tone i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t4);
+}
+
+.flow-tone.is-running {
+  color: var(--brand);
+}
+
+.flow-tone.is-running i {
+  background: var(--brand);
+  box-shadow: 0 0 0 3px rgba(10, 89, 247, 0.14);
+  animation: uv-pulse 1.6s infinite;
+}
+
+.flow-tone.is-success i {
+  background: var(--success);
+}
+
+.flow-tone.is-fail i {
+  background: var(--danger);
+}
+
+.flow-tone.is-warning i {
+  background: var(--warning);
 }
 
 @media (prefers-reduced-motion: reduce) {

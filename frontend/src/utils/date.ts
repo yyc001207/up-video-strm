@@ -74,3 +74,24 @@ export function toBeijingDayRange(
     endMs: beijingMillis(`${range[1]} 23:59:59`)
   }
 }
+
+/**
+ * 相对时间展示：1 分钟内「刚刚」、1 小时内「N 分钟前」、当天「HH:mm」、更早「MM-DD HH:mm」。
+ * 时间按北京时间解释；无法解析时返回 `—`。
+ *
+ * @param value 后端北京时间墙钟字符串
+ * @param now 当前毫秒时间戳，默认取系统时间（便于测试注入）
+ */
+export function formatRelativeTime(value: string | null | undefined, now = Date.now()): string {
+  const ms = beijingMillis(value)
+  if (ms === null) return '—'
+  const diff = now - ms
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
+  const parsed = parseBeijing(value)
+  if (!parsed) return '—'
+  const today = dayjs(now).tz(BEIJING_TIMEZONE).format(DATE_FORMAT)
+  const day = parsed.format(DATE_FORMAT)
+  const clock = parsed.format('HH:mm')
+  return day === today ? clock : `${day.slice(5)} ${clock}`
+}

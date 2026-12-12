@@ -16,8 +16,8 @@ import { ElMessage } from 'element-plus'
 import { Delete, FolderOpened, Refresh, Search } from '@element-plus/icons-vue'
 
 import { desktopApi } from '@/api/desktop'
-import StatusDot from '@/components/StatusDot.vue'
 import LogViewer from '@/components/LogViewer.vue'
+import StatusPill from '@/components/StatusPill.vue'
 import { connectWs, disconnectWs, type WsState } from '@/utils/ws'
 import { beijingMillis } from '@/utils/date'
 import { clockText } from '@/utils/format'
@@ -230,6 +230,21 @@ const showStatus = computed(
 const canReconnect = computed(
   () => selectedExecutionId.value !== null && connectionState.value === 'disconnected' && finalStatus.value === null
 )
+
+/** 视频进度百分比：无总数时按 0 处理并隐藏环形进度。 */
+const videoPercent = computed(() => {
+  const total = progress.value.totalVideos
+  if (!total) return 0
+  return Math.round((progress.value.successVideos / total) * 100)
+})
+
+/** 字幕进度百分比。 */
+const subtitlePercent = computed(() => {
+  const total = progress.value.totalSubtitles
+  if (!total) return 0
+  return Math.round((progress.value.successSubtitles / total) * 100)
+})
+
 
 const elapsedText = computed(() => {
   const start = startedAt.value
@@ -467,8 +482,7 @@ async function openInitial(target: OpenTarget): Promise<void> {
   await showFinishedDetail(target.executionId, true)
 }
 
-async function handleExecutionChange(executionId: number): Promise<void> {
-  if (executionId === selectedExecutionId.value) return
+async function handleExecutionChange(executionId: number): Promise<void> {  if (executionId === selectedExecutionId.value) return
   try {
     await store.fetchRunning()
   } catch {
@@ -538,6 +552,13 @@ async function handleOpenLogDir(): Promise<void> {
   }
 }
 
+/** 原生下拉 → 执行记录切换（value 为字符串，需要转成数字）。 */
+function handleSelectChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value
+  if (!value) return
+  void handleExecutionChange(Number(value))
+}
+
 function handleBackToExecution(): void {
   void router.push('/schedule/execution')
 }
@@ -591,227 +612,506 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page realtime-page">
-    <p class="realtime-page__desc">
-      本页实时显示所选任务执行的日志与进度；批量排队时按队列串行启动并自动切换。可通过日志级别与关键字过滤日志；当前没有运行中的执行时，请到「开始执行」发起执行。
-    </p>
+  <div class="page rt-page">
+    <div class="rt-toolbar">
+      <h1 class="rt-title">运行详情</h1>
+      <select
+        class="input rt-select"
+        :value="selectedExecutionId ?? ''"
+        :disabled="executionOptions.length === 0"
+        aria-label="选择执行记录"
+        @change="handleSelectChange"
+      >
+        <option v-if="executionOptions.length === 0" value="">无执行记录</option>
+        <option v-for="option in executionOptions" :key="option.id" :value="option.id">
+          {{ option.name }}
+        </option>
+      </select>
+      <span class="conn" :class="`conn--${connectionMeta.tone === 'success' ? 'on' : connectionMeta.tone === 'warning' ? 'wait' : 'off'}`">
+        <i />
+        {{ connectionMeta.label }}
+      </span>
+      <span v-if="launching" class="conn conn--wait"><i />启动中</span>
+      <StatusPill v-if="showStatus" :status="currentStatus" :breathe="false" />
+      <span v-else class="chip chip--sm">无运行中任务</span>
 
-    <div class="realtime-toolbar">
-      <div class="realtime-toolbar__left">
-        <el-select
-          class="realtime-toolbar__selector"
-          :model-value="selectedExecutionId"
-          placeholder="选择执行记录"
-          :disabled="executionOptions.length === 0"
-          @change="handleExecutionChange"
-        >
-          <el-option
-            v-for="option in executionOptions"
-            :key="option.id"
-            :label="option.name"
-            :value="option.id"
-          />
-        </el-select>
-        <el-tag :type="connectionMeta.tone" size="small" disable-transitions>
-          {{ connectionMeta.label }}
-        </el-tag>
-        <el-tag v-if="launching" type="warning" size="small" disable-transitions>启动中</el-tag>
-        <StatusDot v-if="showStatus" :status="currentStatus" />
-        <el-tag v-else type="info" size="small" disable-transitions>无运行中任务</el-tag>
-      </div>
-      <div class="realtime-toolbar__right">
-        <el-button v-if="canReconnect" :icon="Refresh" @click="handleReconnect">重连</el-button>
-        <el-button :icon="Delete" @click="handleClear">清空</el-button>
-        <el-button :icon="FolderOpened" :loading="opening" @click="handleOpenLogDir">
+      <div class="right">
+        <button v-if="canReconnect" class="btn btn--sm btn--ghost" type="button" @click="handleReconnect">
+          <el-icon :size="14"><Refresh /></el-icon>
+          重连
+        </button>
+        <button class="btn btn--sm btn--ghost" type="button" @click="handleClear">
+          <el-icon :size="14"><Delete /></el-icon>
+          清空
+        </button>
+        <button class="btn btn--sm btn--ghost" type="button" :disabled="opening" @click="handleOpenLogDir">
+          <el-icon :size="14"><FolderOpened /></el-icon>
           打开日志文件夹
-        </el-button>
+        </button>
       </div>
     </div>
 
-    <div class="progress-card">
-      <div class="progress-card__item">
-        <span class="progress-card__label">视频总数</span>
-        <span class="progress-card__value">{{ progress.totalVideos }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">视频成功</span>
-        <span class="progress-card__value progress-card__value--success">{{ progress.successVideos }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">字幕总数</span>
-        <span class="progress-card__value">{{ progress.totalSubtitles }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">字幕成功</span>
-        <span class="progress-card__value progress-card__value--success">{{ progress.successSubtitles }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">执行状态</span>
-        <span class="progress-card__value">{{ statusText }}</span>
-      </div>
-      <div class="progress-card__item">
-        <span class="progress-card__label">用时</span>
-        <span class="progress-card__value">{{ elapsedText }}</span>
-      </div>
-      <div class="progress-card__item progress-card__item--wide">
-        <span class="progress-card__label">当前任务</span>
-        <span class="progress-card__value progress-card__value--mono">
-          {{ selectedExecutionName || '—' }}
-        </span>
+    <div v-if="batchExecutions.length > 1" class="rt-queue">
+      <span>队列</span>
+      <div class="q-line">
+        <button
+          v-for="item in batchExecutions"
+          :key="item.executionId"
+          class="q-chip"
+          :class="{ 'is-active': item.executionId === selectedExecutionId }"
+          type="button"
+          @click="handleExecutionChange(item.executionId)"
+        >
+          <i />
+          {{ item.taskName || `执行 #${item.executionId}` }}
+        </button>
       </div>
     </div>
 
-    <div class="log-toolbar">
-      <div class="log-toolbar__left">
-        <el-select v-model="levelFilter" size="small" class="log-toolbar__level">
-          <el-option label="全部级别" value="all" />
-          <el-option label="信息" value="info" />
-          <el-option label="警告" value="warn" />
-          <el-option label="错误" value="error" />
-        </el-select>
-        <el-input
-          v-model="keyword"
-          class="log-toolbar__keyword"
-          size="small"
-          placeholder="筛选关键字"
-          clearable
-          :prefix-icon="Search"
+    <section class="panel rt-stats">
+      <div class="rt-ring">
+        <div class="ring-wrap">
+          <div class="ring" :style="{ '--v': videoPercent }" />
+          <span>{{ videoPercent }}%</span>
+        </div>
+        <span class="rt-ring-label">视频进度</span>
+      </div>
+
+      <div class="rt-figures">
+        <div class="figure">
+          <span class="k">视频总数</span>
+          <span class="v">{{ progress.totalVideos }}</span>
+          <span class="sub">共 {{ progress.totalSubtitles }} 个字幕</span>
+        </div>
+        <div class="figure">
+          <span class="k">视频成功</span>
+          <span class="v ok">{{ progress.successVideos }}</span>
+          <span class="sub">{{ videoPercent }}% 已完成</span>
+        </div>
+        <div class="figure">
+          <span class="k">字幕成功</span>
+          <span class="v">{{ progress.successSubtitles }}</span>
+          <span class="sub">{{ subtitlePercent }}% 已完成</span>
+        </div>
+        <div class="figure">
+          <span class="k">用时</span>
+          <span class="v">{{ elapsedText }}</span>
+          <span class="sub">{{ statusText }}</span>
+        </div>
+      </div>
+
+      <div class="rt-side">
+        <div class="row">
+          <span class="k">执行状态</span>
+          <span class="v">{{ statusText }}</span>
+        </div>
+        <div class="row">
+          <span class="k">当前任务</span>
+          <span class="v truncate" :title="selectedExecutionName">{{ selectedExecutionName || '—' }}</span>
+        </div>
+        <div class="row">
+          <span class="k">连接</span>
+          <span class="v">{{ connectionMeta.label }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel log-shell">
+      <div class="log-toolbar">
+        <span class="log-title">实时日志</span>
+        <select v-model="levelFilter" class="input log-level" aria-label="日志级别">
+          <option value="all">全部级别</option>
+          <option value="info">信息</option>
+          <option value="warn">警告</option>
+          <option value="error">错误</option>
+        </select>
+        <div class="search log-search">
+          <el-icon :size="14"><Search /></el-icon>
+          <input v-model="keyword" class="input" placeholder="筛选关键字" />
+        </div>
+        <div class="right">
+          <button
+            v-if="selectedExecutionId !== null"
+            class="btn btn--sm btn--ghost"
+            type="button"
+            @click="handleBackToExecution"
+          >
+            返回开始执行
+          </button>
+        </div>
+      </div>
+      <div class="panel-body log-body">
+        <LogViewer
+          v-model:auto-scroll="autoScroll"
+          :lines="filteredLines"
+          :max-lines="MAX_LOG_LINES"
+          :empty-text="emptyText"
         />
-        <span class="log-toolbar__count">{{ filteredLines.length }} 行</span>
       </div>
-      <div class="log-toolbar__right">
-        <el-button v-if="selectedExecutionId !== null" size="small" @click="handleBackToExecution">
-          返回开始执行
-        </el-button>
-      </div>
-    </div>
-
-    <div class="log-area">
-      <LogViewer
-        v-model:auto-scroll="autoScroll"
-        :lines="filteredLines"
-        :max-lines="MAX_LOG_LINES"
-        :empty-text="emptyText"
-      />
-    </div>
+    </section>
   </div>
 </template>
 
 <style scoped lang="scss">
-.realtime-page {
+.rt-page {
   display: flex;
   flex-direction: column;
-  gap: var(--up-strm-space-3, 12px);
-  min-height: 0;
+  gap: 12px;
   height: 100%;
-
-  &__desc {
-    flex: none;
-    margin: 0;
-    font-size: var(--up-strm-font-size-xs, 12px);
-    line-height: 1.6;
-    color: var(--el-text-color-secondary);
-  }
+  max-width: none;
+  padding: 16px 22px 18px;
+  overflow: hidden;
 }
 
-.realtime-toolbar,
-.log-toolbar {
+// ---- 工具条 ----
+.rt-toolbar {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.rt-title {
+  color: var(--t1);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.rt-select {
+  width: 190px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.rt-toolbar .right {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--up-strm-space-2, 8px);
-  flex-wrap: wrap;
-
-  &__left,
-  &__right {
-    display: flex;
-    align-items: center;
-    gap: var(--up-strm-space-2, 8px);
-    flex-wrap: wrap;
-  }
+  gap: 8px;
+  margin-left: auto;
 }
 
-.realtime-toolbar__selector {
-  width: 260px;
-  max-width: 100%;
+.conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--t3);
+  font-size: 12px;
 }
 
-.progress-card {
+.conn i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.conn--on {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.conn--on i {
+  animation: uv-pulse 2s infinite;
+}
+
+.conn--wait {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.conn--off {
+  background: var(--surface-3);
+  color: var(--t3);
+}
+
+// ---- 队列 ----
+.rt-queue {
+  display: flex;
   flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--t4);
+  font-size: 12px;
+}
+
+.q-line {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.q-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--t2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.q-chip i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--t4);
+}
+
+.q-chip.is-active {
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 500;
+}
+
+.q-chip.is-active i {
+  background: var(--brand);
+}
+
+// ---- 进度摘要 ----
+.rt-stats {
+  display: flex;
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 26px;
+  padding: 16px 20px;
+}
+
+.rt-ring {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 66px;
+}
+
+.rt-ring-label {
+  color: var(--t4);
+  font-size: 11px;
+}
+
+.ring-wrap {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 1.6fr);
-  gap: var(--up-strm-space-2, 8px);
-  padding: var(--up-strm-space-3, 12px) var(--up-strm-space-4, 16px);
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--up-strm-radius-md, 8px);
-
-  &__item {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  &__label {
-    font-size: var(--up-strm-font-size-xs, 12px);
-    color: var(--el-text-color-secondary);
-  }
-
-  &__value {
-    font-size: var(--up-strm-font-size-lg, 16px);
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-    font-variant-numeric: tabular-nums;
-
-    &--success {
-      color: var(--el-color-success);
-    }
-
-    &--danger {
-      color: var(--el-color-danger);
-    }
-
-    &--mono {
-      font-family: 'JetBrains Mono', Consolas, monospace;
-      font-size: var(--up-strm-font-size-xs, 12px);
-      font-weight: 500;
-      color: var(--el-text-color-regular);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  }
+  place-items: center;
 }
 
-.log-toolbar__level {
-  width: 128px;
+.ring {
+  --v: 0;
+
+  display: grid;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(var(--brand) calc(var(--v) * 1%), var(--line) 0);
+  transition: background 0.4s linear;
 }
 
-.log-toolbar__keyword {
-  width: 220px;
-  max-width: 100%;
+.ring::after {
+  content: '';
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--surface);
 }
 
-.log-toolbar__count {
-  font-size: var(--up-strm-font-size-xs, 12px);
-  color: var(--el-text-color-secondary);
+.ring-wrap > span {
+  position: absolute;
+  color: var(--t1);
+  font: 600 11px/1 var(--mono);
+}
+
+.rt-figures {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.figure .k {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.figure .v {
+  color: var(--t1);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.figure .v.ok {
+  color: var(--success);
+}
+
+.figure .sub {
+  color: var(--t4);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.log-area {
-  flex: 1;
-  min-height: 0;
+.rt-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 7px;
+  width: 220px;
+  padding-left: 22px;
+  border-left: 1px solid var(--line);
 }
 
-@media (max-width: 1100px) {
-  .progress-card {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+.rt-side .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.rt-side .row .k {
+  color: var(--t3);
+}
+
+.rt-side .row .v {
+  overflow: hidden;
+  color: var(--t1);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// ---- 日志 ----
+.log-shell {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.log-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.log-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 4px;
+  color: var(--t2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.log-level {
+  width: 112px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.log-search {
+  width: 200px;
+}
+
+.log-search .input {
+  height: 32px;
+  padding-left: 30px;
+  font-size: 13px;
+}
+
+.log-search > .el-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--t4);
+  pointer-events: none;
+}
+
+
+.log-toolbar .right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.log-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px;
+}
+
+@media (max-width: 1020px) {
+  .rt-stats {
+    flex-wrap: wrap;
+    gap: 18px;
   }
 
-  .progress-card__item--wide {
-    grid-column: span 3;
+  .rt-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: 100%;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+    gap: 10px 24px;
+  }
+}
+
+@media (max-width: 860px) {
+  .rt-page {
+    padding: 12px 14px 14px;
+  }
+
+  .log-search {
+    width: 150px;
+  }
+}
+
+@media (max-width: 700px) {
+  .rt-figures {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .rt-stats {
+    gap: 16px;
+    padding: 14px;
   }
 }
 </style>

@@ -1,38 +1,62 @@
-// Element Plus 暗黑模式基础变量 + 紫黑四层表面。
+// Element Plus 暗黑模式：仅引入 EP 的基础 css-vars，随后用鸿蒙 PC 令牌覆盖一遍。
+// 作用：EP 的 html.dark 规则特异性高于 :root，element-reset.scss 里的 :root 映射会被其覆盖，
+// 因此这里按「引用规范令牌」的方式重新声明，深色只维护令牌值（variables.scss 的 html.dark）。
 @use 'element-plus/theme-chalk/dark/css-vars.css';
 
 html.dark {
   color-scheme: dark;
 
-  --el-bg-color-page: var(--up-surface-page); // 页面底（最深）
-  --el-bg-color: var(--up-surface-card); // 卡片
-  --el-bg-color-overlay: var(--up-surface-overlay); // 浮层（最浅）
-  --el-border-color: #3a3344;
-  --el-border-color-light: #3a3344;
-  --el-border-color-lighter: #302a3a;
-  --el-fill-color-light: var(--up-surface-panel);
-  --el-fill-color-lighter: var(--up-surface-page);
-  --el-dialog-bg-color: var(--up-surface-overlay);
-  --el-drawer-bg-color: var(--up-surface-overlay);
-  --el-text-color-primary: #f5f0ed;
-  --el-text-color-regular: #e8e1dc;
-  --el-text-color-secondary: #b9b0c6;
-  --el-text-color-placeholder: #8c8189;
-  --el-text-color-disabled: #6e6675;
+  // 品牌
+  --el-color-primary: var(--brand);
+  --el-color-primary-light-3: var(--brand-2);
+  --el-color-primary-light-5: #6d9bff;
+  --el-color-primary-light-7: var(--brand-line);
+  --el-color-primary-light-8: var(--brand-soft);
+  --el-color-primary-light-9: var(--brand-soft-2);
+  --el-color-primary-dark-2: var(--brand-3);
 
-  // 暗色下主色降到 300 阶，语义色提亮
-  --el-color-primary: #b49efc;
-  --el-color-primary-light-3: #9277f5;
-  --el-color-primary-light-5: #6b4ee6;
-  --el-color-primary-light-7: #4a32ac;
-  --el-color-primary-light-8: #3c2a8a;
-  --el-color-primary-light-9: #241b3d;
-  --el-color-primary-dark-2: #d3c6ff;
+  // 语义
+  --el-color-success: var(--success);
+  --el-color-success-light-9: var(--success-bg);
+  --el-color-warning: var(--warning);
+  --el-color-warning-light-9: var(--warning-bg);
+  --el-color-danger: var(--danger);
+  --el-color-error: var(--danger);
+  --el-color-danger-light-9: var(--danger-bg);
+  --el-color-info: var(--t3);
 
-  --el-color-success: #6be0ae;
-  --el-color-warning: #ffc46b;
-  --el-color-danger: #ff9b9b;
-  --el-color-error: #ff9b9b;
-  --el-color-info: #b9b0c6;
-  --el-fill-color-blank: var(--up-surface-card);
+  // 表面
+  --el-bg-color-page: var(--bg);
+  --el-bg-color: var(--surface);
+  --el-bg-color-overlay: var(--surface);
+  --el-fill-color-blank: var(--surface);
+  --el-fill-color: var(--surface-3);
+  --el-fill-color-light: var(--surface-3);
+  --el-fill-color-lighter: var(--surface-2);
+  --el-fill-color-extra-light: var(--surface-2);
+  --el-fill-color-dark: var(--hover-2);
+  --el-fill-color-darker: var(--line-2);
+  --el-dialog-bg-color: var(--surface);
+  --el-drawer-bg-color: var(--surface);
+  --el-mask-color: rgba(0, 0, 0, 0.55);
+
+  // 文字
+  --el-text-color-primary: var(--t1);
+  --el-text-color-regular: var(--t2);
+  --el-text-color-secondary: var(--t3);
+  --el-text-color-placeholder: var(--t4);
+  --el-text-color-disabled: var(--t4);
+
+  // 描边
+  --el-border-color-darker: var(--line-3);
+  --el-border-color-dark: var(--line-2);
+  --el-border-color: var(--line-2);
+  --el-border-color-light: var(--line);
+  --el-border-color-lighter: var(--line);
+  --el-border-color-extra-light: var(--line);
+
+  --el-box-shadow: var(--sh-2);
+  --el-box-shadow-light: var(--sh-1);
+  --el-box-shadow-lighter: var(--sh-1);
+  --el-box-shadow-dark: var(--sh-3);
 }

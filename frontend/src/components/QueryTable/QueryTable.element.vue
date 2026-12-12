@@ -7,7 +7,6 @@
 -->
 <script setup lang="ts" generic="Row extends object">
 import {
-  ElDivider,
   ElLoading,
   ElPagination,
   ElTable,
@@ -73,9 +72,9 @@ const tableWrapRef = ref<HTMLElement | null>(null)
 const tableHeight = ref<number>()
 let tableResizeObserver: ResizeObserver | null = null
 
-/** 窄屏下精简分页布局，避免控件换行溢出 */
+/** 窄屏下精简分页布局，避免控件换行溢出；总数由组件外侧的 .qt-total 单独渲染 */
 const paginationLayout = computed(() =>
-  isNarrow.value ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper',
+  isNarrow.value ? 'prev, pager, next' : 'sizes, prev, pager, next, jumper',
 )
 
 /** 工具栏类名，由 toolbarAlign 控制左右对齐 */
@@ -405,10 +404,12 @@ defineExpose<QueryTableExpose>({
 </script>
 
 <template>
-  <div class="query-table" :class="{ 'query-table--fit-height': fitHeight }">
+  <!-- QueryTable = 卡片（.panel）+ 四段式骨架（.qt）：查询区 → 工具栏 → 表格 → 分页 -->
+  <div class="query-table panel qt" :class="{ 'query-table--fit-height': fitHeight }">
     <div v-if="showSearch && fields.length > 0" class="query-table__search">
       <SearchFormElement
         v-model="searchValues"
+        class="query-table__search-form"
         :fields="fields"
         :columns="searchColumns"
         :label-width="labelWidth"
@@ -417,15 +418,15 @@ defineExpose<QueryTableExpose>({
       />
     </div>
 
-    <ElDivider v-if="showSearch && fields.length > 0" class="query-table__divider" />
+    <div v-if="showSearch && fields.length > 0" class="qt-divider" />
 
-    <div v-if="$slots.toolbar" :class="toolbarClass">
+    <div v-if="$slots.toolbar" :class="['qt-toolbar', toolbarClass]">
       <slot name="toolbar" />
     </div>
 
-    <ElDivider v-if="$slots.toolbar" class="query-table__divider" />
+    <div v-if="$slots.toolbar" class="qt-divider" />
 
-    <div ref="tableWrapRef" class="query-table__table">
+    <div ref="tableWrapRef" class="query-table__table qt-table-wrap">
       <ElTable
         ref="tableRef"
         v-loading="loading"
@@ -463,7 +464,7 @@ defineExpose<QueryTableExpose>({
             <slot
               v-if="$slots[`cell-${column.key}`]"
               :name="`cell-${column.key}`"
-              :row="row"
+              :row="(row as Row)"
               :index="$index"
             />
             <template v-else>{{ cellText(column, row) }}</template>
@@ -476,7 +477,8 @@ defineExpose<QueryTableExpose>({
       </ElTable>
     </div>
 
-    <div v-if="showPagination" class="query-table__pagination">
+    <div v-if="showPagination" class="query-table__pagination qt-pager">
+      <span class="qt-total">共 {{ total }} 条</span>
       <ElPagination
         :current-page="page"
         :page-size="pageSize"
@@ -484,7 +486,6 @@ defineExpose<QueryTableExpose>({
         :page-sizes="pageSizes"
         :layout="paginationLayout"
         :pager-count="isNarrow ? 5 : 7"
-        background
         @current-change="handlePageChange"
         @size-change="handlePageSizeChange"
       />
@@ -492,17 +493,75 @@ defineExpose<QueryTableExpose>({
   </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+// 布局骨架（.panel / .qt / .qt-*）来自 styles/ui.scss，这里只处理组件特有的细节。
 .query-table {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  overflow: hidden;
+}
+
+.query-table--fit-height {
+  flex: 1;
+  min-height: 0;
+}
+
+.query-table--fit-height .query-table__table {
+  flex: 1;
+  min-height: 160px;
+  overflow: hidden;
+}
+
+// ---- 查询区：标签左置、输入占满、按钮右对齐 ----
+.query-table__search {
+  flex: none;
   width: 100%;
 }
 
+.query-table__search-form :deep(.el-form) {
+  width: 100%;
+}
+
+.query-table__search-form :deep(.el-row) {
+  row-gap: 12px;
+}
+
+.query-table__search-form :deep(.el-col) {
+  display: flex;
+  align-items: flex-end;
+}
+
+.query-table__search-form :deep(.el-form-item) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 0;
+}
+
+.query-table__search-form :deep(.el-form-item__label) {
+  min-width: 62px;
+  padding: 0;
+  color: var(--t2);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 38px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.query-table__search-form :deep(.el-form-item__content) {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0;
+}
+
+.query-table__search-form :deep(.el-input__wrapper),
+.query-table__search-form :deep(.el-select__wrapper) {
+  min-height: 38px;
+}
+
+// ---- 工具栏 ----
 .query-table__toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -515,39 +574,51 @@ defineExpose<QueryTableExpose>({
   margin-left: 0;
 }
 
-.query-table__divider {
-  margin: 0;
-  border-top-color: var(--el-border-color-lighter);
+// ---- 表格区：去掉 Element Plus 的默认外边距，让表格贴到卡片左右边缘 ----
+.query-table__table :deep(.el-table) {
+  --el-table-border-color: var(--line);
+  background: transparent;
 }
 
-.query-table__table {
-  width: 100%;
+.query-table__table :deep(.el-table__inner-wrapper::before) {
+  display: none;
 }
 
-/* 跟随父容器高度时，表体占满剩余空间并在内部滚动 */
-.query-table--fit-height {
-  flex: 1;
-  min-height: 0;
+.query-table__table :deep(.el-table th.el-table__cell:first-child .cell),
+.query-table__table :deep(.el-table td.el-table__cell:first-child .cell) {
+  padding-left: 20px;
 }
 
-.query-table--fit-height .query-table__table {
-  flex: 1;
-  min-height: 160px;
-  overflow: hidden;
+.query-table__table :deep(.el-table th.el-table__cell:last-child .cell),
+.query-table__table :deep(.el-table td.el-table__cell:last-child .cell) {
+  padding-right: 20px;
 }
 
+// ---- 分页：左侧总数、右侧页码 ----
 .query-table__pagination {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-@media (max-width: 768px) {
-  .query-table {
-    gap: 12px;
+.query-table__pagination :deep(.el-pagination) {
+  margin-left: auto;
+}
+
+@media (max-width: 860px) {
+  .query-table__search-form :deep(.el-form-item) {
+    gap: 8px;
   }
 
   .query-table__pagination {
-    justify-content: center;
+    justify-content: flex-end;
+  }
+
+  .query-table__pagination .qt-total {
+    display: none;
   }
 }
 </style>
+
+

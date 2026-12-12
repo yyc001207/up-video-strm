@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * 应用壳层：232px 手风琴侧栏 + 60px 顶栏 + 内容区。
- * 页面标题与描述统一放在顶栏两行面包屑中，内容区不再重复标题。
+ * 应用壳层：232px 侧栏 + 56px 顶栏 + 内容区。
+ * 页面标题与简述统一放在顶栏面包屑，内容区不再重复标题。
  * 全局每 30s 轮询运行状态（页面隐藏时跳过）；离线时内容区顶部出现一条细横幅。
+ * 顶栏「刷新」通过 bump 渲染键重建当前页面，等价于原型里的刷新按钮。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
@@ -21,6 +22,7 @@ const runningStore = useRunningStore()
 const collapsed = ref(readCollapsed())
 const offlineDismissed = ref(false)
 const paletteOpen = ref(false)
+const reloadKey = ref(0)
 
 const pageTitle = computed(() => (route.meta.title as string | undefined) ?? '')
 const showOfflineAlert = computed(() => runningStore.offline && !offlineDismissed.value)
@@ -54,6 +56,12 @@ async function refreshRunning(): Promise<void> {
   } catch {
     /* fetchCounts 内部已记录离线状态 */
   }
+}
+
+/** 顶栏刷新：重建当前页面组件（与原型「刷新当前页面」一致）。 */
+function handleRefresh(): void {
+  reloadKey.value += 1
+  void refreshRunning()
 }
 
 // 运行状态轮询：页面隐藏时跳过（与旧实现一致），卸载时由 usePolling 自动停止
@@ -92,50 +100,49 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'is-collapsed': collapsed }">
+  <div class="app">
     <AppSidebar :collapsed="collapsed" @toggle="toggleCollapsed" />
     <CommandPalette v-model="paletteOpen" />
 
-    <div class="app-main">
-      <TopBar @open-search="paletteOpen = true" />
+    <div class="main">
+      <TopBar @open-search="paletteOpen = true" @refresh="handleRefresh" />
 
       <div v-if="showOfflineAlert" class="app-offline" role="status">
         <span class="app-offline__dot" />
         <span class="app-offline__text">后端连接中断，正在自动重试；页面上的数据可能不是最新。</span>
-        <button class="app-offline__close" type="button" @click="offlineDismissed = true">
-          知道了
-        </button>
+        <button class="app-offline__ack" type="button" @click="offlineDismissed = true">知道了</button>
       </div>
 
-      <main class="app-content">
-        <router-view />
+      <main class="view">
+        <router-view :key="reloadKey" />
       </main>
     </div>
   </div>
 </template>
 
 <style scoped lang="scss">
-.app-shell {
+.app {
   display: flex;
   height: 100%;
   overflow: hidden;
-  background: var(--el-bg-color-page);
+  background: var(--bg);
 }
 
-.app-main {
+.main {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  height: 100%;
 }
 
-.app-content {
-  display: flex;
+.view {
   flex: 1;
-  flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .app-offline {
@@ -144,36 +151,30 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   height: 32px;
-  padding: 0 var(--up-strm-page-pad);
-  border-bottom: 1px solid var(--up-warning-bg);
-  background: var(--up-warning-bg);
-  color: var(--up-warning-text);
-  font-size: var(--up-strm-font-size-xs);
+  padding: 0 24px;
+  border-bottom: 1px solid var(--note-line);
+  background: var(--note-bg);
+  color: var(--note-text);
+  font-size: 12px;
 }
 
 .app-offline__dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--up-warning-mark);
+  background: var(--warning);
 }
 
 .app-offline__text {
   flex: 1;
 }
 
-.app-offline__close {
-  border: none;
+.app-offline__ack {
+  border: 0;
   background: transparent;
   color: inherit;
   font-size: inherit;
   font-weight: 600;
   cursor: pointer;
-}
-
-@media (max-width: 1279px) {
-  .app-offline {
-    padding: 0 24px;
-  }
 }
 </style>

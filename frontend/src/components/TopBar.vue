@@ -1,27 +1,23 @@
 <script setup lang="ts">
-/** 顶栏 60px 吸顶：两行面包屑 + 运行胶囊 + 连接状态 + 主题切换。 */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+/**
+ * 顶栏 56px：左侧面包屑（模块 › 页面 + 页面简述），右侧运行胶囊与工具按钮。
+ * 运行胶囊显示「N 个任务运行中 / 当前空闲」，点击打开运行抽屉；
+ * 右侧依次为搜索入口（Ctrl/Cmd + K）、主题切换、刷新当前页面。
+ */
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Search } from '@element-plus/icons-vue'
+import { ArrowRight, Moon, Refresh, Search, Sunny } from '@element-plus/icons-vue'
 
 import ActivityDrawer from '@/components/ActivityDrawer.vue'
-import ThemeToggle from '@/components/ThemeToggle.vue'
 import { useRunningStore } from '@/stores/running'
+import { useThemeStore } from '@/stores/theme'
 
 const route = useRoute()
 const running = useRunningStore()
-const emit = defineEmits<{ (e: 'open-search'): void }>()
+const theme = useThemeStore()
+const emit = defineEmits<{ (e: 'open-search'): void; (e: 'refresh'): void }>()
+
 const drawerOpen = ref(false)
-const now = ref(Date.now())
-let timer: ReturnType<typeof setInterval> | null = null
-
-onMounted(() => {
-  timer = setInterval(() => (now.value = Date.now()), 5000)
-})
-
-onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
-})
 
 const MODULE_LABEL: Record<string, string> = {
   schedule: 'STRM 生成',
@@ -33,68 +29,59 @@ const MODULE_LABEL: Record<string, string> = {
 }
 
 const moduleId = computed(() => route.path.split('/')[1] ?? '')
-const moduleLabel = computed(() => MODULE_LABEL[moduleId.value] ?? '')
-const pageLabel = computed(() => (route.meta.title as string | undefined) ?? '')
+const moduleLabel = computed(() => MODULE_LABEL[moduleId.value] ?? '概览')
+const pageLabel = computed(() => (route.meta.title as string | undefined) ?? '今天')
 const pageDescription = computed(() => (route.meta.description as string | undefined) ?? '')
-const crumbPrimary = computed(() => {
-  if (!moduleLabel.value) return pageLabel.value
-  if (!pageLabel.value || pageLabel.value === moduleLabel.value) return moduleLabel.value
-  return `${moduleLabel.value} · ${pageLabel.value}`
-})
-
-const offline = computed(() => running.isConnectFailed(now.value))
-const updateText = computed(() => {
-  if (!running.lastUpdatedAt) return ''
-  const seconds = Math.max(0, Math.round((now.value - running.lastUpdatedAt) / 1000))
-  return seconds < 60 ? `${seconds} 秒前更新` : `${Math.round(seconds / 60)} 分钟前更新`
-})
-const progressText = computed(() =>
-  running.progress === null ? '' : ` · ${running.progress}%`
-)
+const runCount = computed(() => running.total)
+/** 模块名与页面名相同时（如「连接与格式」）只显示一次，避免面包屑重复。 */
+const showModule = computed(() => moduleLabel.value !== pageLabel.value)
 </script>
 
 <template>
-  <header class="top-bar">
-    <div class="top-bar__crumbs">
-      <span class="top-bar__page">{{ crumbPrimary }}</span>
-      <span v-if="pageDescription" class="top-bar__sub">{{ pageDescription }}</span>
+  <header class="topbar">
+    <div class="crumb">
+      <template v-if="showModule">
+        <span class="crumb-mod">{{ moduleLabel }}</span>
+        <el-icon class="crumb-sep" :size="14"><ArrowRight /></el-icon>
+      </template>
+      <span class="crumb-cur">{{ pageLabel }}</span>
+      <span v-if="pageDescription" class="crumb-hint">{{ pageDescription }}</span>
     </div>
 
-    <div class="top-bar__actions">
+    <div class="topbar-actions">
       <button
         class="run-capsule"
+        :class="{ 'is-idle': runCount === 0 }"
         type="button"
-        :class="{ 'is-idle': running.total === 0 }"
-        :title="running.total > 0 ? '查看正在执行的任务' : '没有正在执行的任务'"
+        :title="runCount > 0 ? '查看运行详情' : '当前没有正在执行的任务'"
         @click="drawerOpen = true"
       >
-        <span class="run-capsule__dot" />
-        <template v-if="running.total > 0">
-          <span>{{ running.total }} 个在跑{{ progressText }}</span>
-        </template>
-        <template v-else>
-          <span>空闲</span>
-        </template>
-        <span v-if="updateText" class="run-capsule__time">{{ updateText }}</span>
+        <span class="ring" />
+        <template v-if="runCount > 0"><b>{{ runCount }}</b> 个任务运行中</template>
+        <template v-else>当前空闲</template>
       </button>
 
-      <span class="conn-status" :class="{ 'is-offline': offline }">
-        <span class="conn-status__dot" />
-        <span>{{ offline ? '离线' : '已连接' }}</span>
-      </span>
+      <span class="top-divider" />
 
       <button
-        class="top-bar__search"
+        class="btn btn--icon btn--ghost"
         type="button"
         title="搜索页面（Ctrl + K）"
         @click="emit('open-search')"
       >
-        <el-icon :size="15"><Search /></el-icon>
-        <span class="top-bar__search-hint">搜索</span>
-        <kbd class="top-bar__search-kbd">Ctrl K</kbd>
+        <el-icon :size="17"><Search /></el-icon>
       </button>
-
-      <ThemeToggle />
+      <button
+        class="btn btn--icon btn--ghost"
+        type="button"
+        :title="theme.isDark ? '切换到浅色外观' : '切换到深色外观'"
+        @click="theme.toggle()"
+      >
+        <el-icon :size="17"><Sunny v-if="theme.isDark" /><Moon v-else /></el-icon>
+      </button>
+      <button class="btn btn--icon btn--ghost" type="button" title="刷新当前页面" @click="emit('refresh')">
+        <el-icon :size="17"><Refresh /></el-icon>
+      </button>
     </div>
 
     <ActivityDrawer v-model="drawerOpen" />
@@ -102,159 +89,114 @@ const progressText = computed(() =>
 </template>
 
 <style scoped lang="scss">
-.top-bar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
+.topbar {
+  position: relative;
+  z-index: 15;
   display: flex;
   flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: var(--up-strm-space-4);
-  height: var(--up-strm-topbar-height);
-  padding: 0 var(--up-strm-page-pad);
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: var(--el-bg-color);
+  gap: 12px;
+  height: var(--topbar-h);
+  padding: 0 16px 0 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--topbar-bg);
+  backdrop-filter: blur(12px);
 }
 
-.top-bar__crumbs {
+.crumb {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
+  font-size: 13px;
 }
 
-.top-bar__page {
+.crumb-sep {
+  flex: none;
+  color: var(--t4);
+}
+
+.crumb-mod {
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+.crumb-cur {
   overflow: hidden;
-  color: var(--el-text-color-primary);
-  font-size: var(--up-strm-fs-15);
+  color: var(--t1);
   font-weight: 600;
-  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.top-bar__sub {
+.crumb-hint {
+  margin-left: 10px;
   overflow: hidden;
-  color: var(--el-text-color-secondary);
-  font-size: var(--up-strm-font-size-xs);
-  line-height: 16px;
+  color: var(--t4);
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.top-bar__actions {
+.topbar-actions {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--up-strm-space-2);
+  gap: 6px;
+}
+
+.top-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--line);
 }
 
 .run-capsule {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
+  gap: 7px;
+  height: 30px;
   padding: 0 12px;
-  border: 1px solid color-mix(in srgb, var(--up-primary-500) 26%, transparent);
+  border: 0;
   border-radius: 999px;
-  background: var(--up-primary-50);
-  color: var(--up-primary-600);
-  font-size: var(--up-strm-font-size-xs);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s var(--ease);
+}
+
+.run-capsule:hover {
+  background: var(--brand-line);
+}
+
+.run-capsule b {
   font-weight: 600;
-  cursor: pointer;
-
-  &.is-idle {
-    border-color: var(--el-border-color-lighter);
-    background: transparent;
-    color: var(--el-text-color-secondary);
-  }
-
-  &__dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: currentcolor;
-    animation: capsule-breathe 2s ease-in-out infinite;
-  }
-
-  &.is-idle &__dot {
-    animation: none;
-    background: var(--el-text-color-placeholder);
-  }
-
-  &__time {
-    color: var(--el-text-color-secondary);
-    font-weight: 400;
-  }
 }
 
-.conn-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--el-text-color-secondary);
-  font-size: var(--up-strm-font-size-xs);
-  white-space: nowrap;
-
-  &__dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--up-success-mark);
-  }
-
-  &.is-offline {
-    color: var(--up-danger-text);
-
-    .conn-status__dot {
-      background: var(--up-danger-mark);
-    }
-  }
+.run-capsule .ring {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(10, 89, 247, 0.2);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: uv-spin 0.9s linear infinite;
 }
 
-.top-bar__search {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--el-text-color-secondary);
-  font-size: var(--up-strm-font-size-xs);
-  cursor: pointer;
-
-  &:hover {
-    border-color: var(--up-primary-500);
-    color: var(--up-primary-600);
-  }
+.run-capsule.is-idle {
+  background: var(--surface-3);
+  color: var(--t3);
 }
 
-.top-bar__search-kbd {
-  padding: 1px 5px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 4px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-placeholder);
-  font-family: var(--up-strm-font-mono);
-  font-size: 11px;
+.run-capsule.is-idle .ring {
+  border-color: rgba(24, 36, 49, 0.18);
+  animation: none;
 }
 
-@keyframes capsule-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .run-capsule__dot {
-    animation: none;
-  }
+html.dark .run-capsule.is-idle .ring {
+  border-color: rgba(255, 255, 255, 0.22);
 }
 </style>

@@ -1,4 +1,5 @@
-// 全局重置与页面骨架（Next UI · 暖调媒体方向）。
+// 全局重置与页面骨架。
+// 令牌见 variables.scss；通用控件原语见 ui.scss；Element Plus 映射见 element-reset.scss。
 
 * {
   box-sizing: border-box;
@@ -12,72 +13,208 @@ body,
 
 html {
   color-scheme: light;
-  font-family: var(--up-strm-font-ui);
+  font-family: var(--font);
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 body {
   margin: 0;
   padding: 0;
-  font-family: var(--up-strm-font-ui);
-  font-size: var(--up-strm-font-size-base);
-  line-height: 1.6;
-  color: var(--el-text-color-primary);
-  background-color: var(--el-bg-color-page);
+  background: var(--bg);
+  color: var(--t1);
+  font: 14px/1.6 var(--font);
+  overflow: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
 a {
-  color: var(--el-color-primary);
+  color: var(--brand);
   text-decoration: none;
 }
 
-// 数字等宽：计数、进度、时间统一用 class="nums"。
+h1,
+h2,
+h3,
+h4,
+p,
+dl,
+dd {
+  margin: 0;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+svg {
+  display: block;
+}
+
+::selection {
+  background: rgba(10, 89, 247, 0.16);
+}
+
+// ---- 滚动条：细、无轨道、跟随主题 ----
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 10px;
+  background: var(--scroll-thumb);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+// ---- 焦点环 ----
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid rgba(10, 89, 247, 0.55);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+html.dark :focus-visible {
+  outline-color: rgba(123, 163, 255, 0.7);
+}
+
+// ---- 排版工具类 ----
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: -0.01em;
+}
+
+.num,
 .nums {
   font-variant-numeric: tabular-nums;
 }
 
-// 页面骨架：App 内容区内的标准页面容器。
-// .page 默认整页滚动；.page--fill 用于需要占满高度、内部滚动的页面（开始执行 / 运行详情）。
+.muted {
+  color: var(--t3);
+}
+
+.dim {
+  color: var(--t4);
+}
+
+.hint {
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.strong {
+  color: var(--t1);
+  font-weight: 600;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hr {
+  height: 1px;
+  background: var(--line);
+}
+
+// ---- 页面骨架 ----
+// .page：整页滚动；.page--fill：占满高度、内部滚动（列表与工作台）；
+// .page--list：列表页（QueryTable 骨架，表格内部滚动、整页不滚）。
+// 注意：width:100% 是必要的——父级 .view 是 flex 容器，仅靠 margin:auto 会让页面收缩到内容宽度。
 .page {
   flex: 1;
+  width: 100%;
   min-height: 0;
   overflow: auto;
-  padding: var(--up-strm-page-pad);
+  padding: 22px 28px 36px;
+  max-width: 1440px;
+  margin: 0 auto;
 }
 
 .page--fill {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: var(--up-strm-space-4) var(--up-strm-page-pad) var(--up-strm-page-pad);
+  padding: 16px 28px 28px;
+}
+
+.page--narrow {
+  max-width: 1180px;
+}
+
+.page--list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  padding: 18px 24px 20px;
+}
+
+.page--list .page-head {
+  flex: none;
+  margin-bottom: 16px;
 }
 
 @media (max-width: 1279px) {
   .page {
-    padding: var(--up-strm-space-6);
+    padding: 18px 20px 32px;
   }
 
   .page--fill {
-    padding: var(--up-strm-space-4) var(--up-strm-space-5) var(--up-strm-space-6);
+    padding: 12px 20px 20px;
   }
 }
 
-// 列表页工具栏原语：左侧搜索/提示，右侧操作组；右侧始终贴右。
+// ---- 列表页骨架（历史原语，保留给「云盘上传」「自动追更」列表页）----
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--up-strm-space-3, 12px);
+  gap: 12px;
 
   &__left,
   &__right {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--up-strm-space-2, 8px);
+    gap: 8px;
   }
 
   &__right {
@@ -85,7 +222,6 @@ a {
   }
 }
 
-// 列表页骨架：整页不滚动，滚动与分页都收敛在卡片内部。
 .list-page {
   display: flex;
   flex-direction: column;
@@ -105,7 +241,7 @@ a {
     flex: 1;
     flex-direction: column;
     min-height: 0;
-    padding: var(--up-strm-space-4, 16px);
+    padding: 16px;
   }
 }
 
@@ -119,20 +255,9 @@ a {
   flex: none;
   display: flex;
   justify-content: flex-end;
-  padding-top: var(--up-strm-space-3, 12px);
+  padding-top: 12px;
 }
 
-// 可访问性：统一 2px 焦点环（暗色用 300 阶紫）。
-:focus-visible {
-  outline: 2px solid var(--up-primary-500);
-  outline-offset: 2px;
-}
-
-html.dark :focus-visible {
-  outline-color: var(--up-primary-300);
-}
-
-// 降低动态效果偏好：禁用过渡与动画。
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -142,28 +267,4 @@ html.dark :focus-visible {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-// 滚动条：细、无明显轨道，跟随主题色。
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-thumb {
-  border-radius: 4px;
-  background: var(--el-border-color);
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--el-text-color-placeholder);
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::selection {
-  background: var(--up-primary-100);
-  color: var(--up-ink-900);
 }

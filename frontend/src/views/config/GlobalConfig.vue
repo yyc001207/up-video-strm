@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { CopyDocument, Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
 
 import { openlistApi } from '@/api/openlist'
+import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { OpenListConfig, OpenListServer } from '@/types/openlist'
 import GenerationSettings from './components/GenerationSettings.vue'
 
 const store = useOpenlistStore()
+const { confirmDanger } = useConfirmAction()
 
 const loading = ref(false)
 /** 单服务器模式：配置与唯一服务器统一取自 store（`server` = servers[0] ?? null）。 */
@@ -25,12 +27,6 @@ const statusTextMap: Record<ServerStatus, string> = {
   offline: '离线'
 }
 const serverStatusText = computed(() => statusTextMap[serverStatus.value])
-const serverStatusTag = computed<'success' | 'danger' | 'warning' | 'info'>(() => {
-  if (serverStatus.value === 'online') return 'success'
-  if (serverStatus.value === 'offline') return 'danger'
-  if (serverStatus.value === 'checking') return 'warning'
-  return 'info'
-})
 let statusTimer: number | undefined
 
 // 服务器弹窗
@@ -178,16 +174,23 @@ async function handleRefreshCache(target: OpenListServer) {
   }
 }
 
-async function handleDeleteServer(target: OpenListServer) {
+/** 复制服务器地址或路径到剪贴板。 */
+async function copyText(text: string): Promise<void> {
   try {
-    await ElMessageBox.confirm(
-      `删除服务器「${target.server_url}」？该操作不可恢复。`,
-      '删除服务器',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
-    )
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制')
   } catch {
-    return
+    ElMessage.warning('复制失败，请手动选择文本复制')
   }
+}
+
+async function handleDeleteServer(target: OpenListServer) {
+  const ok = await confirmDanger({
+    title: '删除服务器',
+    message: `删除服务器「${target.server_url}」？该操作不可恢复。`,
+    confirmText: '删除'
+  })
+  if (!ok) return
   try {
     await openlistApi.deleteServer(target.id)
     ElMessage.success('已删除')
@@ -244,102 +247,156 @@ defineExpose({ reload: load })
 </script>
 
 <template>
-  <div class="page global-config">
-    <el-row :gutter="16" class="global-config__row">
-      <!-- 左 8 栏：唯一服务器配置卡 -->
-      <el-col :xs="24" :lg="16">
-        <el-card v-loading="loading" shadow="never" class="global-config__card">
-          <template #header>
-            <div class="card-header">
-              <div class="card-header__left">
-                <span class="card-title">服务器配置</span>
-                <el-tag :type="serverStatusTag" effect="light" size="small" class="server-status">
-                  <span class="server-status__dot" :class="`server-status__dot--${serverStatus}`" />
-                  {{ serverStatusText }}
-                </el-tag>
-              </div>
-              <div v-if="server" class="card-header__actions">
-                <el-button plain :icon="Refresh" :loading="refreshingCache" @click="handleRefreshCache(server)">
-                  刷新缓存
-                </el-button>
-                <el-button plain :icon="Edit" @click="openEditServer(server)">编辑</el-button>
-                <el-button type="danger" plain :icon="Delete" @click="handleDeleteServer(server)">删除</el-button>
-              </div>
-            </div>
-          </template>
+  <div class="page config-page">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">连接与格式</h1>
+        <p class="page-desc">
+          服务器连接、视频与字幕格式、生成设置。服务器全局唯一，任务保存时自动绑定；格式与生成设置对全部任务生效。
+        </p>
+      </div>
+      <div class="page-actions">
+        <button class="btn btn--sm btn--ghost" type="button" :disabled="loading" @click="load">
+          <el-icon :size="14"><Refresh /></el-icon>
+          刷新
+        </button>
+      </div>
+    </div>
 
-          <div v-if="server" class="server-card">
-            <dl class="meta-list">
-              <div class="meta-list__item">
-                <dt>服务器地址</dt>
-                <dd>{{ server.server_url }}</dd>
-              </div>
-              <div class="meta-list__item">
+    <div class="cfg-grid">
+      <!-- 服务器 -->
+      <section v-loading="loading" class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            服务器
+            <span class="server-head-status">
+              <span class="dot" :class="`dot--${serverStatus === 'none' ? 'idle' : serverStatus}`" />
+              <span class="panel-sub">{{ serverStatusText }}</span>
+            </span>
+          </div>
+          <div v-if="server" class="head-actions">
+            <button class="btn btn--sm" type="button" :disabled="refreshingCache" @click="handleRefreshCache(server)">
+              <el-icon :size="14"><Refresh /></el-icon>
+              刷新缓存
+            </button>
+            <button class="btn btn--sm" type="button" @click="openEditServer(server)">
+              <el-icon :size="14"><Edit /></el-icon>
+              编辑
+            </button>
+            <button class="btn btn--sm btn--danger" type="button" @click="handleDeleteServer(server)">
+              <el-icon :size="14"><Delete /></el-icon>
+              删除
+            </button>
+          </div>
+        </div>
+
+        <div class="panel-body">
+          <template v-if="server">
+            <div class="server-url">
+              <span class="u">{{ server.server_url }}</span>
+              <button
+                class="btn btn--icon btn--sm btn--ghost"
+                type="button"
+                title="复制地址"
+                @click="copyText(server.server_url)"
+              >
+                <el-icon :size="14"><CopyDocument /></el-icon>
+              </button>
+            </div>
+
+            <dl class="kv-list">
+              <div class="kv">
                 <dt>访问 Token</dt>
                 <dd>
-                  <el-tag :type="server.has_token ? 'success' : 'danger'" effect="light" size="small">
+                  <span class="pill" :class="server.has_token ? 'pill--success' : 'pill--fail'">
+                    <i />
                     {{ server.has_token ? '已配置' : '未配置' }}
-                  </el-tag>
+                  </span>
                 </dd>
               </div>
-              <div class="meta-list__item">
+              <div class="kv">
                 <dt>父级目录</dt>
                 <dd>
-                  <template v-if="server.parent_dirs?.length">
-                    <el-tag
-                      v-for="dir in server.parent_dirs"
-                      :key="dir"
-                      type="info"
-                      effect="plain"
-                      size="small"
-                      class="meta-list__dir"
-                    >
-                      {{ dir }}
-                    </el-tag>
-                  </template>
-                  <span v-else class="global-config__muted">未配置父级目录</span>
+                  <div v-if="server.parent_dirs?.length" class="dir-chips">
+                    <span v-for="dir in server.parent_dirs" :key="dir" class="chip chip--mono">{{ dir }}</span>
+                  </div>
+                  <span v-else class="dim">未配置父级目录</span>
                 </dd>
               </div>
             </dl>
-          </div>
 
-          <el-empty v-else-if="!loading" description="尚未配置 OpenList 服务器" :image-size="60">
-            <el-button type="primary" plain :icon="Plus" @click="openCreateServer">新增服务器</el-button>
-          </el-empty>
-        </el-card>
-      </el-col>
-
-      <!-- 右 4 栏：视频/字幕格式（生成设置见下方独立卡片） -->
-      <el-col :xs="24" :lg="8">
-        <el-card shadow="never" class="global-config__card">
-          <template #header>
-            <div class="card-header">
-              <span class="card-title">视频与字幕格式</span>
-              <el-button plain :icon="Edit" :disabled="!config" @click="openEditFormats">编辑</el-button>
+            <div class="cache-line">
+              <span class="dot dot--idle" />
+              目录缓存由「刷新缓存」重建；父级目录可在编辑中修改。
             </div>
           </template>
 
-          <dl v-if="config" class="meta-list">
-            <div class="meta-list__item">
-              <dt>视频格式</dt>
-              <dd>{{ config.video_formats || '—' }}</dd>
+          <div v-else-if="!loading" class="empty cfg-empty">
+            <div class="ico">
+              <el-icon :size="24"><Connection /></el-icon>
             </div>
-            <div class="meta-list__item">
-              <dt>字幕格式</dt>
-              <dd>{{ config.subtitle_formats || '—' }}</dd>
+            <h4>尚未配置 OpenList 服务器</h4>
+            <p>填写服务器地址与 Token 后即可拉取云端目录、建任务并生成 STRM。</p>
+            <div class="acts">
+              <button class="btn btn--sm btn--primary" type="button" @click="openCreateServer">
+                <el-icon :size="14"><Plus /></el-icon>
+                新增服务器
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 视频与字幕格式 -->
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            视频与字幕格式
+            <span class="panel-sub">扫描时按扩展名识别</span>
+          </div>
+          <button class="btn btn--sm" type="button" :disabled="!config" @click="openEditFormats">
+            <el-icon :size="14"><Edit /></el-icon>
+            编辑
+          </button>
+        </div>
+
+        <div class="panel-body">
+          <dl v-if="config" class="fmt-list">
+            <div class="fmt-group">
+              <span class="lb">视频格式</span>
+              <div class="fmt-chips">
+                <span
+                  v-for="ext in (config.video_formats || '').split(',')"
+                  :key="`v-${ext}`"
+                  class="code-chip"
+                >{{ ext.trim() || '—' }}</span>
+              </div>
+            </div>
+            <div class="fmt-group">
+              <span class="lb">字幕格式</span>
+              <div class="fmt-chips">
+                <span
+                  v-for="ext in (config.subtitle_formats || '').split(',')"
+                  :key="`s-${ext}`"
+                  class="code-chip"
+                >{{ ext.trim() || '—' }}</span>
+              </div>
+            </div>
+            <div class="fmt-group fmt-hint">
+              <span class="lb">识别规则</span>
+              <p class="hint">扩展名不区分大小写；未列出的扩展名会被跳过，不参与 STRM 生成。</p>
             </div>
           </dl>
-          <el-empty v-else description="暂无格式设置" :image-size="60" />
-        </el-card>
-      </el-col>
-    </el-row>
+          <div v-else class="empty cfg-empty">
+            <h4>暂无格式设置</h4>
+            <p>先保存一次服务器配置。</p>
+          </div>
+        </div>
+      </section>
 
-    <!-- 生成设置：原任务页「默认运行参数」，全局生效 -->
-    <el-row :gutter="16" class="global-config__row">
-      <el-col :span="24">
-        <GenerationSettings />
-      </el-col>
-    </el-row>
+      <!-- 生成设置：全宽 -->
+      <GenerationSettings />
+    </div>
 
     <el-dialog
       v-model="serverDialogVisible"
@@ -370,7 +427,7 @@ defineExpose({ reload: load })
             :rows="3"
             placeholder="每行一个目录，自动补全 / 前缀，如：&#10;emby/音乐&#10;电影"
           />
-          <div class="remark">无需手写 /（如 emby/音乐 → /emby/音乐）；保存时校验格式、存在性与读写权限（校验通过后自动缓存一级子目录）</div>
+          <div class="remark">无需手写 /（如 emby/音乐 → /emby/音乐）；保存时校验格式、存在性与读写权限</div>
         </el-form-item>
         <el-form-item label="跳过校验">
           <el-switch v-model="serverForm.skip_validation" />
@@ -379,10 +436,14 @@ defineExpose({ reload: load })
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button :loading="testingConnection" @click="handleTestConnection">测试连通性</el-button>
+          <button class="btn btn--sm" type="button" :disabled="testingConnection" @click="handleTestConnection">
+            测试连通性
+          </button>
           <div class="dialog-footer__right">
-            <el-button @click="serverDialogVisible = false">取消</el-button>
-            <el-button type="primary" :loading="savingServer" @click="handleSaveServer">保存</el-button>
+            <button class="btn btn--sm" type="button" @click="serverDialogVisible = false">取消</button>
+            <button class="btn btn--sm btn--primary" type="button" :disabled="savingServer" @click="handleSaveServer">
+              保存
+            </button>
           </div>
         </div>
       </template>
@@ -401,8 +462,10 @@ defineExpose({ reload: load })
       </el-form>
       <template #footer>
         <div class="drawer-footer">
-          <el-button @click="formatDrawerVisible = false">取消</el-button>
-          <el-button type="primary" :loading="savingFormats" @click="handleSaveFormats">保存</el-button>
+          <button class="btn btn--sm" type="button" @click="formatDrawerVisible = false">取消</button>
+          <button class="btn btn--sm btn--primary" type="button" :disabled="savingFormats" @click="handleSaveFormats">
+            保存
+          </button>
         </div>
       </template>
     </el-drawer>
@@ -410,143 +473,144 @@ defineExpose({ reload: load })
 </template>
 
 <style scoped lang="scss">
-.global-config {
-  &__muted {
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-sm, 13px);
-  }
+.config-page {
+  max-width: none;
+  padding: 20px 24px 28px;
 }
 
-.global-config__row {
-  margin-top: var(--up-strm-space-4, 16px);
-  align-items: flex-start;
+.cfg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: stretch;
 }
 
-.server-card {  display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-3, 12px);
-  padding: var(--up-strm-space-4, 16px);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--up-strm-radius-md, 8px);
-  background: var(--el-bg-color-overlay);
-
-  .meta-list__item:last-child {
-    padding-bottom: 0;
-  }
+.cfg-grid > .panel {
+  height: 100%;
 }
 
-.card-header {
+// 生成设置卡跨满两列（原型 .cfg-gen）
+.cfg-grid > :deep(.cfg-gen) {
+  grid-column: 1 / -1;
+}
+
+.head-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--up-strm-space-3, 12px);
+  gap: 8px;
 }
 
-.card-header__left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--up-strm-space-2, 8px);
-}
-
-.card-header__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.card-title {
-  font-size: var(--up-strm-font-size-lg, 16px);
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-/* 服务器连通状态：在线/离线/未配置/检测中，颜色沿用 Element Plus 语义色 */
-.server-status {
+.server-head-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
-.server-status__dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--el-text-color-placeholder);
-
-  &--online {
-    background: var(--el-color-success);
-  }
-
-  &--offline {
-    background: var(--el-color-danger);
-  }
-
-  &--checking {
-    background: var(--el-color-warning);
-  }
+.server-url {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 4px;
 }
 
-.meta-list {
+.server-url .u {
+  color: var(--t1);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.kv-list {
   margin: 0;
-
-  &__item {
-    display: grid;
-    grid-template-columns: 84px minmax(0, 1fr);
-    gap: var(--up-strm-space-2, 8px);
-    padding: 10px 0;
-    border-top: 1px solid var(--el-border-color-lighter);
-
-    &:first-child {
-      border-top: none;
-      padding-top: 0;
-    }
-
-    dt {
-      font-size: var(--up-strm-font-size-sm, 13px);
-      color: var(--el-text-color-secondary);
-      line-height: 1.5;
-    }
-
-    dd {
-      margin: 0;
-      font-size: var(--up-strm-font-size-sm, 13px);
-      color: var(--el-text-color-primary);
-      line-height: 1.5;
-      word-break: break-all;
-    }
-  }
-
-  &__dir {
-    margin: 2px 4px 2px 0;
-  }
 }
 
-.remark {
-  font-size: var(--up-strm-font-size-sm, 13px);
-  color: var(--el-text-color-secondary);
-  line-height: 1.5;
-  margin-top: 2px;
+.dir-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-/* 服务器弹窗底部：左侧连通性测试，右侧取消/保存 */
+.cache-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--t4);
+  font-size: 12px;
+}
+
+.fmt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+}
+
+.fmt-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.fmt-group .lb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.fmt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fmt-chips .code-chip {
+  min-width: 34px;
+  text-align: center;
+}
+
+.fmt-hint {
+  margin-top: auto;
+}
+
+.cfg-empty {
+  padding: 34px 16px;
+}
+
 .dialog-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--up-strm-space-2, 8px);
+  gap: 8px;
+}
 
-  &__right {
-    display: flex;
-    gap: var(--up-strm-space-2, 8px);
-  }
+.dialog-footer__right {
+  display: flex;
+  gap: 8px;
 }
 
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: var(--up-strm-space-2, 8px);
+  gap: 10px;
+}
+
+.remark {
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+@media (max-width: 1280px) {
+  .cfg-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .config-page {
+    padding: 18px 18px 24px;
+  }
 }
 </style>

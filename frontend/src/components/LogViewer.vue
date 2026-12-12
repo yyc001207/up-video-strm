@@ -246,9 +246,7 @@ onBeforeUnmount(() => {
             <span class="log-viewer__message">{{ line.message }}</span>
           </div>
         </template>
-        <div v-else class="log-viewer__empty">
-          <el-empty :description="emptyText" :image-size="72" />
-        </div>
+        <div v-else class="log-viewer__empty">{{ emptyText }}</div>
       </div>
 
       <button
@@ -274,35 +272,34 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
+// 日志终端：固定深色底（不随浅/深色主题反转），配色对齐设计原型 .term。
 .log-viewer {
   display: flex;
   flex-direction: column;
-  min-height: 0;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
-  // 终端固定深色底，不随浅/深色主题反转
-  background: #16131a;
-  border: 1px solid #302a3a;
-  border-radius: var(--up-strm-radius-lg);
-  box-shadow: var(--up-strm-shadow-sm);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: var(--r);
+  background: #1a1d23;
 
   &__bar {
-    flex: none;
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: space-between;
-    gap: var(--up-strm-space-3);
-    padding: var(--up-strm-space-2) var(--up-strm-space-4);
-    background: #1e1a24;
-    border-bottom: 1px solid #302a3a;
-    color: #c9c0d6;
-    font-size: var(--up-strm-font-size-xs);
+    gap: 12px;
+    padding: 6px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.03);
+    color: #8d97a5;
+    font-size: 12px;
   }
 
   &__stat {
     display: inline-flex;
     align-items: center;
-    gap: var(--up-strm-space-2);
+    gap: 8px;
     font-variant-numeric: tabular-nums;
   }
 
@@ -310,23 +307,23 @@ onBeforeUnmount(() => {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: #ff8a5b;
-    box-shadow: 0 0 0 3px color-mix(in srgb, #ff8a5b 24%, transparent);
+    background: #6fa8ff;
+    box-shadow: 0 0 0 3px rgba(111, 168, 255, 0.16);
   }
 
   &__stat-hint {
-    color: #7c7386;
+    color: #6c7480;
   }
 
   &__actions {
     display: flex;
     align-items: center;
-    gap: var(--up-strm-space-2);
+    gap: 8px;
   }
 
   &__auto-label {
-    font-size: var(--up-strm-font-size-xs);
-    color: #a79fa4;
+    color: #8d97a5;
+    font-size: 12px;
   }
 
   &__body {
@@ -337,13 +334,13 @@ onBeforeUnmount(() => {
 
   &__viewport {
     height: 100%;
+    padding: 10px 0;
     overflow-x: auto;
     overflow-y: auto;
-    padding: var(--up-strm-space-4);
-    font-family: var(--up-strm-font-mono);
-    font-size: 12.5px;
-    line-height: 20px;
-    color: #e8e1dc;
+    color: #c7cfda;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.75;
 
     &::-webkit-scrollbar {
       width: 8px;
@@ -351,91 +348,104 @@ onBeforeUnmount(() => {
     }
 
     &::-webkit-scrollbar-thumb {
-      border-radius: var(--up-strm-radius-pill);
-      background: #453c52;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
     }
   }
 
   &__line {
     display: flex;
     align-items: flex-start;
-    gap: var(--up-strm-space-3);
+    gap: 10px;
+    padding-right: 14px;
     white-space: nowrap;
 
     &:hover {
-      background: color-mix(in srgb, #302a3a 40%, transparent);
+      background: rgba(255, 255, 255, 0.04);
     }
   }
 
   &__line--warn {
-    .log-viewer__level,
+    .log-viewer__level {
+      color: #f0b45c;
+    }
+
     .log-viewer__message {
-      color: #ffc46b;
+      color: #e8c896;
     }
   }
 
   &__line--error {
-    background: color-mix(in srgb, #ff9b9b 12%, transparent);
+    background: rgba(217, 58, 43, 0.12);
 
-    .log-viewer__level,
+    .log-viewer__level {
+      color: #ff8a80;
+    }
+
     .log-viewer__message {
-      color: #ff9b9b;
+      color: #ffb3ac;
     }
   }
 
   &__line--progress {
     .log-viewer__level,
     .log-viewer__message {
-      color: #ffa57c;
+      color: #6fa8ff;
     }
   }
 
   &__ts {
     flex: none;
-    width: 62px;
-    color: #7c7386;
+    width: 60px;
+    color: #6c7480;
     font-variant-numeric: tabular-nums;
     user-select: none;
   }
 
   &__level {
     flex: none;
-    width: 44px;
+    width: 62px;
+    color: #7f9cc0;
+    font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.02em;
-    color: #a79fa4;
+    text-transform: uppercase;
   }
 
   &__message {
     flex: none;
-    color: #e8e1dc;
+    color: #c7cfda;
   }
 
   &__empty {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 160px;
     height: 100%;
-    color: #c9c0d6;
+    min-height: 160px;
+    padding: 40px 16px;
+    color: #6c7480;
+    font-family: var(--font);
+    font-size: 13px;
+    text-align: center;
   }
 
   &__jump {
     position: absolute;
-    right: var(--up-strm-space-4);
-    bottom: var(--up-strm-space-4);
+    right: 16px;
+    bottom: 16px;
     padding: 4px 12px;
-    border: none;
-    border-radius: var(--up-strm-radius-pill);
-    background: #6b4ee6;
+    border: 0;
+    border-radius: 999px;
+    background: var(--brand);
     color: #fff;
     cursor: pointer;
-    font-family: var(--up-strm-font-ui);
-    font-size: var(--up-strm-font-size-xs);
-    box-shadow: var(--up-strm-shadow-md);
+    font-family: var(--font);
+    font-size: 12px;
+    box-shadow: var(--sh-2);
 
     &:hover {
-      background: #7c62f0;
+      background: var(--brand-2);
     }
   }
 
@@ -445,27 +455,27 @@ onBeforeUnmount(() => {
     display: flex;
     flex-direction: column;
     min-width: 160px;
-    padding: var(--up-strm-space-1);
-    border: 1px solid #302a3a;
-    border-radius: var(--up-strm-radius-md);
-    background: var(--el-bg-color-overlay);
-    box-shadow: var(--up-strm-shadow-lg);
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    background: var(--surface);
+    box-shadow: var(--sh-3);
   }
 
   &__menu-item {
     padding: 6px 10px;
-    border: none;
-    border-radius: var(--up-strm-radius-sm);
+    border: 0;
+    border-radius: var(--r-sm);
     background: transparent;
-    color: var(--el-text-color-regular);
+    color: var(--t2);
     cursor: pointer;
-    font-family: var(--up-strm-font-ui);
-    font-size: var(--up-strm-font-size-sm);
+    font-family: var(--font);
+    font-size: 13px;
     text-align: left;
 
     &:hover {
-      background: var(--up-primary-50);
-      color: var(--up-primary-700);
+      background: var(--brand-soft);
+      color: var(--brand);
     }
   }
 }

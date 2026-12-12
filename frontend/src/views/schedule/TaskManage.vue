@@ -1,199 +1,267 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Edit, CopyDocument, FolderAdd, Plus, Refresh, Search } from '@element-plus/icons-vue'
+/**
+ * STRM 任务：云端处理路径 → 本地输出目录的映射清单。
+ * 视觉与交互对齐设计原型「任务」页：页头（标题 + 数量徽标 + 一句说明 + 快速添加）
+ * → QueryTable 四段式（查询 / 工具栏 / 表格 / 分页）。
+ * 筛选与排序在客户端完成（单模块数据量小），任务编辑与父级目录新增复用 FormDrawer。
+ */
+import { computed, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Delete, Edit, FolderAdd, Plus, Refresh, Search } from '@element-plus/icons-vue'
 
 import { openlistApi } from '@/api/openlist'
-import BulkBar from '@/components/BulkBar.vue'
+import { openFormDrawer } from '@/components/FormDrawer/FormDrawer.element'
 import EmptyState from '@/components/EmptyState.vue'
+import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
+import DirTreePanel from '@/components/DirTreePanel.vue'
+import StatusPill from '@/components/StatusPill.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useOpenlistStore } from '@/stores/openlist'
 import { buildTaskName } from '@/utils/openlistPath'
-import type { OpenListTask } from '@/types/openlist'
-import DirTreePanel from '@/components/DirTreePanel.vue'
+import { beijingMillis, formatRelativeTime } from '@/utils/date'
+import type { FormValues } from '@/components/Form/types'
+import type {
+  QueryTableColumn,
+  QueryTableExpose,
+  QueryTableParams,
+  QueryTableResult,
+  SearchField
+} from '@/components/QueryTable/types'
+import type { OpenListExecution, OpenListTask } from '@/types/openlist'
 
 const store = useOpenlistStore()
+const { confirmDanger } = useConfirmAction()
 
-const list = ref<OpenListTask[]>([])
-const loading = ref(false)
-const saving = ref(false)
-const keyword = ref('')
+const tableRef = ref<QueryTableExpose | null>(null)
+const rawList = ref<OpenListTask[]>([])
+const dataReady = ref(false)
+const refreshing = ref(false)
+const filteredTotal = ref(0)
 const selectedIds = ref<number[]>([])
+const hasQuery = ref(false)
 
-// 客户端分页：数据全量拉取后在前端切片，滚动与分页都收敛在列表卡片内
-const PAGE_SIZES = [10, 20, 50]
-const page = ref(1)
-const pageSize = ref(20)
-const pagedList = computed(() => {
-  const start = (page.value - 1) * pageSize.value
-  return list.value.slice(start, start + pageSize.value)
-})
+/** 表格列：任务（名称 + 处理路径）/ 输出目录 / 限流 / 最近执行 / 操作。 */
+const columns: QueryTableColumn[] = [
+  { key: 'task', title: '任务', minWidth: 260 },
+  { key: 'output', title: '输出目录', minWidth: 200, ellipsis: true },
+  { key: 'throttle', title: '限流', width: 190 },
+  { key: 'last', title: '最近执行', width: 210 },
+  { key: 'actions', title: '操作', width: 132, align: 'right', fixed: 'right' }
+]
 
-function handlePageSizeChange() {
-  page.value = 1
+/** 查询字段：任务名称 / 执行状态 / 排序（与原型查询区一致）。 */
+const searchFields: SearchField[] = [
+  { name: 'keyword', label: '任务名称', type: 'input', placeholder: '搜索任务名称或路径' },
+  {
+    name: 'status',
+    label: '执行状态',
+    type: 'select',
+    placeholder: '全部状态',
+    options: [
+      { label: '全部状态', value: 'all' },
+      { label: '执行中', value: 'running' },
+      { label: '成功', value: 'success' },
+      { label: '异常', value: 'fail' },
+      { label: '未运行', value: 'none' }
+    ]
+  },
+  {
+    name: 'sort',
+    label: '排序',
+    type: 'select',
+    placeholder: '最近执行',
+    options: [
+      { label: '最近执行', value: 'recent' },
+      { label: '任务名称', value: 'name' },
+      { label: '创建顺序', value: 'id' }
+    ]
+  }
+]
+
+/** 当前运行中的任务 id：行内显示运行圆点、锁定编辑。 */
+const runningTaskIds = computed(() => store.runningTaskIds)
+
+/** 每个任务的最近一次执行（优先运行中）。 */
+function lastExecOf(task: OpenListTask): OpenListExecution | null {
+  return task.last_execution ?? null
 }
 
-const dialogVisible = ref(false)
-const editingId = ref<number | null>(null)
-const form = reactive({
-  name: '',
-  output_dir: '',
-  process_path: '',
-  pause_count: null as number | null,
-  pause_time: '' as string
-})
-
-/** 空状态文案：有搜索条件时区分「无匹配」；否则引导创建。 */
-const emptyDescription = computed(() =>
-  keyword.value.trim() ? '没有匹配的任务' : '还没有任务'
-)
-
-// 列表仅提供表格视图，批量选择通过 selection-change 维护
-/** 表格选择变化时同步选中集。 */
-function handleSelectionChange(rows: OpenListTask[]) {
-  selectedIds.value = rows.map(row => row.id)
+/** 「最近执行」单元格的副行文案：运行中显示进度，终态显示相对时间 + 结果。 */
+function lastMeta(task: OpenListTask): string {
+  const exec = lastExecOf(task)
+  if (!exec) return '尚无执行记录'
+  const when = formatRelativeTime(exec.started_time ?? exec.created_time)
+  if (exec.status === 'running') {
+    return `${exec.video_success_count}/${exec.video_total_count} · 执行中`
+  }
+  if (exec.status === 'success') return `${when} · ${exec.video_total_count} 个视频`
+  const reason = exec.error_code || exec.error_message
+  return `${when} · ${reason ? String(reason).slice(0, 20) : '未成功'}`
 }
 
-async function load() {
-  loading.value = true
+/** 限流单元格：任务自身覆盖值，未设置时标注继承全局。 */
+function throttleText(task: OpenListTask): { main: string; sub: string } {
+  const count = task.pause_count
+  const seconds = task.pause_time ?? '0'
+  if (count) return { main: `每 ${count} 个`, sub: `${seconds}s · 覆盖` }
+  const fallbackCount = store.config?.pause_count ?? 20
+  const fallbackSeconds = store.config?.pause_time ?? '0'
+  return { main: `每 ${fallbackCount} 个`, sub: `继承全局 · ${fallbackSeconds}s` }
+}
+
+/** 拉取全量任务（筛选、排序与分页都在客户端完成）。 */
+async function refreshList(): Promise<void> {
+  refreshing.value = true
   try {
-    // 任务与连接与格式并行加载：配置用于取服务器信息与前缀
-    const [tasksRes] = await Promise.all([
-      openlistApi.listTasks(keyword.value || undefined),
-      store.fetchConfig()
-    ])
-    list.value = tasksRes.data.list
-    // 数据变化（搜索/刷新/增删）后回到第一页，避免停留在越界页
-    page.value = 1
+    const [tasksRes] = await Promise.all([openlistApi.listTasks(), store.fetchConfig()])
+    rawList.value = tasksRes.data.list
+    dataReady.value = true
   } finally {
-    loading.value = false
+    refreshing.value = false
   }
 }
 
-async function handleSearch() {
-  await load()
-}
+/** QueryTable 的数据源：按已生效的查询条件过滤、排序并切片。 */
+async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<OpenListTask>> {
+  if (!dataReady.value) await refreshList()
 
-function openCreate() {
-  editingId.value = null
-  form.name = ''
-  form.output_dir = ''
-  form.process_path = ''
-  form.pause_count = null
-  form.pause_time = ''
-  dialogVisible.value = true
-}
+  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
+  const status = String(params.search.status ?? 'all')
+  const sort = String(params.search.sort ?? 'recent')
 
-function openEdit(row: OpenListTask) {
-  editingId.value = row.id
-  form.name = row.name
-  form.output_dir = row.output_dir
-  form.process_path = row.process_path
-  form.pause_count = row.pause_count
-  form.pause_time = row.pause_time ?? ''
-  dialogVisible.value = true
-}
-
-async function handleSave() {
-  if (!form.name.trim() || !form.output_dir.trim() || !form.process_path.trim()) {
-    ElMessage.warning('请填写任务名称、输出目录与处理路径')
-    return
+  let rows = rawList.value.slice()
+  if (keyword) {
+    rows = rows.filter(task =>
+      `${task.name} ${task.process_path} ${task.output_dir}`.toLowerCase().includes(keyword)
+    )
   }
-  saving.value = true
-  try {
-    // 限流字段：留空表示使用连接与格式（不提交 / 置 null）
-    const payload = {
-      name: form.name.trim(),
-      output_dir: form.output_dir.trim(),
-      process_path: form.process_path.trim(),
-      ...(form.pause_count != null ? { pause_count: form.pause_count } : {}),
-      ...(form.pause_time.trim() ? { pause_time: form.pause_time.trim() } : {})
-    }
-    if (editingId.value != null) {
-      await openlistApi.updateTask(editingId.value, payload)
-    } else {
-      // 单服务器模式：后端自动绑定唯一服务器，前端不再传 server_id
-      await openlistApi.createTask(payload)
-    }
-    ElMessage.success('保存成功')
-    dialogVisible.value = false
-    await Promise.all([load(), store.fetchTasks()])
-  } catch {
-    /* 拦截器提示 */
-  } finally {
-    saving.value = false
-  }
-}
-
-async function handleDelete(row: OpenListTask) {
-  try {
-    await ElMessageBox.confirm(`删除任务「${row.name}」？该操作不可恢复。`, '删除任务', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消'
+  if (status !== 'all') {
+    rows = rows.filter(task => {
+      const exec = lastExecOf(task)
+      if (status === 'none') return !exec
+      if (status === 'fail') return exec?.status === 'fail' || exec?.status === 'cancelled'
+      return exec?.status === status
     })
-  } catch {
-    return
   }
-  await openlistApi.deleteTask(row.id)
+  if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+  else if (sort === 'id') rows.sort((a, b) => a.id - b.id)
+  else {
+    rows.sort((a, b) => {
+      const ta = beijingMillis(lastExecOf(a)?.started_time) ?? 0
+      const tb = beijingMillis(lastExecOf(b)?.started_time) ?? 0
+      return tb - ta || a.id - b.id
+    })
+  }
+
+  filteredTotal.value = rows.length
+  const start = (params.page - 1) * params.pageSize
+  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+}
+
+/** 查询/重置后更新「是否有生效条件」，用于空态文案与清除入口。 */
+function syncQueryState(params: QueryTableParams): void {
+  hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
+    || String(params.search.status ?? 'all') !== 'all'
+}
+
+// ---------- 编辑 ----------
+
+/** 打开编辑抽屉：字段顺序与原型一致（名称 → 处理路径 → 输出目录 → 限流）。 */
+async function openEdit(task: OpenListTask): Promise<void> {
+  const result = await openFormDrawer({
+    title: `编辑任务 · ${task.name}`,
+    size: 520,
+    labelWidth: '96px',
+    showReset: false,
+    confirmText: '保存',
+    fields: [
+      { name: 'name', label: '任务名称', type: 'input', rules: [{ required: true, message: '请输入任务名称' }] },
+      { name: 'process_path', label: '处理路径', type: 'input', rules: [{ required: true, message: '请输入处理路径' }] },
+      { name: 'output_dir', label: '输出目录', type: 'input', rules: [{ required: true, message: '请输入输出目录' }] },
+      { name: 'pause_count', label: '限流间隔', type: 'number', min: 1, max: 100000, placeholder: '留空则用全局' },
+      { name: 'pause_time', label: '限流暂停', type: 'input', placeholder: '留空则用全局，如 0,3,5' }
+    ],
+    initialValues: {
+      name: task.name,
+      process_path: task.process_path,
+      output_dir: task.output_dir,
+      pause_count: task.pause_count ?? undefined,
+      pause_time: task.pause_time ?? ''
+    },
+    onSubmit: async values => {
+      await openlistApi.updateTask(task.id, buildPayload(values))
+    }
+  })
+  if (result === false) return
+  ElMessage.success('保存成功')
+  await afterMutation()
+}
+
+/** 表单值 → 接口载荷：限流字段留空表示沿用「连接与格式 · 生成设置」。 */
+function buildPayload(values: FormValues) {
+  const pauseCount = values.pause_count
+  const pauseTime = String(values.pause_time ?? '').trim()
+  return {
+    name: String(values.name ?? '').trim(),
+    process_path: String(values.process_path ?? '').trim(),
+    output_dir: String(values.output_dir ?? '').trim(),
+    ...(typeof pauseCount === 'number' ? { pause_count: pauseCount } : {}),
+    ...(pauseTime ? { pause_time: pauseTime } : {})
+  }
+}
+
+// ---------- 删除 ----------
+
+async function handleDelete(task: OpenListTask): Promise<void> {
+  const ok = await confirmDanger({
+    title: '删除任务',
+    message: `删除任务「${task.name}」？该操作不可恢复。`,
+    confirmText: '删除'
+  })
+  if (!ok) return
+  await openlistApi.deleteTask(task.id)
   ElMessage.success('已删除')
-  await Promise.all([load(), store.fetchTasks()])
+  await afterMutation()
 }
 
-async function handleBatchDelete() {
+async function handleBatchDelete(): Promise<void> {
   const count = selectedIds.value.length
-  if (count === 0) {
-    ElMessage.warning('请先选择要删除的任务')
-    return
-  }
-  try {
-    await ElMessageBox.confirm(`删除选中的 ${count} 个任务？该操作不可恢复。`, '批量删除任务', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消'
-    })
-  } catch {
-    return
-  }
-  try {
-    await openlistApi.batchDeleteTasks(selectedIds.value)
-    ElMessage.success(`已删除 ${count} 个任务`)
-    selectedIds.value = []
-    await Promise.all([load(), store.fetchTasks()])
-  } catch {
-    /* 拦截器提示 */
-  }
+  if (count === 0) return
+  const ok = await confirmDanger({
+    title: '批量删除任务',
+    message: `删除选中的 ${count} 个任务？该操作不可恢复。`,
+    confirmText: '删除'
+  })
+  if (!ok) return
+  await openlistApi.batchDeleteTasks(selectedIds.value)
+  ElMessage.success(`已删除 ${count} 个任务`)
+  selectedIds.value = []
+  tableRef.value?.clearSelection()
+  await afterMutation()
 }
 
-async function handleCopy(row: OpenListTask) {
-  // 复制：仅带入用户可编辑参数（排除 id 等系统自动生成字段），不立即新建
-  editingId.value = null
-  form.name = `${row.name} - 复制`
-  form.output_dir = row.output_dir
-  form.process_path = row.process_path
-  form.pause_count = row.pause_count
-  form.pause_time = row.pause_time ?? ''
-  dialogVisible.value = true
+/** 增删改后刷新任务缓存与表格。 */
+async function afterMutation(): Promise<void> {
+  await Promise.all([refreshList(), store.fetchTasks()])
+  await tableRef.value?.refresh()
 }
 
 // ---------- 快速添加（按目录批量生成任务） ----------
 
-const quickDialogVisible = ref(false)
+const quickOpen = ref(false)
 const quickParentDir = ref('')
 const quickSelected = ref<string[]>([])
 const quickCreating = ref(false)
 const quickPauseCount = ref<number | null>(null)
 const quickPauseTime = ref('')
-// 快速新增父级目录子对话框
-const quickParentDialogVisible = ref(false)
-const quickParentSaving = ref(false)
-const quickNewDirs = ref('')
+const quickIncludeParent = ref(false)
+const quickWithParent = ref(false)
 
-// 单服务器模式：父级目录直接取全局唯一服务器的配置
 const quickParentOptions = computed(() => store.server?.parent_dirs ?? [])
 
-/** 输出目录推导：全局「输出目录前缀」+（可选父级目录 + ）相对父级目录的路径。
+/**
+ * 输出目录推导：全局「输出目录前缀」+（可选父级目录 + ）相对父级目录的路径。
  * 带父级目录：以父级目录开头（如 /emby/电视剧）；不带：以一级子目录开头（如 /电视剧）。
- * 前缀空则以 / 开头（收敛到 output/ 下）。
  */
 function deriveQuickOutputDir(parentDir: string, path: string, withParent: boolean): string {
   const parentStripped = parentDir.replace(/^\/+/, '').replace(/\/+$/, '')
@@ -209,9 +277,6 @@ function deriveQuickOutputDir(parentDir: string, path: string, withParent: boole
 }
 
 /** 勾选目录 → 将创建的任务预览（可包含父级目录本身）。 */
-const quickIncludeParent = ref(false)
-/** 输出目录是否带父级目录（默认不带，以一级子目录开头）。 */
-const quickWithParent = ref(false)
 const quickPreview = computed(() => {
   const items = quickSelected.value.map(path => ({
     path,
@@ -219,11 +284,9 @@ const quickPreview = computed(() => {
     process_path: `/${path.replace(/^\/+/, '')}`,
     output_dir: deriveQuickOutputDir(quickParentDir.value, path, quickWithParent.value)
   }))
-  // 勾选「包含父级目录」时，把父级目录本身也作为一条任务（置顶）
-  // 输出目录默认留空，用单个斜杠 / 表示（父级作为根，输出收敛到 output/ 下）
   if (quickIncludeParent.value && quickParentDir.value) {
     const parentPath = quickParentDir.value
-    if (!items.some(i => i.path === parentPath)) {
+    if (!items.some(item => item.path === parentPath)) {
       items.unshift({
         path: parentPath,
         name: buildTaskName(parentPath),
@@ -235,14 +298,14 @@ const quickPreview = computed(() => {
   return items
 })
 
-function openQuickAdd() {
-  quickDialogVisible.value = true
+function openQuickAdd(): void {
   quickSelected.value = []
   quickIncludeParent.value = false
   quickWithParent.value = false
   quickPauseCount.value = null
   quickPauseTime.value = ''
   quickParentDir.value = quickParentOptions.value[0] ?? ''
+  quickOpen.value = true
 }
 
 // 切换父级目录：清空已选目录
@@ -251,54 +314,40 @@ watch(quickParentDir, () => {
 })
 
 /** 预览中删除一条：更新数据源（树勾选由 DirTreePanel 的 watch(selected) 自动同步）。 */
-function removeQuickPreview(path: string) {
-  // 删除的是"父级目录本身"那条 → 取消「包含父级目录」
+function removeQuickPreview(path: string): void {
   if (quickIncludeParent.value && path === quickParentDir.value) {
     quickIncludeParent.value = false
     return
   }
-  quickSelected.value = quickSelected.value.filter(p => p !== path)
+  quickSelected.value = quickSelected.value.filter(item => item !== path)
 }
 
 /** 批量创建任务：勾选几个目录就创建几条。 */
-async function handleQuickAdd() {
+async function handleQuickAdd(): Promise<void> {
   if (quickPreview.value.length === 0) {
     ElMessage.warning('请先在目录树中勾选目录')
     return
   }
   quickCreating.value = true
   try {
-    const payloads = quickPreview.value.map(item => {
-      const payload = {
-        name: item.name,
-        process_path: item.process_path,
-        output_dir: item.output_dir,
-        // 限流字段：留空表示使用连接与格式（不提交）
-        ...(quickPauseCount.value != null ? { pause_count: quickPauseCount.value } : {}),
-        ...(quickPauseTime.value.trim() ? { pause_time: quickPauseTime.value.trim() } : {})
-      }
-      return payload
-    })
-    await Promise.all(payloads.map(p => openlistApi.createTask(p)))
+    const payloads = quickPreview.value.map(item => ({
+      name: item.name,
+      process_path: item.process_path,
+      output_dir: item.output_dir,
+      ...(quickPauseCount.value != null ? { pause_count: quickPauseCount.value } : {}),
+      ...(quickPauseTime.value.trim() ? { pause_time: quickPauseTime.value.trim() } : {})
+    }))
+    await Promise.all(payloads.map(payload => openlistApi.createTask(payload)))
     ElMessage.success(`已添加 ${payloads.length} 条任务`)
-    quickDialogVisible.value = false
+    quickOpen.value = false
     quickSelected.value = []
-    await Promise.all([load(), store.fetchTasks()])
-  } catch {
-    /* 拦截器提示 */
+    await afterMutation()
   } finally {
     quickCreating.value = false
   }
 }
 
-// ---------- 快速新增父级目录 ----------
-
-function openQuickAddParentDir() {
-  quickNewDirs.value = ''
-  quickParentDialogVisible.value = true
-}
-
-/** 解析父级目录输入（每行一个，去空白去重）。 */
+/** 快速新增父级目录：每行一个，去空白去重。 */
 function parseParentDirs(text: string): string[] {
   const dirs: string[] = []
   for (const line of text.split('\n')) {
@@ -308,316 +357,311 @@ function parseParentDirs(text: string): string[] {
   return dirs
 }
 
-/** 快速新增父级目录：追加到唯一服务器，校验通过后自动选中新增的第一个。 */
-async function handleQuickAddParentDir() {
+async function openQuickAddParentDir(): Promise<void> {
   const serverId = store.server?.id
   if (serverId == null) {
     ElMessage.warning('请先在连接与格式中新增服务器')
     return
   }
-  const newDirs = parseParentDirs(quickNewDirs.value)
-  if (newDirs.length === 0) {
-    ElMessage.warning('请输入父级目录')
-    return
-  }
-  quickParentSaving.value = true
-  try {
-    await openlistApi.addServerParentDirs(serverId, newDirs)
-    await store.fetchConfig()
-    quickParentDir.value = newDirs[0]
-    quickParentDialogVisible.value = false
-    quickNewDirs.value = ''
-    ElMessage.success(`已新增 ${newDirs.length} 个父级目录`)
-  } catch {
-    /* 拦截器提示 */
-  } finally {
-    quickParentSaving.value = false
-  }
+  const result = await openFormDrawer({
+    title: '快速新增父级目录',
+    size: 480,
+    labelPosition: 'top',
+    showReset: false,
+    confirmText: '保存',
+    fields: [
+      {
+        name: 'dirs',
+        label: '父级目录',
+        type: 'textarea',
+        placeholder: '每行一个目录，自动补全 / 前缀，如：\nemby/动漫\n音乐',
+        rules: [{ required: true, message: '请输入父级目录' }]
+      }
+    ],
+    onSubmit: async values => {
+      const dirs = parseParentDirs(String(values.dirs ?? ''))
+      if (dirs.length === 0) throw new Error('请输入父级目录')
+      await openlistApi.addServerParentDirs(serverId, dirs)
+      await store.fetchConfig()
+      quickParentDir.value = dirs[0]
+    }
+  })
+  if (result === false) return
+  ElMessage.success('父级目录已新增')
+}
+
+/** 手动刷新：先拉全量数据，再让表格以当前条件重查。 */
+async function handleRefresh(): Promise<void> {
+  await refreshList()
+  await tableRef.value?.refresh()
 }
 
 onMounted(async () => {
-  await load()
+  await refreshList()
+  await store.fetchTasks()
 })
-
-defineExpose({ reload: load })
 </script>
 
 <template>
-  <div class="page page--fill list-page task-manage">
-    <!-- 工具栏：左侧搜索/筛选，右侧动作（主次分明） -->
-    <div class="toolbar">
-      <div class="toolbar__left">
-        <el-input
-          v-model="keyword"
-          placeholder="搜索任务名称"
-          clearable
-          class="toolbar__keyword"
-          @keyup.enter="handleSearch"
-          @clear="handleSearch"
-        >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
-        </el-input>
+  <div class="page page--list task-manage">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">
+          任务
+          <span class="count-badge">{{ rawList.length }}</span>
+        </h1>
+        <p class="page-desc">
+          维护云端处理路径与本地输出目录。任务自动绑定唯一服务器，限流留空时沿用「连接与格式 · 生成设置」。
+        </p>
       </div>
-
-      <div class="toolbar__right">
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        <el-button :icon="FolderAdd" @click="openQuickAdd">快速添加</el-button>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建任务</el-button>
+      <div class="page-actions">
+        <button class="btn btn--primary" type="button" @click="openQuickAdd">
+          <el-icon :size="16"><FolderAdd /></el-icon>
+          快速添加
+        </button>
       </div>
     </div>
 
-    <el-card shadow="never" class="list-card">
-      <div class="list-card__table">
-        <el-table
-          v-loading="loading"
-          :data="pagedList"
-          row-key="id"
-          class="task-manage__table"
-          @selection-change="handleSelectionChange"
-        >
-          <el-table-column type="selection" width="48" />
-          <el-table-column label="编号" prop="id" width="76" />
-          <el-table-column label="任务" min-width="260">
-            <template #default="{ row }">
-              <div class="cell-primary">{{ row.name }}</div>
-              <div class="cell-secondary" :title="row.process_path">{{ row.process_path || '—' }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="输出目录" prop="output_dir" min-width="200" show-overflow-tooltip />
-          <el-table-column label="操作" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" :icon="Edit" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="primary" :icon="CopyDocument" @click="handleCopy(row)">复制</el-button>
-              <el-button link type="danger" :icon="Delete" @click="handleDelete(row)">删除</el-button>
-            </template>
-          </el-table-column>
-
-          <template #empty>
-            <EmptyState :title="emptyDescription" compact @action="openCreate" />
+    <QueryTable
+      ref="tableRef"
+      :columns="columns"
+      :fields="searchFields"
+      :initial-search="{ status: 'all', sort: 'recent' }"
+      :search-columns="4"
+      :page-size="20"
+      :page-sizes="[10, 20, 50]"
+      row-key="id"
+      selectable
+      fit-height
+      empty-text="暂无任务"
+      :query="queryTasks"
+      @search="syncQueryState"
+      @reset="syncQueryState"
+      @selection-change="rows => (selectedIds = rows.map(row => row.id))"
+    >
+      <template #toolbar>
+        <div class="qt-title">
+          任务列表
+          <span class="qt-count">{{ filteredTotal }}</span>
+        </div>
+        <div class="qt-tools">
+          <template v-if="selectedIds.length > 0">
+            <span class="qt-selected">已选 <b>{{ selectedIds.length }}</b> 项</span>
+            <span class="toolbar-divider" />
+            <button class="btn btn--sm btn--danger" type="button" @click="handleBatchDelete">
+              <el-icon :size="14"><Delete /></el-icon>
+              删除
+            </button>
+            <span class="toolbar-divider" />
           </template>
-        </el-table>
-      </div>
-
-      <BulkBar v-if="selectedIds.length > 0" :count="selectedIds.length" class="task-bulk" @clear="selectedIds = []">
-        <el-button type="danger" plain :icon="Delete" @click="handleBatchDelete">删除</el-button>
-      </BulkBar>
-
-      <div class="list-card__pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="list.length"
-          :page-sizes="PAGE_SIZES"
-          layout="total, sizes, prev, pager, next"
-          background
-          @size-change="handlePageSizeChange"
-        />
-      </div>
-    </el-card>
-
-    <el-dialog
-      v-model="dialogVisible"
-      :title="editingId != null ? '编辑任务' : '新建任务'"
-      width="520px"
-      destroy-on-close
-    >
-      <el-form label-width="96px">
-        <el-form-item label="任务名称">
-          <el-input v-model="form.name" placeholder="如：TV 剧集" maxlength="128" />
-        </el-form-item>
-        <el-form-item label="处理路径">
-          <el-input v-model="form.process_path" placeholder="如：/电视剧" maxlength="512" />
-        </el-form-item>
-        <el-form-item label="输出目录">
-          <el-input v-model="form.output_dir" placeholder="如：/tv" maxlength="512" />
-        </el-form-item>
-        <el-form-item label="限流间隔">
-          <el-input-number v-model="form.pause_count" :min="1" :max="100000" placeholder="用全局" class="pause-count" />
-          <div class="remark">留空则使用连接与格式；每隔 N 个文件暂停一次</div>
-        </el-form-item>
-        <el-form-item label="限流暂停">
-          <el-input v-model="form.pause_time" placeholder="用全局，如 0,3,5" maxlength="512" />
-          <div class="remark">秒，逗号分隔；随机暂停其中一项；填 0 表示不限流</div>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
+          <button
+            class="btn btn--icon btn--sm btn--ghost"
+            type="button"
+            title="刷新列表"
+            :disabled="refreshing"
+            @click="handleRefresh"
+          >
+            <el-icon :size="15"><Refresh /></el-icon>
+          </button>
+        </div>
       </template>
-    </el-dialog>
 
-    <!-- 快速添加：按目录批量生成任务（抽屉，便于上下滚动） -->
-    <el-drawer
-      v-model="quickDialogVisible"
-      title="快速添加任务（按目录）"
-      size="800px"
-      destroy-on-close
-    >
+      <template #cell-task="{ row }">
+        <div class="cell-main">
+          <div class="l1">
+            <span class="nm" :title="row.name">{{ row.name }}</span>
+            <span v-if="runningTaskIds.has(row.id)" class="live-dot" title="任务正在执行" />
+          </div>
+          <div class="l2" :title="row.process_path">{{ row.process_path || '—' }}</div>
+        </div>
+      </template>
+
+      <template #cell-output="{ row }">
+        <span class="cell-path" :title="row.output_dir">{{ row.output_dir || '—' }}</span>
+      </template>
+
+      <template #cell-throttle="{ row }">
+        <div class="cell-main">
+          <div class="l1 throttle-main">{{ throttleText(row).main }}</div>
+          <div class="l2">{{ throttleText(row).sub }}</div>
+        </div>
+      </template>
+
+      <template #cell-last="{ row }">
+        <div class="cell-status">
+          <StatusPill
+            v-if="lastExecOf(row)"
+            :status="lastExecOf(row)!.status"
+            :breathe="false"
+          />
+          <span v-else class="pill pill--idle"><i />未运行</span>
+          <span class="sub-meta" :title="lastMeta(row)">{{ lastMeta(row) }}</span>
+        </div>
+      </template>
+
+      <template #cell-actions="{ row }">
+        <div class="row-actions">
+          <button class="btn btn--icon btn--sm" type="button" title="编辑任务" @click.stop="openEdit(row)">
+            <el-icon :size="15"><Edit /></el-icon>
+          </button>
+          <button
+            class="btn btn--icon btn--sm danger"
+            type="button"
+            title="删除任务"
+            @click.stop="handleDelete(row)"
+          >
+            <el-icon :size="15"><Delete /></el-icon>
+          </button>
+        </div>
+      </template>
+
+      <template #empty>
+        <EmptyState
+          :title="hasQuery ? '没有符合条件的任务' : '还没有任务'"
+          :description="
+            hasQuery
+              ? '调整任务名称或执行状态后重新查询，处理路径与输出目录也参与关键字匹配。'
+              : '快速添加：在目录树中勾选目录即可批量生成任务。'
+          "
+          :action-text="hasQuery ? '清除查询条件' : '快速添加'"
+          @action="hasQuery ? tableRef?.reset() : openQuickAdd()"
+        >
+          <template #icon>
+            <el-icon :size="24"><Search v-if="hasQuery" /><FolderAdd v-else /></el-icon>
+          </template>
+        </EmptyState>
+      </template>
+    </QueryTable>
+
+    <!-- 快速添加：按目录批量生成任务 -->
+    <el-drawer v-model="quickOpen" title="快速添加任务（按目录）" size="800px" destroy-on-close>
       <el-form label-width="96px">
         <el-form-item label="父级目录">
           <div class="parent-row">
-            <el-select v-model="quickParentDir" placeholder="请选择父级目录" class="quick-select">
+            <el-select v-model="quickParentDir" placeholder="请选择父级目录" class="parent-select">
               <el-option v-for="dir in quickParentOptions" :key="dir" :label="dir" :value="dir" />
             </el-select>
-            <el-button :icon="Plus" plain @click="openQuickAddParentDir">新增</el-button>
+            <button class="btn btn--sm" type="button" @click="openQuickAddParentDir">
+              <el-icon :size="14"><Plus /></el-icon>
+              新增
+            </button>
           </div>
-          <span v-if="!store.server" class="remark">请先在「连接与格式」新增服务器</span>
-          <span v-else-if="!quickParentOptions.length" class="remark">
+          <div v-if="!store.server" class="field-msg">请先在「连接与格式」新增服务器</div>
+          <div v-else-if="!quickParentOptions.length" class="field-msg">
             当前服务器未配置父级目录，可点击「新增」快速添加
-          </span>
+          </div>
         </el-form-item>
+
         <el-form-item label="选择目录">
           <DirTreePanel v-model="quickSelected" :server-id="store.server?.id ?? null" :parent-dir="quickParentDir" />
-          <div class="include-parent">
-            <el-checkbox v-model="quickIncludeParent" :disabled="!quickParentDir">
-              同时把父级目录「{{ quickParentDir || '—' }}」本身作为一条任务
-            </el-checkbox>
-          </div>
-          <div class="include-parent">
-            <el-checkbox v-model="quickWithParent" :disabled="!quickParentDir">
-              输出目录带父级目录（选中以父级目录开头，如 /emby/电视剧；不选以一级子目录开头，如 /电视剧）
-            </el-checkbox>
-          </div>
-          <div class="remark">勾选目录后点击下方「添加任务」，每个目录生成一条任务</div>
+          <el-checkbox v-model="quickIncludeParent" :disabled="!quickParentDir" class="quick-option">
+            同时把父级目录「{{ quickParentDir || '—' }}」本身作为一条任务
+          </el-checkbox>
+          <el-checkbox v-model="quickWithParent" :disabled="!quickParentDir" class="quick-option">
+            输出目录带父级目录（选中以父级目录开头，如 /emby/电视剧；不选以一级子目录开头，如 /电视剧）
+          </el-checkbox>
+          <div class="field-msg">勾选目录后点击下方「添加任务」，每个目录生成一条任务</div>
         </el-form-item>
+
         <el-form-item label="限流间隔">
           <el-input-number v-model="quickPauseCount" :min="1" :max="100000" placeholder="用全局" class="pause-count" />
-          <div class="remark">留空则使用连接与格式；每隔 N 个文件暂停一次</div>
+          <div class="field-msg">留空则使用连接与格式；每隔 N 个文件暂停一次</div>
         </el-form-item>
+
         <el-form-item label="限流暂停">
           <el-input v-model="quickPauseTime" placeholder="用全局，如 0,3,5" maxlength="512" />
-          <div class="remark">秒，逗号分隔；随机暂停其中一项；填 0 表示不限流</div>
+          <div class="field-msg">秒，逗号分隔；随机暂停其中一项；填 0 表示不限流</div>
         </el-form-item>
+
         <el-form-item v-if="quickPreview.length" label="添加预览">
-          <el-table :data="quickPreview" size="small" max-height="220" class="quick-table">
+          <el-table :data="quickPreview" size="small" max-height="220">
             <el-table-column label="任务名称" prop="name" min-width="110" show-overflow-tooltip />
             <el-table-column label="处理路径" prop="process_path" min-width="150" show-overflow-tooltip />
             <el-table-column label="输出目录" prop="output_dir" min-width="150" show-overflow-tooltip />
             <el-table-column label="操作" width="70" fixed="right">
               <template #default="{ row }">
-                <el-button link type="danger" @click="removeQuickPreview(row.path)">删除</el-button>
+                <button class="btn btn--text is-danger" type="button" @click="removeQuickPreview(row.path)">删除</button>
               </template>
             </el-table-column>
           </el-table>
         </el-form-item>
       </el-form>
+
       <template #footer>
         <div class="drawer-footer">
-          <el-button @click="quickDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="quickCreating" :disabled="quickPreview.length === 0" @click="handleQuickAdd">
+          <button class="btn btn--sm" type="button" @click="quickOpen = false">取消</button>
+          <button
+            class="btn btn--sm btn--primary"
+            type="button"
+            :disabled="quickPreview.length === 0 || quickCreating"
+            @click="handleQuickAdd"
+          >
             添加 {{ quickPreview.length }} 条任务
-          </el-button>
+          </button>
         </div>
       </template>
     </el-drawer>
-
-    <!-- 快速新增父级目录 -->
-    <el-dialog v-model="quickParentDialogVisible" title="快速新增父级目录" width="480px" destroy-on-close>
-      <el-form label-width="96px">
-        <el-form-item label="父级目录">
-          <el-input
-            v-model="quickNewDirs"
-            type="textarea"
-            :rows="4"
-            placeholder="每行一个目录，自动补全 / 前缀，如：&#10;emby/动漫&#10;音乐"
-          />
-          <div class="remark">保存时自动校验格式、存在性与读写权限，校验通过后自动缓存一级子目录并选中</div>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="quickParentDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="quickParentSaving" @click="handleQuickAddParentDir">保存</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <style scoped lang="scss">
+// 列表骨架与查询表格样式来自 styles/ui.scss 的 .page--list / .qt / .tbl 原语。
 .task-manage {
+  gap: 0;
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+}
+
+.throttle-main {
+  color: var(--t2);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.cell-status {
   display: flex;
   flex-direction: column;
-  gap: var(--up-strm-space-4, 16px);
-
-  // 工具栏为固定高度区域，不参与收缩；列表卡片由全局 .list-card 撑满剩余空间
-  > .toolbar {
-    flex: none;
-  }
-
-  &__table {
-    width: 100%;
-  }
+  align-items: flex-start;
+  gap: 4px;
 }
 
-// 列表：行间以分隔线组织，外框由容器承担
-.task-list {
-  display: flex;
-  flex-direction: column;
-  min-height: 120px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--up-strm-radius-lg);
-  background: var(--el-bg-color);
+.sub-meta {
+  max-width: 100%;
   overflow: hidden;
-}
-
-.task-bulk {
-  margin-top: var(--up-strm-space-3);
-}
-
-// 工具栏布局见 styles/global.scss 的 .toolbar 原语
-.toolbar__keyword {
-  width: 220px;
-}
-
-.cell-primary {
-  font-size: var(--up-strm-font-size-base, 14px);
-  color: var(--el-text-color-primary);
-  line-height: 1.4;
-}
-
-.cell-secondary {
-  font-size: var(--up-strm-font-size-xs, 12px);
-  color: var(--el-text-color-secondary);
-  line-height: 1.4;
-  overflow: hidden;
+  color: var(--t4);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.quick-select {
+.parent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
+}
+
+.parent-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.quick-option {
+  margin-top: 8px;
 }
 
 .pause-count {
   width: 200px;
 }
 
-.parent-row {
-  display: flex;
-  align-items: center;
-  gap: var(--up-strm-space-2, 8px);
-  width: 100%;
-}
-
-.include-parent {
-  margin: var(--up-strm-space-1, 4px) 0;
-}
-
-.quick-table {
-  width: 100%;
-}
-
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: var(--up-strm-space-3, 12px);
-}
-
-.remark {
-  font-size: var(--up-strm-font-size-sm, 13px);
-  color: var(--el-text-color-secondary);
-  line-height: 1.5;
-  margin-top: 2px;
+  gap: 10px;
 }
 </style>

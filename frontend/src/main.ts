@@ -10,6 +10,7 @@ import './styles/variables.scss'
 import './styles/dark.scss'
 import './styles/element-reset.scss'
 import './styles/global.scss'
+import './styles/ui.scss'
 
 const app = createApp(App)
 app.use(createPinia())

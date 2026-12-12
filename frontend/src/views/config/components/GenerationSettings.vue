@@ -88,54 +88,68 @@ onMounted(async () => {
 </script>
 
 <template>
-  <el-card shadow="never" class="generation-settings">
-    <template #header>
-      <div class="generation-settings__header">
-        <div class="generation-settings__left">
-          <span class="generation-settings__title">生成设置</span>
-          <span class="generation-settings__hint">全局生效，任务未单独设置时使用</span>
-        </div>
-        <el-button :icon="Edit" :disabled="!configured" @click="openDrawer">编辑</el-button>
+  <section class="panel cfg-gen">
+    <div class="panel-head">
+      <div class="panel-title">
+        生成设置
+        <span class="panel-sub">全局生效，任务未单独设置时使用</span>
       </div>
-    </template>
+      <button class="btn btn--sm" type="button" :disabled="!configured" @click="openDrawer">
+        <el-icon :size="14"><Edit /></el-icon>
+        编辑
+      </button>
+    </div>
 
-    <dl v-if="configured" class="generation-settings__grid">
-      <div class="generation-settings__item">
-        <dt>最大并发</dt>
-        <dd>{{ store.config?.max_concurrent || 1 }} 个任务</dd>
-      </div>
-      <div class="generation-settings__item">
-        <dt>限流间隔</dt>
-        <dd>每 {{ store.config?.pause_count || 50 }} 个文件暂停一次</dd>
-      </div>
-      <div class="generation-settings__item">
-        <dt>限流暂停时间</dt>
-        <dd>{{ store.config?.pause_time || '0,3,5' }} 秒</dd>
-      </div>
-      <div class="generation-settings__item">
-        <dt>SSL 校验</dt>
-        <dd>
-          <el-tag :type="store.config?.disable_ssl_verify ? 'warning' : 'success'" effect="light" size="small">
+    <div class="panel-body">
+      <dl v-if="configured" class="gen-grid">
+        <div class="gen-item">
+          <span class="k">最大并发</span>
+          <span class="v">{{ store.config?.max_concurrent || 1 }} <small>个任务</small></span>
+          <span class="dim">超出排队等待</span>
+        </div>
+        <div class="gen-item">
+          <span class="k">限流间隔</span>
+          <span class="v">{{ store.config?.pause_count || 50 }} <small>个文件</small></span>
+          <span class="dim">每 N 个文件暂停一次</span>
+        </div>
+        <div class="gen-item">
+          <span class="k">限流暂停时间</span>
+          <span class="v">{{ store.config?.pause_time || '0,3,5' }} <small>秒</small></span>
+          <span class="dim">逗号分隔随机取一项</span>
+        </div>
+        <div class="gen-item">
+          <span class="k">SSL 校验</span>
+          <span class="v" :class="store.config?.disable_ssl_verify ? 'is-warn' : 'is-ok'">
             {{ store.config?.disable_ssl_verify ? '不校验' : '校验证书' }}
-          </el-tag>
-        </dd>
+          </span>
+          <span class="dim">内网自签名可关闭</span>
+        </div>
+        <div class="gen-item">
+          <span class="k">输出目录前缀</span>
+          <span class="v mono">{{ store.config?.output_dir_prefix || '—' }}</span>
+          <span class="dim">拼接在输出目录前</span>
+        </div>
+        <div class="gen-item">
+          <span class="k">输出根目录</span>
+          <span class="v mono">{{ store.config?.output_root || '默认 output' }}</span>
+          <span class="dim">/ 开头的输出目录相对此处</span>
+        </div>
+        <div class="gen-item">
+          <span class="k">OpenList 远程目录前缀</span>
+          <span class="v mono">{{ store.config?.openlist_remote_prefix || '—' }}</span>
+          <span class="dim">自动追更比对云端文件时拼接</span>
+        </div>
+      </dl>
+
+      <div v-else class="empty gen-empty">
+        <p>还没有生成设置。先跑一次生成，或现在就把输出目录定下来。</p>
+        <div class="acts">
+          <button class="btn btn--sm btn--primary" type="button" @click="openDrawer">
+            <el-icon :size="14"><Edit /></el-icon>
+            配置生成设置
+          </button>
+        </div>
       </div>
-      <div class="generation-settings__item">
-        <dt>输出目录前缀</dt>
-        <dd>{{ store.config?.output_dir_prefix || '—' }}</dd>
-      </div>
-      <div class="generation-settings__item">
-        <dt>输出根目录</dt>
-        <dd>{{ store.config?.output_root || '默认（程序目录下 output）' }}</dd>
-      </div>
-      <div class="generation-settings__item">
-        <dt>OpenList 远程目录前缀</dt>
-        <dd>{{ store.config?.openlist_remote_prefix || '—' }}</dd>
-      </div>
-    </dl>
-    <div v-else class="generation-settings__empty">
-      <span>还没有生成设置。先跑一次生成，或现在就把输出目录定下来。</span>
-      <el-button type="primary" round :icon="Edit" @click="openDrawer">配置生成设置</el-button>
     </div>
 
     <el-drawer v-model="drawerVisible" title="编辑生成设置" size="520px" destroy-on-close>
@@ -162,8 +176,11 @@ onMounted(async () => {
         </el-form-item>
         <el-form-item label="输出根目录">
           <div class="path-row">
-            <el-input v-model="form.output_root" placeholder="留空=程序目录下 output；如 D:\Media\strm" maxlength="512" />
-            <el-button :icon="FolderOpened" @click="pickOutputRoot">选择</el-button>
+            <el-input v-model="form.output_root" placeholder="留空=程序目录下 output；如 D://Media//strm" maxlength="512" />
+            <button class="btn btn--sm" type="button" @click="pickOutputRoot">
+              <el-icon :size="14"><FolderOpened /></el-icon>
+              选择
+            </button>
           </div>
           <div class="remark">任务输出目录以 / 开头时相对此目录生成；留空时相对程序目录下的 output 生成</div>
         </el-form-item>
@@ -174,96 +191,111 @@ onMounted(async () => {
       </el-form>
       <template #footer>
         <div class="drawer-footer">
-          <el-button @click="drawerVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
+          <button class="btn btn--sm" type="button" @click="drawerVisible = false">取消</button>
+          <button class="btn btn--sm btn--primary" type="button" :disabled="saving" @click="handleSave">保存</button>
         </div>
       </template>
     </el-drawer>
-  </el-card>
+  </section>
 </template>
 
 <style scoped lang="scss">
-.generation-settings {
-  &__header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--up-strm-space-3);
-  }
+// 生成设置：4 列指标卡，第 7 项跨 2 列铺满（≤1100 回退为自适应列）
+.gen-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
 
-  &__left {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--up-strm-space-2);
-  }
+.gen-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 86px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
 
-  &__title {
-    font-size: var(--up-strm-font-size-lg);
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-  }
+.gen-item:nth-child(7):last-child {
+  grid-column: span 2;
+}
 
-  &__hint {
-    font-size: var(--up-strm-font-size-xs);
-    color: var(--el-text-color-secondary);
-  }
+.gen-item .k {
+  color: var(--t3);
+  font-size: 12px;
+}
 
-  &__grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: var(--up-strm-space-3) var(--up-strm-space-5);
-    margin: 0;
-  }
+.gen-item .v {
+  color: var(--t1);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-all;
+}
 
-  &__item {
-    dt {
-      font-size: var(--up-strm-font-size-xs);
-      color: var(--el-text-color-secondary);
-      line-height: 1.5;
-    }
+.gen-item .v small {
+  color: var(--t4);
+  font-size: 12px;
+  font-weight: 400;
+}
 
-    dd {
-      margin: 2px 0 0;
-      font-size: var(--up-strm-font-size-sm);
-      color: var(--el-text-color-primary);
-      line-height: 1.5;
-      word-break: break-all;
-    }
-  }
+.gen-item .v.mono {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+}
 
-  &__empty {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--up-strm-space-3);
-    color: var(--el-text-color-secondary);
-    font-size: var(--up-strm-font-size-sm);
-  }
+.gen-item .v.is-ok {
+  color: var(--success);
+}
+
+.gen-item .v.is-warn {
+  color: var(--warning);
+}
+
+.gen-item .dim {
+  color: var(--t4) !important;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.gen-empty {
+  padding: 28px 24px;
 }
 
 .path-row {
   display: flex;
   align-items: center;
-  gap: var(--up-strm-space-2);
+  gap: 8px;
   width: 100%;
+}
 
-  :deep(.el-input) {
-    flex: 1;
-  }
+.path-row :deep(.el-input) {
+  flex: 1;
+}
+
+.remark {
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.55;
 }
 
 .drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: var(--up-strm-space-3);
+  gap: 10px;
 }
 
-.remark {
-  font-size: var(--up-strm-font-size-sm);
-  color: var(--el-text-color-secondary);
-  line-height: 1.5;
+@media (max-width: 1100px) {
+  .gen-grid {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  .gen-item:nth-child(7):last-child {
+    grid-column: auto;
+  }
 }
 </style>

@@ -514,211 +514,309 @@ function statusText(status: RenameResultStatus): string {
   return '失败'
 }
 
-function statusTagType(status: RenameResultStatus): '' | 'success' | 'info' | 'danger' {
-  if (status === 'renamed') return 'success'
-  if (status === 'skipped') return 'info'
-  return 'danger'
+/** 状态标签类型 → 标签配色（原型 .ren-chip 的 is-* 变体）。 */
+function tagChipClass(type: '' | 'success' | 'warning' | 'danger' | 'info'): string {
+  if (type === 'success') return 'is-success'
+  if (type === 'warning') return 'is-warn'
+  if (type === 'danger') return 'is-danger'
+  if (type === 'info') return 'is-brand'
+  return 'is-muted'
 }
 </script>
 
 <template>
-  <div class="page renamer">
-    <el-card shadow="never" class="renamer__card">
-      <div class="card-header">
-        <div class="card-header__left">
-          <span class="card-title">选择文件夹</span>
-          <span class="card-sub">支持一级结构（剧集文件夹内直接放视频）与二级结构（剧集文件夹 + 季文件夹）</span>
-        </div>
-        <div class="card-header__actions">
-          <el-button text :icon="View" @click="openLogs">操作日志</el-button>
+  <div class="page renamer-page">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">批量改名</h1>
+        <p class="page-desc">
+          扫描本机目录，按剧集 / 季解析集数并批量重命名。先预览目标名，确认后再执行；扫描只读，执行前可逐行修改。
+        </p>
+      </div>
+      <div class="page-actions">
+        <button class="btn btn--sm" type="button" @click="openLogs">
+          <el-icon :size="14"><View /></el-icon>
+          操作日志
+        </button>
+      </div>
+    </div>
+
+    <!-- 选择文件夹 -->
+    <section class="panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          选择文件夹
+          <span class="panel-sub">支持一级结构（剧集内直接放视频）与二级结构（剧集 + 季文件夹）</span>
         </div>
       </div>
-      <div class="path-row">
-        <el-input
-          v-model="rootPath"
-          placeholder="输入本机文件夹完整路径，例如 D:\Media\某剧"
-          clearable
-          @keyup.enter="runScan"
-        />
-        <el-button :icon="FolderOpened" @click="pickFolder">浏览…</el-button>
-        <el-button type="primary" :icon="Search" :loading="scanning" @click="runScan">扫描</el-button>
-      </div>
-      <div v-if="scan" class="summary">
-        <div class="summary__chips">
-          <el-tag effect="light" size="small" type="info">{{ scan.stats.shows }} 个剧集</el-tag>
-          <el-tag effect="light" size="small" type="info">{{ scan.stats.seasons }} 个季</el-tag>
-          <el-tag effect="light" size="small" type="info">{{ scan.stats.files }} 个文件</el-tag>
-          <el-tag v-if="scan.stats.unrecognized" effect="light" size="small" type="danger">
-            {{ scan.stats.unrecognized }} 个无法识别集数
-          </el-tag>
-          <el-tag v-if="scan.stats.conflicts" effect="light" size="small" type="warning">
-            {{ scan.stats.conflicts }} 个目标冲突
-          </el-tag>
-          <el-tag v-if="scan.stats.noop" effect="light" size="small" type="success">
-            {{ scan.stats.noop }} 个已符合命名
-          </el-tag>
-          <el-tag v-if="scan.stats.half_episodes" effect="light" size="small" type="danger">
-            {{ scan.stats.half_episodes }} 个 .5 特殊集
-          </el-tag>
+      <div class="ren-path-row">
+        <div class="search">
+          <el-icon :size="16"><Search /></el-icon>
+          <input
+            v-model="rootPath"
+            class="input"
+            placeholder="输入本机文件夹完整路径，例如 D:/Media/某剧"
+            @keyup.enter="runScan"
+          />
         </div>
-        <div class="summary__path nums">{{ scan.root }}</div>
-        <ul v-if="scan.warnings.length" class="warning-list">
-          <li v-for="(warning, index) in scan.warnings" :key="index">{{ warning }}</li>
+        <button class="btn btn--sm" type="button" @click="pickFolder">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          浏览…
+        </button>
+        <button class="btn btn--sm btn--primary" type="button" :disabled="scanning" @click="runScan">
+          {{ scanning ? '扫描中…' : '扫描' }}
+        </button>
+      </div>
+
+      <template v-if="scan">
+        <div class="ren-stats">
+          <span class="chip chip--sm">{{ scan.stats.shows }} 个剧集</span>
+          <span class="chip chip--sm">{{ scan.stats.seasons }} 个季</span>
+          <span class="chip chip--sm">{{ scan.stats.files }} 个文件</span>
+          <span v-if="scan.stats.unrecognized" class="ren-chip is-danger">{{ scan.stats.unrecognized }} 个无法识别集数</span>
+          <span v-if="scan.stats.conflicts" class="ren-chip is-warn">{{ scan.stats.conflicts }} 个目标冲突</span>
+          <span v-if="scan.stats.noop" class="ren-chip is-muted">{{ scan.stats.noop }} 个已符合命名</span>
+          <span v-if="scan.stats.half_episodes" class="ren-chip is-danger">{{ scan.stats.half_episodes }} 个 .5 特殊集</span>
+        </div>
+        <div class="ren-scan-note">扫描路径：{{ scan.root }}</div>
+        <div v-if="scan.warnings.length" class="ren-warn">
+          <ul>
+            <li v-for="(warning, index) in scan.warnings" :key="index">{{ warning }}</li>
+          </ul>
+        </div>
+      </template>
+    </section>
+
+    <!-- 每个剧集一张卡 -->
+    <section v-for="show in scan?.shows ?? []" :key="show.path" class="panel show-card">
+      <div class="show-head">
+        <div class="l">
+          <h3>{{ show.name }}</h3>
+          <span v-if="show.level === 2" class="chip chip--sm">二级结构</span>
+          <span v-else-if="show.level === 1" class="chip chip--sm chip--accent">一级结构</span>
+          <span v-else class="ren-chip is-danger">无法识别结构</span>
+          <span class="p" :title="show.path">{{ show.path }}</span>
+        </div>
+      </div>
+
+      <div v-if="show.warnings.length" class="ren-warn">
+        <ul>
+          <li v-for="(warning, index) in show.warnings" :key="index">{{ warning }}</li>
         </ul>
       </div>
-    </el-card>
 
-    <el-card
-      v-for="show in scan?.shows ?? []"
-      :key="show.path"
-      shadow="never"
-      class="renamer__card show-card"
-    >
-      <div class="card-header">
-        <div class="card-header__left">
-          <span class="card-title">{{ show.name }}</span>
-          <el-tag v-if="show.level === 2" size="small" effect="light" type="info">二级结构</el-tag>
-          <el-tag v-else-if="show.level === 1" size="small" effect="light" type="success">一级结构</el-tag>
-          <el-tag v-else size="small" effect="light" type="danger">无法识别结构</el-tag>
-        </div>
-        <div class="card-header__actions">
-          <span class="muted nums">{{ show.path }}</span>
-        </div>
-      </div>
-      <ul v-if="show.warnings.length" class="warning-list">
-        <li v-for="(warning, index) in show.warnings" :key="index">{{ warning }}</li>
-      </ul>
-
-      <div v-for="season in show.seasons" :key="season.folder_path" class="season">
-        <div class="season__head">
-          <div class="season__title">
-            <span class="season__label">S{{ String(season.season).padStart(2, '0') }}</span>
-            <el-tag v-if="season.season === 0" size="small" effect="light" type="info">特别篇</el-tag>
-            <span class="muted nums">{{ season.folder_name ?? '根目录' }}</span>
-            <span class="muted nums">{{ season.files.length }} 个文件</span>
+      <div v-for="season in show.seasons" :key="season.folder_path">
+        <div class="season-head">
+          <div class="l">
+            <span class="s">S{{ String(season.season).padStart(2, '0') }}</span>
+            <span v-if="season.season === 0" class="chip chip--sm">特别篇</span>
+            <span class="f">{{ season.folder_name ?? '根目录' }}</span>
+            <span class="c">{{ season.files.length }} 个文件</span>
           </div>
-          <div class="season__actions">
-            <el-checkbox
-              v-if="season.files.length"
-              :model-value="seasonAllChecked(show, season)"
-              :indeterminate="seasonIndeterminate(show, season)"
-              @change="onSeasonCheckChange(show, season, $event)"
-            >
+          <div class="r">
+            <label v-if="season.files.length" class="ren-check">
+              <button
+                class="cb"
+                :class="{ 'is-checked': seasonAllChecked(show, season), 'is-mixed': seasonIndeterminate(show, season) }"
+                type="button"
+                role="checkbox"
+                :aria-checked="seasonAllChecked(show, season)"
+                @click="onSeasonCheckChange(show, season, !seasonAllChecked(show, season))"
+              >
+                <el-icon :size="12"><Check /></el-icon>
+              </button>
               全选
-            </el-checkbox>
-            <el-switch
-              :model-value="renumberSeasons[seasonKey(show, season)] === true"
-              active-text="从头开始"
-              @change="onRenumberChange(show, season, $event)"
-            />
+            </label>
+            <label class="ren-switch">
+              <button
+                class="sw"
+                :class="{ 'is-on': renumberSeasons[seasonKey(show, season)] === true }"
+                type="button"
+                role="switch"
+                :aria-checked="renumberSeasons[seasonKey(show, season)] === true"
+                @click="onRenumberChange(show, season, !(renumberSeasons[seasonKey(show, season)] === true))"
+              />
+              从头开始编号
+            </label>
           </div>
         </div>
 
-        <ul v-if="season.warnings.length" class="warning-list">
-          <li v-for="(warning, index) in season.warnings" :key="index">{{ warning }}</li>
-        </ul>
-
-        <div v-if="show.level === 1 && season.files.length > 1" class="split">
-          <div class="split__row">
-            <span class="split__title">按集数拆分季</span>
-            <el-input
-              v-model="splitCfgFor(seasonKey(show, season)).counts"
-              size="small"
-              class="split__counts"
-              placeholder="每季集数，如 3,2,1（合计需等于文件数）"
-            />
-            <el-select v-model="splitCfgFor(seasonKey(show, season)).format" size="small" class="split__format">
-              <el-option label="Season 01" value="season" />
-              <el-option label="S01" value="s" />
-              <el-option label="第1季" value="cn" />
-            </el-select>
-            <el-checkbox v-model="splitCfgFor(seasonKey(show, season)).move">移动文件</el-checkbox>
-            <el-button size="small" @click="applySplit(show, season)">应用</el-button>
-            <el-button v-if="appliedSplitFor(show, season)" size="small" text @click="clearSplit(show, season)">
-              清除拆分
-            </el-button>
-          </div>
-          <div v-if="appliedSplitFor(show, season)" class="split__hint">
-            已拆分为 {{ appliedSplitFor(show, season)?.counts?.length }} 季，
-            目标文件夹：{{ appliedSplitFor(show, season)?.format === 's' ? 'S01 / S02 …' : appliedSplitFor(show, season)?.format === 'cn' ? '第1季 / 第2季 …' : 'Season 01 / Season 02 …' }}
-          </div>
+        <div v-if="season.warnings.length" class="ren-warn">
+          <ul>
+            <li v-for="(warning, index) in season.warnings" :key="index">{{ warning }}</li>
+          </ul>
         </div>
 
-        <el-table v-if="season.files.length" :data="seasonRows(show, season)" row-key="key" size="small" class="rows">
-          <el-table-column width="48" align="center">
-            <template #default="{ row }">
-              <el-checkbox :model-value="isChecked(row.file)" @change="toggleChecked(row.file)" />
-            </template>
-          </el-table-column>
-          <el-table-column label="原文件名" min-width="260">
-            <template #default="{ row }">
-              <div class="file-cell">
-                <el-icon class="file-cell__icon">
-                  <Film v-if="row.file.kind === 'video'" />
-                  <Document v-else />
-                </el-icon>
-                <span class="file-cell__name" :title="row.file.name">{{ row.file.name }}</span>
+        <div v-if="show.level === 1 && season.files.length > 1" class="ren-split">
+          <span class="lab">按集数拆分季</span>
+          <input
+            v-model="splitCfgFor(seasonKey(show, season)).counts"
+            class="input"
+            placeholder="每季集数，如 3,2,1（合计需等于文件数）"
+          />
+          <select v-model="splitCfgFor(seasonKey(show, season)).format" class="input sel" aria-label="季文件夹格式">
+            <option value="season">Season 01</option>
+            <option value="s">S01</option>
+            <option value="cn">第1季</option>
+          </select>
+          <label class="ren-check">
+            <button
+              class="cb"
+              :class="{ 'is-checked': splitCfgFor(seasonKey(show, season)).move === true }"
+              type="button"
+              role="checkbox"
+              :aria-checked="splitCfgFor(seasonKey(show, season)).move === true"
+              @click="splitCfgFor(seasonKey(show, season)).move = !splitCfgFor(seasonKey(show, season)).move"
+            >
+              <el-icon :size="12"><Check /></el-icon>
+            </button>
+            移动文件到季文件夹
+          </label>
+          <button class="btn btn--sm" type="button" @click="applySplit(show, season)">应用</button>
+          <button
+            v-if="appliedSplitFor(show, season)"
+            class="btn btn--text"
+            type="button"
+            @click="clearSplit(show, season)"
+          >
+            清除拆分
+          </button>
+        </div>
+
+        <div v-if="appliedSplitFor(show, season)" class="ren-split-hint">
+          已拆分为 {{ appliedSplitFor(show, season)?.counts?.length }} 季，目标文件夹：{{
+            appliedSplitFor(show, season)?.format === 's'
+              ? 'S01 / S02 …'
+              : appliedSplitFor(show, season)?.format === 'cn'
+                ? '第1季 / 第2季 …'
+                : 'Season 01 / Season 02 …'
+          }}
+        </div>
+
+        <div v-if="season.files.length" class="ren-table-wrap">
+          <div class="tbl ren-tbl">
+            <div class="tbl-head">
+              <div class="cell" />
+              <div class="cell">原文件名</div>
+              <div class="cell">目标文件名</div>
+              <div class="cell">状态</div>
+            </div>
+            <div
+              v-for="row in seasonRows(show, season)"
+              :key="row.key"
+              class="trow ren-row"
+              :class="{ 'is-selected': isChecked(row.file) }"
+            >
+              <div class="cell">
+                <button
+                  class="cb"
+                  :class="{ 'is-checked': isChecked(row.file) }"
+                  type="button"
+                  role="checkbox"
+                  :aria-checked="isChecked(row.file)"
+                  :aria-label="`选择 ${row.file.name}`"
+                  @click="toggleChecked(row.file)"
+                >
+                  <el-icon :size="12"><Check /></el-icon>
+                </button>
               </div>
-            </template>
-          </el-table-column>
-          <el-table-column label="目标文件名" min-width="260">
-            <template #default="{ row }">
-              <div class="target-cell">
-                <el-input
-                  :model-value="row.target"
-                  size="small"
-                  :class="{ 'target-cell__input--edited': row.edited }"
-                  @update:model-value="onTargetInput(row.key, $event)"
+              <div class="cell file-cell">
+                <el-icon :size="15"><Film v-if="row.file.kind === 'video'" /><Document v-else /></el-icon>
+                <span class="nm" :title="row.file.name">{{ row.file.name }}</span>
+              </div>
+              <div class="cell target-cell">
+                <input
+                  class="input"
+                  :class="{ 'is-edited': row.edited }"
+                  :value="row.target"
+                  @input="onTargetInput(row.key, ($event.target as HTMLInputElement).value)"
                 />
-                <el-button v-if="row.edited" text size="small" :icon="Refresh" @click="resetTarget(row.key)" />
+                <button
+                  v-if="row.edited"
+                  class="btn btn--icon btn--sm btn--ghost"
+                  type="button"
+                  title="还原目标名"
+                  @click="resetTarget(row.key)"
+                >
+                  <el-icon :size="13"><Refresh /></el-icon>
+                </button>
               </div>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" min-width="240">
-            <template #default="{ row }">
-              <div class="tags">
-                <el-tag
+              <div class="cell ren-tags">
+                <span
                   v-for="(tag, index) in fileTags(show, season, row.file, season.files.indexOf(row.file))"
                   :key="index"
-                  :type="tag.type"
-                  effect="light"
-                  size="small"
+                  class="ren-chip"
+                  :class="tagChipClass(tag.type)"
                 >
                   {{ tag.text }}
-                </el-tag>
+                </span>
               </div>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
-    </el-card>
-
-    <el-card v-if="totalCount" shadow="never" class="renamer__card actions-card">
-      <div class="actions">
-        <div class="actions__left">
-          <span class="nums">已勾选 {{ checkedCount }} / {{ totalCount }}</span>
-          <el-select v-model="conflictMode" size="small" class="actions__mode">
-            <el-option label="冲突时跳过" value="skip" />
-            <el-option label="冲突时自动编号" value="autonum" />
-            <el-option label="冲突时覆盖" value="overwrite" />
-          </el-select>
-          <el-checkbox v-model="keepLang">保留语言标记</el-checkbox>
-          <el-checkbox v-model="autoNumber">无法识别集数时自动编号</el-checkbox>
-        </div>
-        <div class="actions__right">
-          <el-button :icon="Refresh" :loading="rescanning" @click="rescanSilently">重新扫描</el-button>
-          <el-button type="primary" :loading="executing" :disabled="!checkedCount" @click="execute">
-            开始重命名
-          </el-button>
+            </div>
+          </div>
         </div>
       </div>
-    </el-card>
+    </section>
 
-    <el-card v-if="scan && totalCount === 0" shadow="never" class="renamer__card">
+    <!-- 批量操作 -->
+    <section v-if="totalCount" class="panel">
+      <div class="ren-actions">
+        <div class="l">
+          <span class="cnt">已勾选 <b>{{ checkedCount }}</b> / {{ totalCount }}</span>
+          <select v-model="conflictMode" class="input" aria-label="冲突处理方式">
+            <option value="skip">冲突时跳过</option>
+            <option value="autonum">冲突时自动编号</option>
+            <option value="overwrite">冲突时覆盖</option>
+          </select>
+          <label class="ren-check">
+            <button
+              class="cb"
+              :class="{ 'is-checked': keepLang }"
+              type="button"
+              role="checkbox"
+              :aria-checked="keepLang"
+              @click="keepLang = !keepLang"
+            >
+              <el-icon :size="12"><Check /></el-icon>
+            </button>
+            保留语言标记
+          </label>
+          <label class="ren-check">
+            <button
+              class="cb"
+              :class="{ 'is-checked': autoNumber }"
+              type="button"
+              role="checkbox"
+              :aria-checked="autoNumber"
+              @click="autoNumber = !autoNumber"
+            >
+              <el-icon :size="12"><Check /></el-icon>
+            </button>
+            无法识别集数时自动编号
+          </label>
+        </div>
+        <div class="r">
+          <button class="btn btn--sm" type="button" :disabled="rescanning" @click="rescanSilently">
+            <el-icon :size="14"><Refresh /></el-icon>
+            重新扫描
+          </button>
+          <button
+            class="btn btn--sm btn--primary"
+            type="button"
+            :disabled="!checkedCount || executing"
+            @click="execute"
+          >
+            {{ executing ? '重命名中…' : '开始重命名' }}
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <div v-if="scan && totalCount === 0" class="panel">
       <div class="empty">
-        未发现视频/字幕文件或季文件夹。请确认路径下是剧集文件夹（一级或二级结构）后重新扫描。
+        <h4>没有可处理的文件</h4>
+        <p>未发现视频 / 字幕文件或季文件夹。请确认路径下是剧集文件夹（一级或二级结构）后重新扫描。</p>
       </div>
-    </el-card>
+    </div>
 
     <el-dialog
       v-model="progressVisible"
@@ -728,338 +826,586 @@ function statusTagType(status: RenameResultStatus): '' | 'success' | 'info' | 'd
       :close-on-press-escape="false"
       :show-close="false"
     >
-      <el-progress
-        :percentage="progress.total ? Math.round((progress.done / progress.total) * 100) : 0"
-        :stroke-width="10"
-      />
-      <div class="progress-meta nums">
-        已处理 {{ progress.done }} / {{ progress.total }} · 成功 {{ progress.renamed }} · 跳过 {{ progress.skipped }} · 失败 {{ progress.failed }}
+      <div class="ren-progress-box">
+        <div class="progress-line">
+          <span class="bar">
+            <i :style="{ width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%` }" />
+          </span>
+          <span class="pct">{{ progress.total ? Math.round((progress.done / progress.total) * 100) : 0 }}%</span>
+        </div>
+        <div class="ren-progress-meta">
+          已处理 {{ progress.done }} / {{ progress.total }} · 成功 {{ progress.renamed }} · 跳过 {{ progress.skipped }} · 失败 {{ progress.failed }}
+        </div>
       </div>
       <template #footer>
-        <el-button :disabled="abortRequested" @click="abortRequested = true">停止后续批次</el-button>
+        <button class="btn btn--sm" type="button" :disabled="abortRequested" @click="abortRequested = true">
+          停止后续批次
+        </button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="resultVisible" title="重命名结果" width="620px">
-      <div class="result-summary nums">
-        成功 {{ resultSummary.renamed }} · 跳过 {{ resultSummary.skipped }} · 失败 {{ resultSummary.failed }}
+    <el-dialog v-model="resultVisible" title="重命名结果" width="660px">
+      <div class="ren-result-sum">
+        <span>成功 <b class="is-ok">{{ resultSummary.renamed }}</b></span>
+        <span>跳过 <b>{{ resultSummary.skipped }}</b></span>
+        <span>失败 <b class="is-fail">{{ resultSummary.failed }}</b></span>
       </div>
-      <el-table v-if="problemResults.length" :data="problemResults" size="small">
-        <el-table-column prop="name" label="原文件名" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="new_name" label="目标文件名" min-width="200" show-overflow-tooltip />
-        <el-table-column label="状态" width="96">
-          <template #default="{ row }">
-            <el-tag :type="statusTagType(row.status)" effect="light" size="small">{{ statusText(row.status) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="原因" min-width="200">
-          <template #default="{ row }">{{ row.reason || row.note || '' }}</template>
-        </el-table-column>
-      </el-table>
-      <div v-else class="result-summary result-summary--ok">全部文件已按目标名称重命名完成。</div>
+      <div v-if="problemResults.length" class="tbl ren-result-tbl">
+        <div class="tbl-head">
+          <div class="cell">原文件名</div>
+          <div class="cell">目标文件名</div>
+          <div class="cell">状态</div>
+          <div class="cell">原因</div>
+        </div>
+        <div v-for="(row, index) in problemResults" :key="index" class="trow">
+          <div class="cell mono">{{ row.name }}</div>
+          <div class="cell mono">{{ row.new_name }}</div>
+          <div class="cell">
+            <span class="ren-chip" :class="row.status === 'skipped' ? 'is-muted' : 'is-danger'">
+              {{ statusText(row.status) }}
+            </span>
+          </div>
+          <div class="cell dim">{{ row.reason || row.note || '—' }}</div>
+        </div>
+      </div>
+      <div v-else class="ren-result-sum is-all-ok">全部文件已按目标名称重命名完成。</div>
       <template #footer>
-        <el-button @click="resultVisible = false">关闭</el-button>
-        <el-button type="primary" @click="resultVisible = false; rescanSilently()">重新扫描</el-button>
+        <button class="btn btn--sm" type="button" @click="resultVisible = false">关闭</button>
+        <button
+          class="btn btn--sm btn--primary"
+          type="button"
+          @click="resultVisible = false; rescanSilently()"
+        >
+          重新扫描
+        </button>
       </template>
     </el-dialog>
 
     <el-drawer v-model="logVisible" title="操作日志" size="520px">
-      <div class="logs">
-        <div class="logs__toolbar">
-          <el-button size="small" :icon="FolderOpened" @click="openLogFolder">打开日志文件夹</el-button>
-          <el-button size="small" :icon="Refresh" :loading="logsLoading" @click="loadLogs">刷新</el-button>
+      <div class="ren-log-toolbar">
+        <button class="btn btn--sm" type="button" @click="openLogFolder">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          打开日志文件夹
+        </button>
+        <button class="btn btn--sm" type="button" :disabled="logsLoading" @click="loadLogs">
+          <el-icon :size="14"><Refresh /></el-icon>
+          刷新
+        </button>
+      </div>
+      <div v-if="!logs.length && !logsLoading" class="empty">
+        <p>暂无操作日志</p>
+      </div>
+      <div v-for="(entry, index) in logs" :key="index" class="ren-log-item" :class="`lv-${entry.level}`">
+        <div class="h">
+          <span>{{ entry.ts }}</span>
+          <span class="lv">{{ entry.level }}</span>
         </div>
-        <el-empty v-if="!logs.length && !logsLoading" description="暂无操作日志" :image-size="80" />
-        <div v-for="(entry, index) in logs" :key="index" class="log-item" :class="`log-item--${entry.level}`">
-          <div class="log-item__head nums">
-            <span>{{ entry.ts }}</span>
-            <span class="log-item__level">{{ entry.level }}</span>
-          </div>
-          <div class="log-item__message">{{ entry.message }}</div>
-        </div>
+        <div class="m">{{ entry.message }}</div>
       </div>
     </el-drawer>
   </div>
 </template>
 
 <style scoped lang="scss">
-// 本页内容多，特例：允许页面级滚动，卡片不压缩、不出现卡片内滚动条。
-.renamer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-4);
-  overflow-y: auto;
-
-  // 关键：卡片作为 flex 子项默认会被压缩到容器高度内，导致卡片内出现滚动条/裁切。
-  > :deep(.el-card) {
-    flex: 0 0 auto;
-  }
-
-  &__card {
-    margin: 0;
-  }
+// 改名页内容多：整页滚动，卡片不参与收缩（与原型 renamer-page 一致）。
+.renamer-page {
+  max-width: none;
+  padding: 20px 24px 28px;
 }
 
-.card-header {
+.renamer-page .panel {
+  flex: none;
+  margin-bottom: 16px;
+}
+
+// ---- 路径与扫描摘要 ----
+.ren-path-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px 16px;
+}
+
+.ren-path-row .search {
+  flex: 1;
+  min-width: 0;
+}
+
+.ren-stats {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--up-strm-space-2);
-  margin-bottom: var(--up-strm-space-3);
-
-  &__left {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--up-strm-space-2);
-  }
-
-  &__actions {
-    display: flex;
-    align-items: center;
-    gap: var(--up-strm-space-2);
-    margin-left: auto;
-  }
+  gap: 8px;
+  padding: 0 20px 14px;
 }
 
-.card-title {
+.ren-scan-note {
+  padding: 0 20px 16px;
+  color: var(--t4);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.ren-warn {
+  margin: 0 20px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--note-line);
+  border-radius: 10px;
+  background: var(--note-bg);
+  color: var(--note-text);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.ren-warn ul {
+  margin: 0;
+  padding-left: 17px;
+}
+
+// ---- 剧集卡 ----
+.show-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.show-head .l {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.show-head h3 {
+  color: var(--t1);
   font-size: 15px;
   font-weight: 600;
-  color: var(--el-text-color-primary);
 }
 
-.card-sub,
-.muted {
+.show-head .p {
+  overflow: hidden;
+  color: var(--t4);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.season-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.season-head .l {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.season-head .s {
+  color: var(--brand);
+  font-family: var(--mono);
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  font-weight: 600;
 }
 
-.path-row {
+.season-head .f {
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.season-head .c {
+  color: var(--t4);
+  font-size: 11.5px;
+}
+
+.season-head .r {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+
+.season-head .sw {
+  width: 32px;
+  height: 18px;
+}
+
+.season-head .sw::after {
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+}
+
+.season-head .sw.is-on::after {
+  transform: translateX(14px);
+}
+
+.ren-split {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--up-strm-space-2);
-
-  .el-input {
-    flex: 1;
-    min-width: 260px;
-  }
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
 }
 
-.summary {
-  display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-2);
-  margin-top: var(--up-strm-space-3);
-
-  &__chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--up-strm-space-2);
-  }
-
-  &__path {
-    font-size: 12px;
-    color: var(--el-text-color-secondary);
-    word-break: break-all;
-  }
+.ren-split .lab {
+  color: var(--t3);
+  font-size: 12.5px;
 }
 
-.warning-list {
-  margin: var(--up-strm-space-2) 0 0;
-  padding-left: 18px;
+.ren-split .input {
+  width: 210px;
+  height: 32px;
+}
+
+.ren-split .sel {
+  width: 120px;
+}
+
+.ren-split-hint {
+  padding: 9px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--t3);
   font-size: 12px;
-  color: var(--el-text-color-secondary);
 }
 
-.show-card .season {
-  margin-top: var(--up-strm-space-4);
-
-  &__head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--up-strm-space-2);
-    padding-bottom: var(--up-strm-space-2);
-    border-bottom: 1px solid var(--el-border-color-lighter);
-    margin-bottom: var(--up-strm-space-2);
-  }
-
-  &__title {
-    display: flex;
-    align-items: center;
-    gap: var(--up-strm-space-2);
-  }
-
-  &__label {
-    font-weight: 600;
-    color: var(--el-text-color-primary);
-  }
-
-  &__actions {
-    display: flex;
-    align-items: center;
-    gap: var(--up-strm-space-3);
-  }
+// ---- 计划表 ----
+.ren-table-wrap {
+  overflow-x: auto;
 }
 
-.split {
-  display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-2);
-  padding: var(--up-strm-space-2) var(--up-strm-space-3);
-  margin-bottom: var(--up-strm-space-2);
-  border-radius: 8px;
-  background: var(--el-fill-color-lighter);
+.ren-tbl {
+  --cols: 34px minmax(180px, 1.2fr) minmax(200px, 1fr) minmax(190px, 1fr);
 
-  &__row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--up-strm-space-2);
-  }
-
-  &__title {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--el-text-color-regular);
-  }
-
-  &__counts {
-    width: 260px;
-  }
-
-  &__format {
-    width: 120px;
-  }
-
-  &__hint {
-    font-size: 12px;
-    color: var(--el-text-color-secondary);
-  }
+  min-width: 620px;
 }
 
-.rows :deep(.el-table__cell) {
-  vertical-align: middle;
+.ren-tbl .tbl-head,
+.ren-tbl .trow {
+  padding: 0 20px;
+}
+
+.ren-row {
+  cursor: pointer;
+}
+
+.ren-row.is-selected {
+  background: color-mix(in srgb, var(--brand) 9%, transparent);
 }
 
 .file-cell {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
+}
 
-  &__icon {
-    color: var(--el-text-color-secondary);
-    flex: none;
-  }
+.file-cell .el-icon {
+  flex: none;
+  color: var(--t4);
+}
 
-  &__name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+.file-cell .nm {
+  overflow: hidden;
+  color: var(--t1);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .target-cell {
   display: flex;
   align-items: center;
-  gap: 4px;
-
-  &__input--edited :deep(.el-input__wrapper) {
-    box-shadow: 0 0 0 1px var(--el-color-warning) inset;
-  }
+  gap: 6px;
+  min-width: 0;
 }
 
-.tags {
+.target-cell .input {
+  min-width: 0;
+  height: 32px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.target-cell .input.is-edited {
+  border-color: var(--brand-line);
+  background: var(--brand-soft-2);
+}
+
+.ren-tags {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
 }
 
-.actions-card :deep(.el-card__body) {
-  padding-top: var(--up-strm-space-3);
-  padding-bottom: var(--up-strm-space-3);
+// ---- 状态标签 ----
+.ren-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  background: var(--surface-3);
+  color: var(--t3);
 }
 
-.actions {
+.ren-chip.is-brand {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.ren-chip.is-success {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.ren-chip.is-warn {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.ren-chip.is-danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.ren-chip.is-muted {
+  background: var(--surface-3);
+  color: var(--t3);
+}
+
+// ---- 批量操作 ----
+.ren-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--up-strm-space-3);
-
-  &__left,
-  &__right {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--up-strm-space-3);
-  }
-
-  &__mode {
-    width: 150px;
-  }
+  gap: 14px;
+  padding: 14px 20px;
 }
 
-.empty {
-  padding: var(--up-strm-space-6) 0;
-  text-align: center;
-  color: var(--el-text-color-secondary);
-}
-
-.progress-meta,
-.result-summary {
-  margin-top: var(--up-strm-space-3);
-  font-size: 13px;
-  color: var(--el-text-color-regular);
-
-  &--ok {
-    color: var(--el-color-success);
-  }
-}
-
-.logs {
+.ren-actions .l {
   display: flex;
-  flex-direction: column;
-  gap: var(--up-strm-space-3);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
 
-  &__toolbar {
-    display: flex;
-    gap: var(--up-strm-space-2);
+.ren-actions .r {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ren-actions .cnt {
+  color: var(--t3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ren-actions .cnt b {
+  color: var(--t1);
+  font-weight: 600;
+}
+
+.ren-actions select.input {
+  width: 132px;
+  height: 32px;
+}
+
+.ren-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--t3);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ren-check:hover {
+  color: var(--t1);
+}
+
+.ren-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--t3);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+// ---- 进度 / 结果 / 日志 ----
+.ren-progress-box {
+  padding: 4px 0;
+}
+
+.ren-progress-meta {
+  margin-top: 12px;
+  color: var(--t3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ren-result-sum {
+  display: flex;
+  gap: 16px;
+  padding: 2px 0 14px;
+  color: var(--t3);
+  font-size: 13px;
+}
+
+.ren-result-sum b {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.ren-result-sum b.is-ok {
+  color: var(--success);
+}
+
+.ren-result-sum b.is-fail {
+  color: var(--danger);
+}
+
+.ren-result-sum.is-all-ok {
+  padding: 4px 0 12px;
+  color: var(--success);
+}
+
+.ren-result-tbl {
+  --cols: minmax(140px, 1fr) minmax(130px, 1fr) 84px minmax(120px, 1fr);
+
+  overflow: hidden;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.ren-result-tbl .tbl-head,
+.ren-result-tbl .trow {
+  padding: 0 12px;
+}
+
+.ren-result-tbl .cell {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ren-result-tbl .trow {
+  cursor: default;
+}
+
+.ren-log-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ren-log-item {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ren-log-item:first-of-type {
+  border-top: 0;
+}
+
+.ren-log-item .h {
+  display: flex;
+  justify-content: space-between;
+  color: var(--t4);
+  font: 11px/1.6 var(--mono);
+}
+
+.ren-log-item .m {
+  margin-top: 3px;
+  color: var(--t2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.ren-log-item.lv-warn .h .lv {
+  color: var(--warning);
+}
+
+.ren-log-item.lv-error .m {
+  color: var(--danger);
+}
+
+@media (max-width: 1280px) {
+  .renamer-page {
+    padding: 18px 18px 24px;
   }
 }
 
-.log-item {
-  padding: var(--up-strm-space-2) var(--up-strm-space-3);
-  border-radius: 8px;
-  background: var(--el-fill-color-lighter);
-  border-left: 3px solid var(--el-border-color);
-
-  &--warn {
-    border-left-color: var(--el-color-warning);
+@media (max-width: 900px) {
+  .ren-tbl .tbl-head,
+  .ren-tbl .trow {
+    padding: 0 14px;
   }
 
-  &--error {
-    border-left-color: var(--el-color-danger);
+  .ren-path-row {
+    flex-wrap: wrap;
   }
 
-  &__head {
-    display: flex;
-    justify-content: space-between;
-    font-size: 12px;
-    color: var(--el-text-color-secondary);
+  .ren-path-row .search {
+    width: 100%;
   }
 
-  &__level {
-    text-transform: uppercase;
+  .ren-actions .l {
+    width: 100%;
   }
 
-  &__message {
-    margin-top: 2px;
-    font-size: 13px;
-    color: var(--el-text-color-primary);
+  .tbl.ren-tbl {
+    --cols: 30px minmax(160px, 1.1fr) minmax(190px, 0.9fr) 160px;
+
+    min-width: 620px;
+  }
+}
+
+@media (max-width: 700px) {
+  .ren-split {
+    gap: 8px;
+  }
+
+  .ren-split .input {
+    width: 100%;
+  }
+
+  .ren-actions .r {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .tbl.ren-tbl {
+    --cols: 28px minmax(140px, 1fr) minmax(168px, 0.9fr) 146px;
+
+    min-width: 560px;
+  }
+
+  .tbl.ren-result-tbl {
+    --cols: minmax(110px, 1fr) 116px 74px minmax(96px, 1fr);
+
+    min-width: 500px;
   }
 }
 </style>

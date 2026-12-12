@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 状态胶囊：柔和底 + 同色描边 + 文字，高 24、圆角 999。 */
+/** 状态胶囊：柔和底 + 同色文字 + 6px 圆点，高 24、圆角 999（对齐原型 .pill）。 */
 import { computed } from 'vue'
 
 export type PillStatus =
@@ -32,116 +32,37 @@ const LABELS: Record<PillStatus, string> = {
   pending: '待处理'
 }
 
+/** 状态 → 胶囊配色（原型 .pill--* 的语义映射）。 */
+const TONE: Record<PillStatus, string> = {
+  running: 'running',
+  queued: 'cancelled',
+  success: 'success',
+  fail: 'fail',
+  cancelled: 'cancelled',
+  never: 'idle',
+  pending: 'warn'
+}
+
 const label = computed(() => {
   if (props.status === 'pending' && typeof props.count === 'number') {
     return `${LABELS.pending} ${props.count}`
   }
   return LABELS[props.status]
 })
+
+const tone = computed(() => TONE[props.status])
+const breathing = computed(() => props.breathe && props.status === 'running')
 </script>
 
 <template>
-  <span class="status-pill" :class="[`status-pill--${status}`, { 'is-breathing': breathe && status === 'running' }]">
-    <span class="status-pill__dot" />
-    <span class="status-pill__label">{{ label }}</span>
+  <span class="pill" :class="[`pill--${tone}`, { 'is-breathing': breathing }]">
+    <i />
+    <span>{{ label }}</span>
   </span>
 </template>
 
 <style scoped lang="scss">
-.status-pill {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--up-ink-200);
-  border-radius: var(--up-strm-radius-pill);
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-secondary);
-  font-size: var(--up-strm-font-size-xs);
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-
-  &__dot {
-    flex: none;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--up-ink-400);
-  }
-
-  &--running {
-    border-color: color-mix(in srgb, var(--up-primary-500) 30%, transparent);
-    background: var(--up-primary-50);
-    color: var(--up-primary-600);
-
-    .status-pill__dot {
-      background: var(--up-primary-500);
-    }
-  }
-
-  &--queued .status-pill__dot {
-    border: 1.5px solid var(--up-ink-400);
-    background: transparent;
-  }
-
-  &--success {
-    border-color: color-mix(in srgb, var(--up-success-mark) 28%, transparent);
-    background: var(--up-success-bg);
-    color: var(--up-success-text);
-
-    .status-pill__dot {
-      background: var(--up-success-mark);
-    }
-  }
-
-  &--fail {
-    border-color: color-mix(in srgb, var(--up-danger-mark) 28%, transparent);
-    background: var(--up-danger-bg);
-    color: var(--up-danger-text);
-
-    .status-pill__dot {
-      background: var(--up-danger-mark);
-    }
-  }
-
-  &--pending {
-    border-color: color-mix(in srgb, var(--up-warning-mark) 30%, transparent);
-    background: var(--up-warning-bg);
-    color: var(--up-warning-text);
-
-    .status-pill__dot {
-      background: var(--up-warning-mark);
-    }
-  }
-
-  &--cancelled,
-  &--never {
-    color: var(--el-text-color-secondary);
-  }
-
-  &.is-breathing .status-pill__dot {
-    animation: pill-breathe 2s ease-in-out infinite;
-  }
-}
-
-@keyframes pill-breathe {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.82);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .status-pill.is-breathing .status-pill__dot {
-    animation: none;
-  }
+.pill.is-breathing i {
+  animation: uv-pulse 1.6s infinite;
 }
 </style>

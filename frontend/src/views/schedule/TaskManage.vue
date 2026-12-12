@@ -3,7 +3,8 @@
  * STRM 任务：云端处理路径 → 本地输出目录的映射清单。
  * 视觉与交互对齐设计原型「任务」页：页头（标题 + 数量徽标 + 一句说明 + 快速添加）
  * → QueryTable 四段式（查询 / 工具栏 / 表格 / 分页）。
- * 筛选与排序在客户端完成（单模块数据量小），任务编辑与父级目录新增复用 FormDrawer。
+ * 筛选、排序与分页全部在服务端完成（表头图标切换升降序，默认创建时间倒序），
+ * 任务编辑与父级目录新增复用 FormDrawer。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -20,7 +21,7 @@ import { useConfirmAction } from '@/composables/useConfirmAction'
 import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
 import { buildTaskName } from '@/utils/openlistPath'
-import { beijingMillis, formatRelativeTime } from '@/utils/date'
+import { formatDateTime, formatRelativeTime } from '@/utils/date'
 import type { FormValues } from '@/components/Form/types'
 import type {
   QueryTableColumn,
@@ -36,23 +37,29 @@ const router = useRouter()
 const { confirmDanger } = useConfirmAction()
 
 const tableRef = ref<QueryTableExpose | null>(null)
-const rawList = ref<OpenListTask[]>([])
-const dataReady = ref(false)
 const refreshing = ref(false)
 const filteredTotal = ref(0)
 const selectedIds = ref<number[]>([])
 const hasQuery = ref(false)
 
-/** 表格列：任务（名称 + 处理路径）/ 输出目录 / 限流 / 最近执行 / 操作。 */
+/** 表格列：任务（名称 + 处理路径）/ 输出目录 / 限流 / 最近执行 / 创建时间 / 操作。 */
 const columns: QueryTableColumn[] = [
-  { key: 'task', title: '任务', minWidth: 260 },
+  { key: 'task', title: '任务', minWidth: 260, sortable: true },
   { key: 'output', title: '输出目录', minWidth: 200, ellipsis: true },
   { key: 'throttle', title: '限流', width: 190 },
-  { key: 'last', title: '最近执行', width: 210 },
+  { key: 'last', title: '最近执行', width: 190, sortable: true },
+  { key: 'created', title: '创建时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 230, align: 'right', fixed: 'right' }
 ]
 
-/** 查询字段：任务名称 / 执行状态 / 排序（与原型查询区一致）。 */
+/** 表头列 key → 后端排序字段；未配置的列不参与排序。 */
+const SORT_FIELDS: Record<string, string> = {
+  task: 'name',
+  last: 'last_run',
+  created: 'created_time'
+}
+
+/** 查询字段：任务名称 / 执行状态（排序统一走表头图标）。 */
 const searchFields: SearchField[] = [
   { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称或路径' },
   {
@@ -66,17 +73,6 @@ const searchFields: SearchField[] = [
       { label: '成功', value: 'success' },
       { label: '异常', value: 'fail' },
       { label: '未运行', value: 'none' }
-    ]
-  },
-  {
-    name: 'sort',
-    label: '排序',
-    type: 'select',
-    placeholder: '最近执行',
-    options: [
-      { label: '最近执行', value: 'recent' },
-      { label: '任务名称', value: 'name' },
-      { label: '创建顺序', value: 'id' }
     ]
   }
 ]
@@ -112,53 +108,26 @@ function throttleText(task: OpenListTask): { main: string; sub: string } {
   return { main: `每 ${fallbackCount} 个`, sub: `继承全局 · ${fallbackSeconds}s` }
 }
 
-/** 拉取全量任务（筛选、排序与分页都在客户端完成）。 */
-async function refreshList(): Promise<void> {
-  refreshing.value = true
-  try {
-    const [tasksRes] = await Promise.all([openlistApi.listTasks(), store.fetchConfig()])
-    rawList.value = tasksRes.data.list
-    dataReady.value = true
-  } finally {
-    refreshing.value = false
-  }
+/** 表头排序状态 → 接口排序参数（未配置映射的列不传）。 */
+function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 'desc' } {
+  const active = params.sort
+  const field = active ? SORT_FIELDS[active.field] : undefined
+  return field && active ? { sort: field, order: active.order } : {}
 }
 
-/** QueryTable 的数据源：按已生效的查询条件过滤、排序并切片。 */
+/** QueryTable 的数据源：关键字、状态与排序交给服务端，分页由服务端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<OpenListTask>> {
-  if (!dataReady.value) await refreshList()
-
-  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
+  const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
-  const sort = String(params.search.sort ?? 'recent')
-
-  let rows = rawList.value.slice()
-  if (keyword) {
-    rows = rows.filter(task =>
-      `${task.name} ${task.process_path} ${task.output_dir}`.toLowerCase().includes(keyword)
-    )
-  }
-  if (status !== 'all') {
-    rows = rows.filter(task => {
-      const exec = lastExecOf(task)
-      if (status === 'none') return !exec
-      if (status === 'fail') return exec?.status === 'fail' || exec?.status === 'cancelled'
-      return exec?.status === status
-    })
-  }
-  if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
-  else if (sort === 'id') rows.sort((a, b) => a.id - b.id)
-  else {
-    rows.sort((a, b) => {
-      const ta = beijingMillis(lastExecOf(a)?.started_time) ?? 0
-      const tb = beijingMillis(lastExecOf(b)?.started_time) ?? 0
-      return tb - ta || a.id - b.id
-    })
-  }
-
-  filteredTotal.value = rows.length
-  const start = (params.page - 1) * params.pageSize
-  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+  const res = await openlistApi.listTasks({
+    ...(keyword ? { keyword } : {}),
+    ...(status !== 'all' ? { status } : {}),
+    ...sortParams(params),
+    page: params.page,
+    pageSize: params.pageSize
+  })
+  filteredTotal.value = res.total ?? res.data.list.length
+  return { list: res.data.list, total: filteredTotal.value }
 }
 
 /** 查询/重置后更新「是否有生效条件」，用于空态文案与清除入口。 */
@@ -219,9 +188,9 @@ function buildPayload(values: FormValues) {
  * 跳转「开始执行」并把任务加入已选任务。
  * 执行中的任务无法在开始执行页勾选，这里先跳过并提示。
  */
-async function goExecution(tasks: OpenListTask[]): Promise<void> {
-  const runnable = tasks.filter(task => !runningTaskIds.value.has(task.id))
-  const skipped = tasks.length - runnable.length
+async function goExecution(taskIds: number[]): Promise<void> {
+  const runnable = taskIds.filter(id => !runningTaskIds.value.has(id))
+  const skipped = taskIds.length - runnable.length
   if (runnable.length === 0) {
     ElMessage.warning('所选任务均处于执行中，请等待当前执行结束')
     return
@@ -229,14 +198,13 @@ async function goExecution(tasks: OpenListTask[]): Promise<void> {
   if (skipped > 0) ElMessage.info(`已跳过 ${skipped} 个正在执行的任务`)
   await router.push({
     path: '/schedule/execution',
-    query: { tasks: runnable.map(task => task.id).join(',') }
+    query: { tasks: runnable.join(',') }
   })
 }
 
 /** 批量执行已选任务：全部带入开始执行页。 */
 async function handleBatchRun(): Promise<void> {
-  const picked = rawList.value.filter(task => selectedIds.value.includes(task.id))
-  await goExecution(picked)
+  await goExecution([...selectedIds.value])
 }
 
 // ---------- 删除 ----------
@@ -269,9 +237,9 @@ async function handleBatchDelete(): Promise<void> {
   await afterMutation()
 }
 
-/** 增删改后刷新任务缓存与表格。 */
+/** 增删改后刷新全局缓存（供开始执行页复用）并让当前页重查。 */
 async function afterMutation(): Promise<void> {
-  await Promise.all([refreshList(), store.fetchTasks()])
+  await Promise.all([store.fetchConfig(), store.fetchTasks()])
   await tableRef.value?.refresh()
 }
 
@@ -419,10 +387,15 @@ async function openQuickAddParentDir(): Promise<void> {
   ElMessage.success('父级目录已新增')
 }
 
-/** 手动刷新：先拉全量数据，再让表格以当前条件重查。 */
+/** 手动刷新：配置与全局任务缓存一并更新，表格以当前条件重查。 */
 async function handleRefresh(): Promise<void> {
-  await refreshList()
-  await tableRef.value?.refresh()
+  refreshing.value = true
+  try {
+    await Promise.all([store.fetchConfig(), store.fetchTasks()])
+    await tableRef.value?.refresh()
+  } finally {
+    refreshing.value = false
+  }
 }
 
 // 运行中任务每 5s 刷新一次：任务结束后「执行中」圆点、最近执行状态与编辑锁定能及时解除
@@ -439,16 +412,14 @@ const runningPoll = usePolling(
     const changed =
       before.size !== after.size || [...before].some(id => !after.has(id))
     if (!changed) return
-    // 运行态发生变化（启动 / 结束）：重拉任务列表，让「最近执行」胶囊同步到最新状态
-    await refreshList()
+    // 运行态发生变化（启动 / 结束）：重查当前页，让「最近执行」胶囊同步到最新状态
     await tableRef.value?.refresh()
   },
   { interval: 5000, visibleOnly: true }
 )
 
 onMounted(async () => {
-  await refreshList()
-  await store.fetchTasks()
+  await Promise.all([store.fetchConfig(), store.fetchTasks()])
   runningPoll.start()
 })
 </script>
@@ -459,7 +430,8 @@ onMounted(async () => {
       ref="tableRef"
       :columns="columns"
       :fields="searchFields"
-      :initial-search="{ status: 'all', sort: 'recent' }"
+      :initial-search="{ status: 'all' }"
+      :default-sort="{ field: 'created', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
       :page-sizes="[10, 20, 50]"
@@ -540,6 +512,10 @@ onMounted(async () => {
         </div>
       </template>
 
+      <template #cell-created="{ row }">
+        <span class="sub-meta">{{ formatDateTime(row.created_time) }}</span>
+      </template>
+
       <template #cell-actions="{ row }">
         <div class="row-actions">
           <button
@@ -547,7 +523,7 @@ onMounted(async () => {
             type="button"
             :title="runningTaskIds.has(row.id) ? '任务正在执行' : '执行（加入开始执行）'"
             :disabled="runningTaskIds.has(row.id)"
-            @click.stop="goExecution([row])"
+            @click.stop="goExecution([row.id])"
           >
             <el-icon :size="13"><VideoPlay /></el-icon>
             执行

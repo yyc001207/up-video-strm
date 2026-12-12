@@ -21,6 +21,8 @@ export interface AutomationTask {
   last_round_no: number
   consecutive_failures: number
   scan_time: string | null
+  /** 最近一次运行时间（无运行记录时为 null） */
+  last_run_time: string | null
   is_running: boolean
   created_time: string | null
   updated_time: string | null

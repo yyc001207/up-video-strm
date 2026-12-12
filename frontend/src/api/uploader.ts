@@ -1,7 +1,7 @@
 /** 上传管理接口封装：命名规则、上传任务（绑定 OpenList 服务器与目录）、执行与运行详情。 */
 
 import request from './index'
-import type { Res } from '@/types/openlist'
+import type { HistoryOverviewMeta, Res } from '@/types/openlist'
 import type {
   UploadConflictPolicy,
   UploadExecution,
@@ -30,7 +30,13 @@ export const uploaderApi = {
   previewRename: (data: UploadRenamePreviewRequest) =>
     request.post<unknown, Res<UploadRenamePreviewResponse>>('/upload/rules/preview', data),
 
-  listTasks: () => request.get<unknown, Res<UploadTask[]>>('/upload/tasks'),
+  listTasks: (params: {
+    keyword?: string
+    sort?: string
+    order?: 'asc' | 'desc'
+    page?: number
+    pageSize?: number
+  } = {}) => request.get<unknown, Res<{ list: UploadTask[] }>>('/upload/tasks', { params }),
   createTask: (data: UploadTaskCreate) => request.post<unknown, Res<UploadTask>>('/upload/tasks', data),
   updateTask: (id: number, data: UploadTaskUpdate) =>
     request.put<unknown, Res<UploadTask>>(`/upload/tasks/${id}`, data),
@@ -81,10 +87,26 @@ export const uploaderApi = {
       { params: { page, pageSize } }
     ),
 
-  historySummary: () => request.get<unknown, Res<UploadHistorySummaryItem[]>>('/upload/history'),
-  historyByTask: (taskId: number, page: number, pageSize: number) =>
+  historySummary: (params: {
+    keyword?: string
+    status?: string
+    start_time?: string
+    end_time?: string
+    sort?: string
+    order?: 'asc' | 'desc'
+    page: number
+    pageSize: number
+  }) =>
+    request.get<unknown, Res<{ list: UploadHistorySummaryItem[]; meta: HistoryOverviewMeta }>>(
+      '/upload/history',
+      { params }
+    ),
+  historyByTask: (
+    taskId: number,
+    params: { page: number; pageSize: number; status?: string; order?: 'asc' | 'desc' }
+  ) =>
     request.get<unknown, Res<{ list: UploadExecution[] }>>(`/upload/history/task/${taskId}`, {
-      params: { page, pageSize }
+      params
     }),
   /** 以原执行的固化参数重新创建一条执行记录（不启动）。 */
   retryExecution: (executionId: number) =>

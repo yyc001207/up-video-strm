@@ -1204,7 +1204,21 @@ select.input option {
 }
 
 .pick-search {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 搜索框占满剩余宽度，排序下拉保持紧凑（开始执行页左栏） */
+.pick-search .search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pick-search .sort-select {
+  flex: none;
+  width: 118px;
 }
 
 .pick-list {

@@ -3,8 +3,9 @@
  * STRM 生成 · 运行记录（/schedule/history）。
  *
  * 两级结构对齐设计原型：
- *   一级「任务概览」：按任务汇总执行次数、最近执行、累计视频与失败数；
- *   二级「执行记录」：某任务的全部执行（服务端分页），点行打开「执行记录」抽屉——
+ *   一级「任务概览」：按任务汇总执行次数、最近执行、累计视频与失败数（服务端筛选/排序/分页，
+ *   默认按最后执行时间倒序，表头图标切换升降序）；
+ *   二级「执行记录」：某任务的全部执行（服务端分页与按执行时间升降序），点行打开「执行记录」抽屉——
  *   抽屉内为任务摘要、三项统计、进度、键值信息与完整日志，可跳转运行详情。
  */
 import { computed, onMounted, ref } from 'vue'
@@ -20,7 +21,7 @@ import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
 import { useOpenlistStore } from '@/stores/openlist'
-import type { HistorySummaryItem, OpenListExecution, OpenListLog } from '@/types/openlist'
+import type { HistoryOverviewMeta, HistorySummaryItem, OpenListExecution, OpenListLog } from '@/types/openlist'
 import type {
   QueryTableColumn,
   QueryTableExpose,
@@ -39,28 +40,18 @@ const { open: openLogDir } = useLogDir('openlist')
 
 // ---------------------------------------------------------------- 一级：任务概览
 
-const summaryList = ref<HistorySummaryItem[]>([])
-const dataReady = ref(false)
 const listRef = ref<QueryTableExpose | null>(null)
 const filteredTotal = ref(0)
 const hasFilter = ref(false)
 const refreshing = ref(false)
 
-/** 概览派生指标：任务数、有记录数、最近异常数。 */
-const overview = computed(() => {
-  const rows = summaryList.value
-  const withRecord = rows.filter(item => (item.stats?.total_executions ?? 0) > 0).length
-  const abnormal = rows.filter(item => {
-    const status = item.execution?.status
-    return status === 'fail' || status === 'cancelled'
-  }).length
-  return { total: rows.length, withRecord, abnormal }
-})
+/** 概览派生指标：任务数、有记录数、最近异常数（服务端按全部任务统计）。 */
+const overview = ref<HistoryOverviewMeta>({ total: 0, with_record: 0, abnormal: 0 })
 
 const listColumns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 240 },
   { key: 'count', title: '执行次数', width: 170 },
-  { key: 'last', title: '最近执行', width: 170 },
+  { key: 'last', title: '最近执行', width: 170, sortable: true },
   { key: 'videos', title: '累计视频', width: 110, align: 'right' },
   { key: 'fail', title: '失败', width: 90, align: 'right' },
   { key: 'actions', title: '操作', width: 124, align: 'right', fixed: 'right' }
@@ -83,35 +74,21 @@ const listFields: SearchField[] = [
   }
 ]
 
-async function loadSummary(): Promise<void> {
-  const res = await openlistApi.historySummary()
-  summaryList.value = res.data.list
-  dataReady.value = true
-}
-
-/** 一级数据源：按任务名称 / 处理路径与最近状态筛选，客户端分页。 */
+/** 一级数据源：关键字与最近状态交给服务端筛选，按最后执行时间升降序并服务端分页。 */
 async function querySummary(params: QueryTableParams): Promise<QueryTableResult<HistorySummaryItem>> {
-  if (!dataReady.value) await loadSummary()
-
-  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
+  const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
-
-  const rows = summaryList.value.filter(item => {
-    if (keyword) {
-      const haystack = `${item.task_name} ${item.process_path ?? ''}`.toLowerCase()
-      if (!haystack.includes(keyword)) return false
-    }
-    if (status === 'none') return !item.execution
-    if (status === 'fail') {
-      return item.execution?.status === 'fail' || item.execution?.status === 'cancelled'
-    }
-    if (status !== 'all') return item.execution?.status === status
-    return true
+  const res = await openlistApi.historySummary({
+    ...(keyword ? { keyword } : {}),
+    ...(status !== 'all' ? { status } : {}),
+    sort: 'last_run',
+    order: params.sort?.order ?? 'desc',
+    page: params.page,
+    pageSize: params.pageSize
   })
-
-  filteredTotal.value = rows.length
-  const start = (params.page - 1) * params.pageSize
-  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+  overview.value = res.data.meta
+  filteredTotal.value = res.total ?? res.data.list.length
+  return { list: res.data.list, total: filteredTotal.value }
 }
 
 function syncFilterState(params: QueryTableParams): void {
@@ -123,7 +100,6 @@ function syncFilterState(params: QueryTableParams): void {
 async function handleRefresh(): Promise<void> {
   refreshing.value = true
   try {
-    await loadSummary()
     await listRef.value?.refresh()
   } finally {
     refreshing.value = false
@@ -141,7 +117,7 @@ const detailTotal = ref(0)
 const viewingDetail = computed(() => detailTaskId.value !== null)
 
 const detailColumns: QueryTableColumn[] = [
-  { key: 'rec', title: '执行记录', width: 190 },
+  { key: 'rec', title: '执行记录', width: 190, sortable: true },
   { key: 'task', title: '任务', minWidth: 200 },
   { key: 'mode', title: '模式', width: 96 },
   { key: 'videos', title: '视频', width: 130 },
@@ -167,15 +143,18 @@ const detailFields: SearchField[] = [
   }
 ]
 
-/** 二级数据源：服务端分页（结果筛选在当前页内生效，页大小跟随分页器）。 */
+/** 二级数据源：状态筛选、按执行时间排序与分页全部交给服务端。 */
 async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<OpenListExecution>> {
   if (detailTaskId.value === null) return { list: [], total: 0 }
   const status = String(params.search.status ?? 'all')
-  const res = await openlistApi.historyByTask(detailTaskId.value, params.page, params.pageSize)
-  const total = (res as unknown as { total?: number }).total ?? 0
-  detailTotal.value = total
-  const list = status === 'all' ? res.data.list : res.data.list.filter(item => item.status === status)
-  return { list, total }
+  const res = await openlistApi.historyByTask(detailTaskId.value, {
+    page: params.page,
+    pageSize: params.pageSize,
+    ...(status !== 'all' ? { status } : {}),
+    order: params.sort?.order ?? 'desc'
+  })
+  detailTotal.value = res.total ?? res.data.list.length
+  return { list: res.data.list, total: detailTotal.value }
 }
 
 function openDetail(item: HistorySummaryItem): void {
@@ -320,7 +299,7 @@ function goExecution(): void {
 }
 
 onMounted(async () => {
-  await Promise.all([loadSummary(), store.fetchConfig(), store.fetchRunning(true).catch(() => {
+  await Promise.all([store.fetchConfig(), store.fetchRunning(true).catch(() => {
     /* 顶栏缓存失败不影响运行记录加载 */
   })])
 })
@@ -334,6 +313,7 @@ onMounted(async () => {
       :columns="listColumns"
       :fields="listFields"
       :initial-search="{ status: 'all' }"
+      :default-sort="{ field: 'last', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
       :page-sizes="[10, 20, 50]"
@@ -348,11 +328,11 @@ onMounted(async () => {
         <div class="qt-title">
           任务概览
           <span class="qt-count">{{ filteredTotal }}</span>
-          <span class="panel-sub qt-title-sub">按最近执行排序</span>
+          <span class="panel-sub qt-title-sub">按最后执行时间排序，点表头切换升降序</span>
         </div>
         <div class="qt-tools">
           <span class="chip chip--sm">任务 <b>{{ overview.total }}</b></span>
-          <span class="chip chip--sm">有记录 <b>{{ overview.withRecord }}</b></span>
+          <span class="chip chip--sm">有记录 <b>{{ overview.with_record }}</b></span>
           <span v-if="overview.abnormal" class="chip chip--sm">
             异常 <b class="is-danger">{{ overview.abnormal }}</b>
           </span>
@@ -444,6 +424,7 @@ onMounted(async () => {
       :columns="detailColumns"
       :fields="detailFields"
       :initial-search="{ status: 'all' }"
+      :default-sort="{ field: 'rec', order: 'desc' }"
       :search-columns="2"
       :page-size="20"
       :page-sizes="[20]"

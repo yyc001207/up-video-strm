@@ -4,6 +4,7 @@ import request from './index'
 import type {
   BatchDirExecutionParams,
   ExecutionStatus,
+  HistoryOverviewMeta,
   HistorySummaryItem,
   OpenListConfig,
   OpenListExecution,
@@ -101,9 +102,16 @@ export const openlistApi = {
     return request.post(`/openlist/servers/${serverId}/dirs/refresh-all`, { path: path || undefined })
   },
 
-  /** 任务列表（含最近一次执行）。 */
-  listTasks(keyword?: string): Promise<Res<{ list: OpenListTask[] }>> {
-    return request.get('/openlist/tasks', { params: keyword ? { keyword } : {} })
+  /** 任务列表（含最近一次执行；筛选、排序与分页由服务端完成，page 省略时返回全部）。 */
+  listTasks(params: {
+    keyword?: string
+    status?: string
+    sort?: string
+    order?: 'asc' | 'desc'
+    page?: number
+    pageSize?: number
+  } = {}): Promise<Res<{ list: OpenListTask[] }>> {
+    return request.get('/openlist/tasks', { params })
   },
   getTask(id: number): Promise<Res<OpenListTask>> {
     return request.get(`/openlist/tasks/${id}`)
@@ -152,13 +160,23 @@ export const openlistApi = {
     return request.get(`/openlist/executions/${id}`, config)
   },
 
-  /** 运行记录：每个任务最近一次执行。 */
-  historySummary(): Promise<Res<{ list: HistorySummaryItem[] }>> {
-    return request.get('/openlist/history')
+  /** 运行记录：每个任务最近一次执行（服务端筛选、排序与分页）。 */
+  historySummary(params: {
+    keyword?: string
+    status?: string
+    sort?: string
+    order?: 'asc' | 'desc'
+    page: number
+    pageSize: number
+  }): Promise<Res<{ list: HistorySummaryItem[]; meta: HistoryOverviewMeta }>> {
+    return request.get('/openlist/history', { params })
   },
-  /** 指定任务的全部执行记录。 */
-  historyByTask(taskId: number, page: number, pageSize: number): Promise<Res<{ list: OpenListExecution[] }>> {
-    return request.get(`/openlist/history/task/${taskId}`, { params: { page, pageSize } })
+  /** 指定任务的全部执行记录（服务端状态筛选、排序与分页）。 */
+  historyByTask(
+    taskId: number,
+    params: { page: number; pageSize: number; status?: string; order?: 'asc' | 'desc' }
+  ): Promise<Res<{ list: OpenListExecution[] }>> {
+    return request.get(`/openlist/history/task/${taskId}`, { params })
   },
   /** 执行日志（分页）。 */
   listExecutionLogs(executionId: number, page: number, pageSize: number): Promise<Res<{ list: OpenListLog[] }>> {

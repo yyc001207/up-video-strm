@@ -43,6 +43,22 @@ const tasks = ref<AutomationTask[]>([])
 const selectedTaskIds = ref<number[]>([])
 const keyword = ref('')
 
+/** 左栏排序选项：「字段:方向」，排序由服务端完成，默认创建时间倒序。 */
+const TASK_SORT_OPTIONS = [
+  { label: '创建时间 ↓', value: 'created_time:desc' },
+  { label: '创建时间 ↑', value: 'created_time:asc' },
+  { label: '任务名称', value: 'name:asc' },
+  { label: '最近执行', value: 'last_run:desc' }
+] as const
+
+const taskSort = ref<string>('created_time:desc')
+
+/** 「字段:方向」→ 接口排序参数。 */
+function taskSortParams(): { sort: string; order: 'asc' | 'desc' } {
+  const [sort, order] = taskSort.value.split(':')
+  return { sort, order: order === 'asc' ? 'asc' : 'desc' }
+}
+
 /** 执行参数：默认取后端默认值；选中任务后同步为该任务当前配置，可修改（写回任务并持续生效）。 */
 const idleWaitTimeout = ref<number | undefined>(DEFAULT_RUN_PARAMS.idle_wait_timeout)
 const stageTimeout = ref<number | undefined>(DEFAULT_RUN_PARAMS.stage_timeout)
@@ -162,7 +178,7 @@ watch(selectedTasks, syncRunParams)
 async function loadTasks(silent = false): Promise<void> {
   if (!silent) loading.value = true
   try {
-    const res = await automationApi.listTasks({ page: 1, page_size: 100 })
+    const res = await automationApi.listTasks({ ...taskSortParams(), page: 1, page_size: 100 })
     tasks.value = res.data ?? []
     // 任务可能被删除：清理已不合法的选中项。
     const validIds = new Set(tasks.value.map(task => task.id))
@@ -171,6 +187,11 @@ async function loadTasks(silent = false): Promise<void> {
     if (!silent) loading.value = false
   }
 }
+
+/** 切换排序：任务列表由服务端按新排序重取（已选任务按 id 保留）。 */
+watch(taskSort, async () => {
+  await loadTasks()
+})
 
 /** 任务页「执行 / 批量执行」带 `?tasks=1,2` 进入：加载后并入已选并清掉 query。 */
 async function applyPresetSelection(): Promise<void> {
@@ -286,6 +307,11 @@ onMounted(async () => {
         <div class="panel-body">
           <div class="pick-search">
             <SearchInput v-model="keyword" placeholder="搜索任务名称 / 上传任务 / STRM 任务" />
+            <select v-model="taskSort" class="input input--mini sort-select" aria-label="任务排序">
+              <option v-for="option in TASK_SORT_OPTIONS" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
           </div>
 
           <div v-if="tasks.length === 0" class="pick-empty">

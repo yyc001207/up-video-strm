@@ -31,11 +31,16 @@ router = APIRouter()
 @router.get("/tasks", summary="自动化任务列表")
 async def list_tasks(
     keyword: Optional[str] = None,
+    status: Optional[str] = Query(default=None, description="运行状态：running / idle"),
+    sort: Optional[str] = Query(default=None, description="排序字段：created_time / name / scan_time / last_run"),
+    order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
-    items, total = await service.list_tasks(db, keyword=keyword, page=page, page_size=page_size)
+    items, total = await service.list_tasks(
+        db, keyword=keyword, page=page, page_size=page_size, status=status, sort=sort, order=order
+    )
     return success_response(data=items, total=total)
 
 
@@ -146,6 +151,7 @@ async def list_runs(
     status: Optional[str] = None,
     start_time: Optional[date] = None,
     end_time: Optional[date] = None,
+    order: Optional[str] = Query(default=None, description="按运行时间排序：asc / desc，默认 desc"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -158,6 +164,7 @@ async def list_runs(
         end_time=end_time,
         page=page,
         page_size=page_size,
+        order=order,
     )
     return success_response(data=items, total=total)
 

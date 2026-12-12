@@ -3,8 +3,9 @@
  * 云盘上传 · 运行记录（/upload/history）。
  *
  * 两级结构对齐 STRM 运行记录：
- *   一级「任务概览」：按任务汇总最近一次上传与累计执行次数（客户端筛选 / 分页）；
- *   二级「执行记录」：某任务全部执行（服务端分页），行内可查看文件明细、日志与重跑；
+ *   一级「任务概览」：按任务汇总最近一次上传与累计执行次数（服务端筛选/排序/分页，
+ *   默认按最后执行时间倒序，表头图标切换升降序）；
+ *   二级「执行记录」：某任务全部执行（服务端分页与按执行时间升降序），行内可查看明细、日志与重跑；
  *   文件明细与执行日志均为抽屉，日志统一使用 LogViewer 终端回放。
  */
 import { computed, ref } from 'vue'
@@ -19,6 +20,7 @@ import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
+import type { HistoryOverviewMeta } from '@/types/openlist'
 import type {
   UploadConflictPolicy,
   UploadExecution,
@@ -32,7 +34,7 @@ import type {
   QueryTableResult,
   SearchField
 } from '@/components/QueryTable/types'
-import { beijingMillis, formatDateTime, formatRelativeTime, toBeijingDayRange } from '@/utils/date'
+import { formatDateTime, formatRelativeTime } from '@/utils/date'
 import { countText, durationText, triggerText } from '@/utils/format'
 import { uploadProgress } from '@/utils/execution'
 
@@ -56,8 +58,6 @@ const RECORD_STATUS_LABELS: Record<string, string> = {
 
 // ---------------------------------------------------------------- 一级：任务概览
 
-const summaryList = ref<UploadHistorySummaryItem[]>([])
-const dataReady = ref(false)
 const listRef = ref<QueryTableExpose | null>(null)
 const filteredTotal = ref(0)
 const hasFilter = ref(false)
@@ -66,7 +66,7 @@ const refreshing = ref(false)
 const listColumns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 260 },
   { key: 'season', title: '季数 / 起始集', width: 140 },
-  { key: 'last', title: '最近执行', width: 170 },
+  { key: 'last', title: '最近执行', width: 170, sortable: true },
   { key: 'files', title: '文件', width: 120, align: 'right' },
   { key: 'duration', title: '耗时', width: 110 },
   { key: 'count', title: '执行次数', width: 100, align: 'right' },
@@ -91,65 +91,30 @@ const listFields: SearchField[] = [
   { name: 'range', label: '执行时间', type: 'dateRange' }
 ]
 
-/** 概览派生指标：任务数、有记录数、最近异常数。 */
-const overview = computed(() => {
-  const rows = summaryList.value
-  const withRecord = rows.filter(item => item.last_execution !== null).length
-  const abnormal = rows.filter(item => {
-    const status = item.last_execution?.status
-    return status === 'fail' || status === 'cancelled'
-  }).length
-  return { total: rows.length, withRecord, abnormal }
-})
+/** 概览派生指标：任务数、有记录数、最近异常数（服务端按全部任务统计）。 */
+const overview = ref<HistoryOverviewMeta>({ total: 0, with_record: 0, abnormal: 0 })
 
-/** 取最近一次执行的时间（结束 → 开始 → 创建）。 */
-function executionTimestamp(item: UploadHistorySummaryItem): number | null {
-  const exec = item.last_execution
-  if (!exec) return null
-  return beijingMillis(exec.finished_time ?? exec.started_time ?? exec.created_time)
-}
-
-async function loadSummary(): Promise<void> {
-  const res = await uploaderApi.historySummary()
-  summaryList.value = res.data
-  dataReady.value = true
-}
-
-/** 一级数据源：任务关键字 / 最近状态 / 执行时间范围过滤，按最近执行倒序后客户端分页。 */
+/** 一级数据源：关键字 / 最近状态 / 执行时间范围交给服务端，按最后执行时间升降序并服务端分页。 */
 async function querySummary(params: QueryTableParams): Promise<QueryTableResult<UploadHistorySummaryItem>> {
-  if (!dataReady.value) await loadSummary()
-
-  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
+  const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
   const rawRange = params.search.range
-  const bounds = toBeijingDayRange(
+  const range =
     Array.isArray(rawRange) && rawRange.length === 2
       ? ([rawRange[0], rawRange[1]] as [string, string])
       : null
-  )
-
-  const rows = summaryList.value.filter(item => {
-    if (keyword) {
-      const haystack = `${item.task_name} ${item.local_dir ?? ''} ${item.remote_dir ?? ''}`.toLowerCase()
-      if (!haystack.includes(keyword)) return false
-    }
-    if (status !== 'all') {
-      const current = item.last_execution?.status ?? 'none'
-      if (current !== status) return false
-    }
-    if (bounds) {
-      const timestamp = executionTimestamp(item)
-      if (timestamp === null || bounds.startMs === null || bounds.endMs === null) return false
-      if (timestamp < bounds.startMs || timestamp > bounds.endMs) return false
-    }
-    return true
+  const res = await uploaderApi.historySummary({
+    ...(keyword ? { keyword } : {}),
+    ...(status !== 'all' ? { status } : {}),
+    ...(range ? { start_time: range[0], end_time: range[1] } : {}),
+    sort: 'last_run',
+    order: params.sort?.order ?? 'desc',
+    page: params.page,
+    pageSize: params.pageSize
   })
-
-  rows.sort((a, b) => (executionTimestamp(b) ?? 0) - (executionTimestamp(a) ?? 0) || a.task_id - b.task_id)
-
-  filteredTotal.value = rows.length
-  const start = (params.page - 1) * params.pageSize
-  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+  overview.value = res.data.meta
+  filteredTotal.value = res.total ?? res.data.list.length
+  return { list: res.data.list, total: filteredTotal.value }
 }
 
 function syncFilterState(params: QueryTableParams): void {
@@ -163,7 +128,6 @@ function syncFilterState(params: QueryTableParams): void {
 async function handleRefresh(): Promise<void> {
   refreshing.value = true
   try {
-    await loadSummary()
     await listRef.value?.refresh()
   } finally {
     refreshing.value = false
@@ -189,7 +153,7 @@ const detailColumns: QueryTableColumn[] = [
   { key: 'skipped', title: '跳过', width: 90, align: 'right' },
   { key: 'failed', title: '失败', width: 90, align: 'right' },
   { key: 'duration', title: '耗时', width: 100 },
-  { key: 'started', title: '开始时间', width: 170 },
+  { key: 'started', title: '开始时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 250, align: 'right', fixed: 'right' }
 ]
 
@@ -209,15 +173,18 @@ const detailFields: SearchField[] = [
   }
 ]
 
-/** 二级数据源：服务端分页（结果筛选在当前页内生效，页大小跟随分页器）。 */
+/** 二级数据源：状态筛选、按执行时间排序与分页全部交给服务端。 */
 async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<UploadExecution>> {
   if (detailTaskId.value === null) return { list: [], total: 0 }
   const status = String(params.search.status ?? 'all')
-  const res = await uploaderApi.historyByTask(detailTaskId.value, params.page, params.pageSize)
-  const total = (res as unknown as { total?: number }).total ?? 0
-  detailTotal.value = total
-  const list = status === 'all' ? res.data.list : res.data.list.filter(item => item.status === status)
-  return { list, total }
+  const res = await uploaderApi.historyByTask(detailTaskId.value, {
+    page: params.page,
+    pageSize: params.pageSize,
+    ...(status !== 'all' ? { status } : {}),
+    order: params.sort?.order ?? 'desc'
+  })
+  detailTotal.value = res.total ?? res.data.list.length
+  return { list: res.data.list, total: detailTotal.value }
 }
 
 function openDetail(item: UploadHistorySummaryItem): void {
@@ -372,6 +339,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
       :columns="listColumns"
       :fields="listFields"
       :initial-search="{ status: 'all' }"
+      :default-sort="{ field: 'last', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
       :page-sizes="[10, 20, 50]"
@@ -386,11 +354,11 @@ async function handleRetry(row: UploadExecution): Promise<void> {
         <div class="qt-title">
           任务概览
           <span class="qt-count">{{ filteredTotal }}</span>
-          <span class="panel-sub qt-title-sub">按最近执行排序</span>
+          <span class="panel-sub qt-title-sub">按最后执行时间排序，点表头切换升降序</span>
         </div>
         <div class="qt-tools">
           <span class="chip chip--sm">任务 <b>{{ overview.total }}</b></span>
-          <span class="chip chip--sm">有记录 <b>{{ overview.withRecord }}</b></span>
+          <span class="chip chip--sm">有记录 <b>{{ overview.with_record }}</b></span>
           <span v-if="overview.abnormal" class="chip chip--sm">
             异常 <b class="is-danger">{{ overview.abnormal }}</b>
           </span>
@@ -491,6 +459,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
       :columns="detailColumns"
       :fields="detailFields"
       :initial-search="{ status: 'all' }"
+      :default-sort="{ field: 'started', order: 'desc' }"
       :search-columns="2"
       :page-size="20"
       :page-sizes="[20]"

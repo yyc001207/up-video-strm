@@ -3,6 +3,7 @@
 123 云盘凭据与目录浏览接口已在 v5.0.0 下线，上传目标改为 OpenList。
 """
 
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
@@ -68,9 +69,19 @@ async def delete_rename_rule(rule_id: int, db: AsyncSession = Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 
-@router.get("/tasks", summary="上传任务列表")
-async def list_upload_tasks(db: AsyncSession = Depends(get_db)):
-    return success_response(data=await service.list_upload_tasks(db))
+@router.get("/tasks", summary="上传任务列表（服务端筛选/排序/分页）")
+async def list_upload_tasks(
+    keyword: Optional[str] = Query(default=None, max_length=128),
+    sort: Optional[str] = Query(default=None, description="排序字段：created_time / name / id"),
+    order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
+    page: Optional[int] = Query(default=None, ge=1, description="为空时返回全部"),
+    pageSize: Optional[int] = Query(default=None, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+):
+    items, total = await service.list_upload_tasks(
+        db, keyword=keyword, sort=sort, order=order, page=page, page_size=pageSize
+    )
+    return success_response(data={"list": items}, total=total)
 
 
 @router.post("/tasks", summary="新增上传任务")
@@ -162,19 +173,44 @@ async def list_execution_logs(
     return success_response(data={"list": items}, total=total)
 
 
-@router.get("/history", summary="历史汇总（按任务：最近执行 + 执行次数）")
-async def history_summary(db: AsyncSession = Depends(get_db)):
-    return success_response(data=await service.history_summary(db))
+@router.get("/history", summary="历史汇总（按任务：最近执行 + 执行次数；服务端筛选/排序/分页）")
+async def history_summary(
+    keyword: Optional[str] = Query(default=None, max_length=128),
+    status: Optional[str] = Query(default=None, description="按最近一次执行状态筛选"),
+    start_time: Optional[date] = Query(default=None, description="最近执行时间范围起（含）"),
+    end_time: Optional[date] = Query(default=None, description="最近执行时间范围止（含）"),
+    sort: Optional[str] = Query(default=None, description="排序字段：last_run / name / created_time"),
+    order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=20, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+):
+    items, total, meta = await service.history_summary(
+        db,
+        keyword=keyword,
+        status=status,
+        start_time=start_time,
+        end_time=end_time,
+        sort=sort,
+        order=order,
+        page=page,
+        page_size=pageSize,
+    )
+    return success_response(data={"list": items, "meta": meta}, total=total)
 
 
 @router.get("/history/task/{task_id}", summary="某任务的全部执行记录（分页）")
 async def history_by_task(
     task_id: int,
+    status: Optional[str] = Query(default=None, description="按执行状态筛选"),
+    order: Optional[str] = Query(default=None, description="按执行时间排序：asc / desc，默认 desc"),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=20, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
 ):
-    items, total = await service.history_by_task(db, task_id, page, pageSize)
+    items, total = await service.history_by_task(
+        db, task_id, page=page, page_size=pageSize, status=status, order=order
+    )
     return success_response(data={"list": items}, total=total)
 
 

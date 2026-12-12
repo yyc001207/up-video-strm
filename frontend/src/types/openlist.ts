@@ -147,6 +147,13 @@ export interface HistorySummaryItem {
   stats?: HistorySummaryStats
 }
 
+/** 运行记录概览计数（服务端按全部任务统计，不受筛选影响） */
+export interface HistoryOverviewMeta {
+  total: number
+  with_record: number
+  abnormal: number
+}
+
 /** WebSocket 实时帧（按 type 分派）。 */
 export interface WsLogFrame {
   type: 'log'

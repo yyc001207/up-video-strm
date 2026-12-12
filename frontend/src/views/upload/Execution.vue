@@ -7,7 +7,7 @@
  * 由运行详情页在 WebSocket 连接成功后再逐个启动（排队串行），确保完整记录日志。
  * 任务页「执行 / 批量执行」通过 `?tasks=1,2` 进入本页，加载后自动并入已选任务。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Check, Close, InfoFilled, List, VideoPlay } from '@element-plus/icons-vue'
@@ -42,6 +42,21 @@ const executing = ref(false)
 const tasks = ref<UploadTask[]>([])
 const selectedIds = ref<number[]>([])
 const keyword = ref('')
+
+/** 左栏排序选项：「字段:方向」，排序由服务端完成，默认创建时间倒序。 */
+const TASK_SORT_OPTIONS = [
+  { label: '创建时间 ↓', value: 'created_time:desc' },
+  { label: '创建时间 ↑', value: 'created_time:asc' },
+  { label: '任务名称', value: 'name:asc' }
+] as const
+
+const taskSort = ref<string>('created_time:desc')
+
+/** 「字段:方向」→ 接口排序参数。 */
+function taskSortParams(): { sort: string; order: 'asc' | 'desc' } {
+  const [sort, order] = taskSort.value.split(':')
+  return { sort, order: order === 'asc' ? 'asc' : 'desc' }
+}
 const conflictPolicy = ref<UploadConflictPolicy>('skip')
 const concurrency = ref(2)
 const retryTimes = ref(3)
@@ -129,8 +144,8 @@ function taskMeta(task: UploadTask): string {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const res = await uploaderApi.listTasks()
-    tasks.value = res.data
+    const res = await uploaderApi.listTasks(taskSortParams())
+    tasks.value = res.data.list
     const validIds = new Set(tasks.value.map(task => task.id))
     selectedIds.value = selectedIds.value.filter(id => validIds.has(id))
   } catch {
@@ -139,6 +154,11 @@ async function load(): Promise<void> {
     loading.value = false
   }
 }
+
+/** 切换排序：任务列表由服务端按新排序重取（已选任务按 id 保留）。 */
+watch(taskSort, async () => {
+  await load()
+})
 
 /** 任务页「执行 / 批量执行」带 `?tasks=1,2` 进入：加载后并入已选并清掉 query。 */
 async function applyPresetSelection(): Promise<void> {
@@ -220,6 +240,11 @@ onMounted(async () => {
         <div class="panel-body">
           <div class="pick-search">
             <SearchInput v-model="keyword" placeholder="搜索任务名称 / 本地目录 / 远端目录" />
+            <select v-model="taskSort" class="input input--mini sort-select" aria-label="任务排序">
+              <option v-for="option in TASK_SORT_OPTIONS" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
           </div>
 
           <div v-if="tasks.length === 0" class="pick-empty">

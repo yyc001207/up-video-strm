@@ -63,7 +63,9 @@ const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
 const pageSize = ref(props.pageSize)
-const sort = ref<QueryTableSort>()
+const sort = ref<QueryTableSort | undefined>(
+  props.defaultSort ? { ...props.defaultSort } : undefined
+)
 const filters = ref<Record<string, string[]>>({})
 const isNarrow = ref(false)
 const tableRef = ref<TableInstance | null>(null)
@@ -82,6 +84,17 @@ const toolbarClass = computed(() => [
   'query-table__toolbar',
   `query-table__toolbar--${props.toolbarAlign}`,
 ])
+
+/** 交给 Element Plus 的初始排序，保证表头箭头与内部排序状态一致 */
+const tableDefaultSort = computed(() => {
+  const initial = props.defaultSort
+  if (!initial) return undefined
+  const column = props.columns.find((item) => item.key === initial.field)
+  return {
+    prop: column?.dataIndex ?? column?.key ?? initial.field,
+    order: initial.order === 'asc' ? ('ascending' as const) : ('descending' as const),
+  }
+})
 
 let queryTimer: ReturnType<typeof setTimeout> | null = null
 let requestSeq = 0
@@ -436,6 +449,7 @@ defineExpose<QueryTableExpose>({
         :row-key="rowKey"
         :tree-props="tree ? { children: childrenKey } : undefined"
         :default-expand-all="tree ? defaultExpandAll : false"
+        :default-sort="tableDefaultSort"
         :indent="tree ? treeIndent : undefined"
         :border="border"
         :empty-text="emptyText"

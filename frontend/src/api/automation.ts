@@ -15,8 +15,14 @@ import type {
 } from '@/types/automation'
 
 export const automationApi = {
-  listTasks: (params: { keyword?: string; page?: number; page_size?: number }) =>
-    request.get<unknown, Res<AutomationTask[]>>('/automation/tasks', { params }),
+  listTasks: (params: {
+    keyword?: string
+    status?: string
+    sort?: string
+    order?: 'asc' | 'desc'
+    page?: number
+    page_size?: number
+  }) => request.get<unknown, Res<AutomationTask[]>>('/automation/tasks', { params }),
   getTask: (id: number) => request.get<unknown, Res<AutomationTask>>(`/automation/tasks/${id}`),
   createTask: (data: AutomationTaskPayload) =>
     request.post<unknown, Res<AutomationTaskSaveResult>>('/automation/tasks', data),
@@ -50,6 +56,7 @@ export const automationRunApi = {
     status?: string
     start_time?: string
     end_time?: string
+    order?: 'asc' | 'desc'
     page?: number
     page_size?: number
   }) => request.get<unknown, Res<AutomationRun[]>>('/automation/runs', { params }),

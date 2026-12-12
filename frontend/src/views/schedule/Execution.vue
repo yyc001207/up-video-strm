@@ -8,7 +8,7 @@
  * 由运行详情页在 WebSocket 连接成功后再调用 startExecution（避免漏日志）。
  * 「正在执行」面板仅在存在运行中任务时出现，保留取消执行的唯一入口。
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Check, Close, InfoFilled, List, Refresh, VideoPlay } from '@element-plus/icons-vue'
@@ -77,6 +77,22 @@ const cancellingId = ref<number | null>(null)
 const selectedTaskIds = ref<number[]>([])
 const keyword = ref('')
 const execMode = ref<ExecutionMode>('incremental')
+
+/** 左栏排序选项：「字段:方向」，排序由服务端完成，默认创建时间倒序。 */
+const TASK_SORT_OPTIONS = [
+  { label: '创建时间 ↓', value: 'created_time:desc' },
+  { label: '创建时间 ↑', value: 'created_time:asc' },
+  { label: '任务名称', value: 'name:asc' },
+  { label: '最近执行', value: 'last_run:desc' }
+] as const
+
+const taskSort = ref<string>('created_time:desc')
+
+/** 「字段:方向」→ 接口排序参数。 */
+function taskSortParams(): { sort: string; order: 'asc' | 'desc' } {
+  const [sort, order] = taskSort.value.split(':')
+  return { sort, order: order === 'asc' ? 'asc' : 'desc' }
+}
 
 /** 单服务器模式：任务列表直接展示全部任务，不再按服务器筛选。 */
 const filteredTasks = computed(() => {
@@ -194,13 +210,18 @@ const runningPoll = usePolling(() => refreshRunning(true), {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    await Promise.all([store.fetchConfig(), store.fetchTasks(), refreshRunning()])
+    await Promise.all([store.fetchConfig(), store.fetchTasks(taskSortParams()), refreshRunning()])
   } catch {
     /* 拦截器已提示 */
   } finally {
     loading.value = false
   }
 }
+
+/** 切换排序：任务列表由服务端按新排序重取（已选任务按 id 保留）。 */
+watch(taskSort, async () => {
+  await store.fetchTasks(taskSortParams())
+})
 
 /**
  * 任务页「执行 / 批量执行」带 `?tasks=1,2` 进入本页：
@@ -356,6 +377,11 @@ onUnmounted(() => {
           <template v-if="store.server">
             <div class="pick-search">
               <SearchInput v-model="keyword" placeholder="搜索任务名称 / 路径" />
+              <select v-model="taskSort" class="input input--mini sort-select" aria-label="任务排序">
+                <option v-for="option in TASK_SORT_OPTIONS" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
             </div>
 
             <div v-if="store.tasks.length === 0" class="pick-empty">

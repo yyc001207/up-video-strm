@@ -1,8 +1,29 @@
 """通用工具函数。"""
 
 import re
+from typing import Optional
 
 _WINDOWS_UNSAFE = re.compile(r'[\\/:*?"<>|\r\n\t]')
+
+
+def normalize_sort(
+    sort: Optional[str],
+    order: Optional[str],
+    allowed: tuple[str, ...],
+    default: str,
+) -> tuple[str, bool]:
+    """校验列表排序参数，非法值回落到默认值。
+
+    @param sort 前端传入的排序字段
+    @param order 前端传入的排序方向（asc / desc）
+    @param allowed 允许排序的字段白名单
+    @param default 字段非法或缺失时使用的默认字段
+    @return ``(字段, 是否倒序)``；方向缺失或非法时按倒序处理（列表默认新在前）
+    """
+    field = (sort or "").strip() or default
+    if field not in allowed:
+        field = default
+    return field, (order or "").strip().lower() != "asc"
 
 
 def sanitize_filename(name: str) -> str:

@@ -102,6 +102,11 @@ export interface QueryTableProps<Row = QueryTableRow> {
   fields?: SearchField[]
   /** 搜索表单初始值，只在初始化时读取 */
   initialSearch?: SearchFormValues
+  /**
+   * 初始排序：表头显示对应排序图标，首次请求即带上该排序。
+   * field 为列 key，未设置时不排序（表头无箭头）。
+   */
+  defaultSort?: QueryTableSort
   /** 搜索区每行字段数，推荐 1-4 @default 4 */
   searchColumns?: number
   /** 搜索表单标签宽度 @default auto */

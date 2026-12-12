@@ -3,7 +3,7 @@
  * 云盘上传 · 任务（/upload/tasks）。
  *
  * 结构对齐 STRM 生成任务页：QueryTable 四段式（查询 / 工具栏 / 表格 / 分页），
- * 筛选、排序与分页都在客户端完成（单模块数据量小）。
+ * 筛选、排序与分页全部在服务端完成（表头图标切换升降序，默认创建时间倒序）。
  * 行内「执行」与工具栏「批量执行」跳转开始执行页并带入已选任务；
  * 编辑仍使用抽屉（远端目录沿用 DirTreePanel 单选，本地目录可调用桌面端选择框）。
  */
@@ -27,7 +27,7 @@ import type {
   SearchField
 } from '@/components/QueryTable/types'
 import { buildTaskName } from '@/utils/openlistPath'
-import { beijingMillis } from '@/utils/date'
+import { formatDateTime } from '@/utils/date'
 import { normalizeRemoteDir } from '@/utils/uploadPath'
 
 const store = useOpenlistStore()
@@ -38,82 +38,58 @@ const { confirmDanger } = useConfirmAction()
 const singleServer = computed(() => store.server)
 
 const tableRef = ref<QueryTableExpose | null>(null)
-const tasks = ref<UploadTask[]>([])
 const rules = ref<UploadRenameRule[]>([])
-const dataReady = ref(false)
 const refreshing = ref(false)
 const filteredTotal = ref(0)
 const selectedIds = ref<number[]>([])
 const hasQuery = ref(false)
 
-/** 表格列：任务（名称 + 本地目录）/ 远端目录 / 季数 / 起始集号 / 命名规则 / 操作。 */
+/** 表格列：任务（名称 + 本地目录）/ 远端目录 / 季数 / 起始集号 / 命名规则 / 创建时间 / 操作。 */
 const columns: QueryTableColumn[] = [
-  { key: 'task', title: '任务', minWidth: 260 },
+  { key: 'task', title: '任务', minWidth: 260, sortable: true },
   { key: 'remote', title: '远端目录', minWidth: 200, ellipsis: true },
   { key: 'season', title: '季数', width: 88, align: 'right' },
   { key: 'episode', title: '起始集号', width: 100, align: 'right' },
   { key: 'rule', title: '命名规则', minWidth: 140 },
+  { key: 'created', title: '创建时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 230, align: 'right', fixed: 'right' }
 ]
 
-/** 查询字段：任务名称 / 排序（与任务页保持一致）。 */
-const searchFields: SearchField[] = [
-  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称或本地目录' },
-  {
-    name: 'sort',
-    label: '排序',
-    type: 'select',
-    placeholder: '最近更新',
-    options: [
-      { label: '最近更新', value: 'updated' },
-      { label: '任务名称', value: 'name' },
-      { label: '创建顺序', value: 'id' }
-    ]
-  }
-]
-
-/** 拉取全量上传任务与命名规则（筛选、排序与分页都在客户端完成）。 */
-async function refreshList(): Promise<void> {
-  refreshing.value = true
-  try {
-    const [taskRes, ruleRes] = await Promise.all([
-      uploaderApi.listTasks(),
-      uploaderApi.listRenameRules()
-    ])
-    tasks.value = taskRes.data
-    rules.value = ruleRes.data
-    dataReady.value = true
-  } finally {
-    refreshing.value = false
-  }
+/** 表头列 key → 后端排序字段；未配置的列不参与排序。 */
+const SORT_FIELDS: Record<string, string> = {
+  task: 'name',
+  created: 'created_time'
 }
 
-/** QueryTable 的数据源：按已生效的查询条件过滤、排序并切片。 */
+/** 查询字段：任务名称（排序统一走表头图标）。 */
+const searchFields: SearchField[] = [
+  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称或本地目录' }
+]
+
+/** 拉取命名规则（任务编辑抽屉的下拉选项）。 */
+async function loadRules(): Promise<void> {
+  const res = await uploaderApi.listRenameRules()
+  rules.value = res.data
+}
+
+/** 表头排序状态 → 接口排序参数（未配置映射的列不传）。 */
+function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 'desc' } {
+  const active = params.sort
+  const field = active ? SORT_FIELDS[active.field] : undefined
+  return field && active ? { sort: field, order: active.order } : {}
+}
+
+/** QueryTable 的数据源：关键字与排序交给服务端，分页由服务端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<UploadTask>> {
-  if (!dataReady.value) await refreshList()
-
-  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
-  const sort = String(params.search.sort ?? 'updated')
-
-  let rows = tasks.value.slice()
-  if (keyword) {
-    rows = rows.filter(task =>
-      `${task.name} ${task.local_dir} ${task.remote_dir}`.toLowerCase().includes(keyword)
-    )
-  }
-  if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
-  else if (sort === 'id') rows.sort((a, b) => a.id - b.id)
-  else {
-    rows.sort((a, b) => {
-      const ta = beijingMillis(a.updated_time) ?? 0
-      const tb = beijingMillis(b.updated_time) ?? 0
-      return tb - ta || a.id - b.id
-    })
-  }
-
-  filteredTotal.value = rows.length
-  const start = (params.page - 1) * params.pageSize
-  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+  const keyword = String(params.search.keyword ?? '').trim()
+  const res = await uploaderApi.listTasks({
+    ...(keyword ? { keyword } : {}),
+    ...sortParams(params),
+    page: params.page,
+    pageSize: params.pageSize
+  })
+  filteredTotal.value = res.total ?? res.data.list.length
+  return { list: res.data.list, total: filteredTotal.value }
 }
 
 /** 查询/重置后更新「是否有生效条件」，用于空态文案与清除入口。 */
@@ -122,14 +98,20 @@ function syncQueryState(params: QueryTableParams): void {
 }
 
 /** 手动刷新：先拉全量数据，再让表格以当前条件重查。 */
+/** 手动刷新：命名规则与服务器信息一并更新，表格以当前条件重查。 */
 async function handleRefresh(): Promise<void> {
-  await Promise.all([refreshList(), store.fetchConfig()])
-  await tableRef.value?.refresh()
+  refreshing.value = true
+  try {
+    await Promise.all([loadRules(), store.fetchConfig()])
+    await tableRef.value?.refresh()
+  } finally {
+    refreshing.value = false
+  }
 }
 
-/** 增删改后刷新缓存、服务器信息与表格。 */
+/** 增删改后刷新命名规则、服务器信息与表格。 */
 async function afterMutation(): Promise<void> {
-  await Promise.all([refreshList(), store.fetchConfig()])
+  await Promise.all([loadRules(), store.fetchConfig()])
   await tableRef.value?.refresh()
 }
 
@@ -353,7 +335,7 @@ const remoteTip = computed(() => {
 })
 
 onMounted(async () => {
-  await store.fetchConfig()
+  await Promise.all([loadRules(), store.fetchConfig()])
 })
 </script>
 
@@ -363,7 +345,8 @@ onMounted(async () => {
       ref="tableRef"
       :columns="columns"
       :fields="searchFields"
-      :initial-search="{ sort: 'updated' }"
+      :initial-search="{}"
+      :default-sort="{ field: 'created', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
       :page-sizes="[10, 20, 50]"
@@ -432,6 +415,10 @@ onMounted(async () => {
 
       <template #cell-rule="{ row }">
         <span class="chip chip--sm">{{ row.rename_rule_name || '默认规则' }}</span>
+      </template>
+
+      <template #cell-created="{ row }">
+        <span class="sub-meta">{{ formatDateTime(row.created_time) }}</span>
       </template>
 
       <template #cell-actions="{ row }">

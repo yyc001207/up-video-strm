@@ -3,8 +3,8 @@
  * 自动追更 · 任务（/automation/tasks）。
  *
  * 结构对齐 STRM 任务页：QueryTable 四段式（查询 / 工具栏 / 表格 / 分页）。
- * 任务列表走服务端分页（关键字也交给后端），存在运行中任务时静默刷新当前页；
- * 行内「执行」与工具栏「批量执行」跳转开始执行页并带入已选任务；
+ * 任务列表走服务端筛选、排序与分页（表头图标切换升降序，默认创建时间倒序），
+ * 存在运行中任务时静默刷新当前页；行内「执行」与工具栏「批量执行」跳转开始执行页；
  * 编辑抽屉保留：名称沿用所选 STRM 任务、上传 / STRM 任务绑定与运行参数。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -18,6 +18,7 @@ import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { usePolling } from '@/composables/usePolling'
+import { formatDateTime } from '@/utils/date'
 import type {
   AutomationOpenListMode,
   AutomationOpenListTaskOption,
@@ -45,24 +46,40 @@ const runningCount = ref(0)
 const keywordSnapshot = ref('')
 
 const columns: QueryTableColumn[] = [
-  { key: 'task', title: '任务', minWidth: 240 },
+  { key: 'task', title: '任务', minWidth: 240, sortable: true },
   { key: 'upload', title: '上传任务', minWidth: 150 },
   { key: 'strm', title: 'STRM 任务', minWidth: 150 },
   { key: 'params', title: '运行参数', minWidth: 190 },
   { key: 'status', title: '状态', width: 120 },
-  { key: 'scan', title: '最近扫描', width: 190 },
+  { key: 'scan', title: '最近扫描', width: 190, sortable: true },
+  { key: 'created', title: '创建时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 230, align: 'right', fixed: 'right' }
 ]
+
+/** 表头列 key → 后端排序字段；未配置的列不参与排序。 */
+const SORT_FIELDS: Record<string, string> = {
+  task: 'name',
+  scan: 'scan_time',
+  created: 'created_time'
+}
 
 const searchFields: SearchField[] = [
   { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称 / 绑定任务' }
 ]
 
-/** 服务端分页：关键字交给后端，筛选与页码由 QueryTable 维护。 */
+/** 表头排序状态 → 接口排序参数（未配置映射的列不传）。 */
+function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 'desc' } {
+  const active = params.sort
+  const field = active ? SORT_FIELDS[active.field] : undefined
+  return field && active ? { sort: field, order: active.order } : {}
+}
+
+/** 服务端筛选、排序与分页：关键字与排序交给后端，分页由后端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const res = await automationApi.listTasks({
-    keyword: keyword || undefined,
+    ...(keyword ? { keyword } : {}),
+    ...sortParams(params),
     page: params.page,
     page_size: params.pageSize
   })
@@ -252,6 +269,7 @@ onBeforeUnmount(() => {
       ref="tableRef"
       :columns="columns"
       :fields="searchFields"
+      :default-sort="{ field: 'created', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
       :page-sizes="[10, 20, 50]"
@@ -339,6 +357,10 @@ onBeforeUnmount(() => {
           <div class="l1">{{ row.scan_time || '尚未扫描' }}</div>
           <div class="l2">最近第 {{ row.last_round_no }} 轮</div>
         </div>
+      </template>
+
+      <template #cell-created="{ row }">
+        <span class="sub-meta">{{ formatDateTime(row.created_time) }}</span>
       </template>
 
       <template #cell-actions="{ row }">

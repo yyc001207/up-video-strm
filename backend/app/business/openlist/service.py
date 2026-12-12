@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.beijing import BEIJING_TZ, beijing_now
@@ -42,6 +42,7 @@ from app.core.models import (
     OpenListTask,
 )
 from app.core.settings import settings
+from app.utils.helpers import normalize_sort
 
 # 用户提供的默认 OpenList 服务器配置（可通过全局配置页修改）
 DEFAULT_VIDEO_FORMATS = "mp4,mkv,avi,wmv,flv,mov,webm,ts"
@@ -684,16 +685,90 @@ async def get_config_for_run(db: AsyncSession, server_id: Optional[int] = None) 
 
 # ---------- 任务 ----------
 
-async def list_tasks(db: AsyncSession, keyword: Optional[str] = None, server_id: Optional[int] = None) -> tuple[list[dict], int]:
+#: 任务列表可排序字段；非法值回落到创建时间
+_TASK_SORT_FIELDS = ("created_time", "name", "last_run", "id")
+
+
+def _execution_time_expr():
+    """执行时间表达式：已开始取开始时间，未开始（排队中）取创建时间。"""
+    return func.coalesce(OpenListExecution.started_time, OpenListExecution.created_time)
+
+
+def _latest_execution_expr(column):
+    """相关子查询：任务最近一次执行的某个字段（按执行时间倒序取第一条）。"""
+    return (
+        select(column)
+        .where(
+            OpenListExecution.task_id == OpenListTask.id,
+            OpenListExecution.is_deleted == False,  # noqa: E712
+        )
+        .order_by(_execution_time_expr().desc(), OpenListExecution.id.desc())
+        .limit(1)
+        .correlate(OpenListTask)
+        .scalar_subquery()
+    )
+
+
+async def list_tasks(
+    db: AsyncSession,
+    keyword: Optional[str] = None,
+    server_id: Optional[int] = None,
+    status: Optional[str] = None,
+    sort: Optional[str] = None,
+    order: Optional[str] = None,
+    page: Optional[int] = None,
+    page_size: Optional[int] = None,
+) -> tuple[list[dict], int]:
+    """任务列表：关键字 / 最近执行状态筛选、排序与分页全部在服务端完成。
+
+    ``page`` 为空时返回全部（供开始执行页的勾选列表复用）。
+    """
+    sort_field, desc = normalize_sort(sort, order, _TASK_SORT_FIELDS, "created_time")
     stmt = select(OpenListTask).where(OpenListTask.is_deleted == False)  # noqa: E712
     if keyword:
-        stmt = stmt.where(OpenListTask.name.like(f"%{keyword}%"))
+        like = f"%{keyword.strip()}%"
+        stmt = stmt.where(
+            or_(
+                OpenListTask.name.like(like),
+                OpenListTask.process_path.like(like),
+                OpenListTask.output_dir.like(like),
+            )
+        )
     if server_id is not None:
         stmt = stmt.where(OpenListTask.server_id == server_id)
-    total = await db.scalar(select(func.count(OpenListTask.id)).where(stmt.whereclause)) or 0
-    result = await db.execute(
-        stmt.order_by(OpenListTask.created_time.desc(), OpenListTask.id.desc())
-    )
+
+    last_time = _latest_execution_expr(_execution_time_expr())
+    if status:
+        last_status = _latest_execution_expr(OpenListExecution.status)
+        if status == "none":
+            stmt = stmt.where(last_status.is_(None))
+        elif status == "fail":
+            # 与前端一致：「异常」含失败与已取消
+            stmt = stmt.where(last_status.in_(("fail", "cancelled")))
+        else:
+            stmt = stmt.where(last_status == status)
+
+    total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    if sort_field == "name":
+        stmt = stmt.order_by(OpenListTask.name.desc() if desc else OpenListTask.name.asc())
+        stmt = stmt.order_by(OpenListTask.id.desc() if desc else OpenListTask.id.asc())
+    elif sort_field == "id":
+        stmt = stmt.order_by(OpenListTask.id.desc() if desc else OpenListTask.id.asc())
+    elif sort_field == "last_run":
+        # 未执行过的任务统一排在末尾（升降序都把空值放最后）
+        stmt = stmt.order_by(last_time.is_(None))
+        stmt = stmt.order_by(last_time.desc() if desc else last_time.asc())
+        stmt = stmt.order_by(OpenListTask.id.desc() if desc else OpenListTask.id.asc())
+    else:
+        stmt = stmt.order_by(
+            OpenListTask.created_time.desc() if desc else OpenListTask.created_time.asc()
+        )
+        stmt = stmt.order_by(OpenListTask.id.desc() if desc else OpenListTask.id.asc())
+
+    if page is not None:
+        size = page_size or 20
+        stmt = stmt.offset((page - 1) * size).limit(size)
+    result = await db.execute(stmt)
     tasks = list(result.scalars())
     last_execs = await _last_executions(db, [t.id for t in tasks])
     servers = await _load_task_servers(db, tasks)
@@ -993,21 +1068,21 @@ async def list_executions(
     status: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
+    order: Optional[str] = None,
 ) -> tuple[list[dict], int]:
+    """执行记录列表：按执行时间排序（默认倒序），支持状态筛选与服务端分页。"""
+    desc = (order or "").strip().lower() != "asc"
     stmt = select(OpenListExecution).where(OpenListExecution.is_deleted == False)  # noqa: E712
     if task_id is not None:
         stmt = stmt.where(OpenListExecution.task_id == task_id)
     if status:
         stmt = stmt.where(OpenListExecution.status == status)
     total = await db.scalar(select(func.count(OpenListExecution.id)).where(stmt.whereclause)) or 0
-    result = await db.execute(
-        stmt.order_by(
-            func.coalesce(OpenListExecution.started_time, OpenListExecution.created_time).desc(),
-            OpenListExecution.id.desc(),
-        )
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+    stmt = stmt.order_by(
+        _execution_time_expr().desc() if desc else _execution_time_expr().asc(),
+        OpenListExecution.id.desc() if desc else OpenListExecution.id.asc(),
     )
+    result = await db.execute(stmt.offset((page - 1) * page_size).limit(page_size))
     executions = list(result.scalars())
     # 任务执行记录无路径快照：批量回退任务配置的处理路径/输出目录
     task_ids = {ex.task_id for ex in executions if ex.task_id and not ex.process_path}
@@ -1018,40 +1093,53 @@ async def list_executions(
     return [execution_to_dict(ex, tasks.get(ex.task_id)) for ex in executions], total
 
 
-async def history_summary(db: AsyncSession, server_id: Optional[int] = None) -> list[dict]:
-    """默认视图：每个任务最近一次执行 + 目录执行（task_id=0）最近一次执行（可按服务器筛选）。"""
+async def history_summary(
+    db: AsyncSession,
+    server_id: Optional[int] = None,
+    keyword: Optional[str] = None,
+    status: Optional[str] = None,
+    sort: Optional[str] = None,
+    order: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[dict], int, dict]:
+    """任务概览：每个任务最近一次执行 + 目录执行最近一次（服务端筛选、排序与分页）。
+
+    返回值第三项为不受筛选影响的概览计数（任务数 / 有记录数 / 异常数），
+    供页面顶部的统计徽标使用。
+    """
+    sort_field, desc = normalize_sort(sort, order, ("last_run", "name", "created_time"), "last_run")
     stmt = select(OpenListTask).where(OpenListTask.is_deleted == False)  # noqa: E712
     if server_id is not None:
         stmt = stmt.where(OpenListTask.server_id == server_id)
-    result = await db.execute(stmt.order_by(OpenListTask.created_time.desc(), OpenListTask.id.desc()))
-    tasks = list(result.scalars())
-    task_ids = [t.id for t in tasks]
-    last = await _last_executions(db, task_ids)
+    tasks = list((await db.execute(stmt)).scalars())
+    last = await _last_executions(db, [t.id for t in tasks])
     stats = await _execution_stats(db)
-    items = [
-        {
-            "task_id": t.id,
-            "task_name": t.name,
-            "output_dir": t.output_dir,
-            "process_path": t.process_path,
-            "execution": execution_to_dict(last[t.id]) if t.id in last else None,
-            "stats": stats.get(t.id, _EMPTY_STATS),
-        }
-        for t in tasks
-    ]
+
+    rows: list[dict[str, Any]] = []
+    for task in tasks:
+        execution = last.get(task.id)
+        rows.append(
+            {
+                "task_id": task.id,
+                "task_name": task.name,
+                "output_dir": task.output_dir,
+                "process_path": task.process_path,
+                "execution": execution_to_dict(execution) if execution else None,
+                "stats": stats.get(task.id, _EMPTY_STATS),
+                "_time": (execution.started_time or execution.created_time) if execution else None,
+                "_created": task.created_time,
+            }
+        )
     # 目录执行（task_id=0）：聚合展示最近一次，点击详情查看全部目录执行记录
     last_dir_execution = await db.scalar(
         select(OpenListExecution)
         .where(OpenListExecution.task_id == 0, OpenListExecution.is_deleted == False)  # noqa: E712
-        .order_by(
-            func.coalesce(OpenListExecution.started_time, OpenListExecution.created_time).desc(),
-            OpenListExecution.id.desc(),
-        )
+        .order_by(_execution_time_expr().desc(), OpenListExecution.id.desc())
         .limit(1)
     )
     if last_dir_execution is not None:
-        items.insert(
-            0,
+        rows.append(
             {
                 "task_id": 0,
                 "task_name": "目录执行",
@@ -1059,9 +1147,59 @@ async def history_summary(db: AsyncSession, server_id: Optional[int] = None) -> 
                 "process_path": last_dir_execution.process_path or "",
                 "execution": execution_to_dict(last_dir_execution),
                 "stats": stats.get(0, _EMPTY_STATS),
-            },
+                "_time": last_dir_execution.started_time or last_dir_execution.created_time,
+                "_created": None,
+            }
         )
-    return items
+
+    with_record = sum(1 for row in rows if (row["stats"] or {}).get("total_executions", 0) > 0)
+    abnormal = sum(
+        1
+        for row in rows
+        if (row["execution"] or {}).get("status") in ("fail", "cancelled")
+    )
+    meta = {"total": len(rows), "with_record": with_record, "abnormal": abnormal}
+
+    if keyword:
+        needle = keyword.strip().lower()
+        rows = [
+            row
+            for row in rows
+            if needle in f"{row['task_name']} {row['process_path'] or ''}".lower()
+        ]
+    if status and status != "all":
+        if status == "none":
+            rows = [row for row in rows if row["execution"] is None]
+        elif status == "fail":
+            rows = [
+                row
+                for row in rows
+                if (row["execution"] or {}).get("status") in ("fail", "cancelled")
+            ]
+        else:
+            rows = [row for row in rows if (row["execution"] or {}).get("status") == status]
+
+    if sort_field == "name":
+        rows.sort(key=lambda row: (row["task_name"], row["task_id"]), reverse=desc)
+    elif sort_field == "created_time":
+        rows.sort(
+            key=lambda row: (row["_created"] is not None, row["_created"] or datetime.min, row["task_id"]),
+            reverse=desc,
+        )
+    else:
+        # 从未执行的任务统一排在末尾
+        rows.sort(
+            key=lambda row: (row["_time"] is not None, row["_time"] or datetime.min, row["task_id"]),
+            reverse=desc,
+        )
+
+    total = len(rows)
+    start = (page - 1) * page_size
+    items = [
+        {key: value for key, value in row.items() if not key.startswith("_")}
+        for row in rows[start : start + page_size]
+    ]
+    return items, total, meta
 
 
 # 单个任务的执行统计：次数、累计视频（总数 / 成功）与失败次数

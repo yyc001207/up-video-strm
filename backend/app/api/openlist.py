@@ -159,13 +159,27 @@ async def refresh_server_dirs_all(
 # ---------- 任务 ----------
 # 字面量路由（delete/copy）先于 /tasks/{task_id} 注册
 
-@router.get("/tasks", summary="任务列表（含最近一次执行，可按服务器筛选）")
+@router.get("/tasks", summary="任务列表（含最近一次执行，服务端筛选/排序/分页）")
 async def list_tasks(
     keyword: Optional[str] = Query(default=None, max_length=128),
     server_id: Optional[int] = Query(default=None, description="按服务器筛选"),
+    status: Optional[str] = Query(default=None, description="按最近一次执行状态筛选"),
+    sort: Optional[str] = Query(default=None, description="排序字段：created_time / name / last_run / id"),
+    order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
+    page: Optional[int] = Query(default=None, ge=1, description="为空时返回全部"),
+    pageSize: Optional[int] = Query(default=None, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
 ):
-    items, total = await service.list_tasks(db, keyword, server_id)
+    items, total = await service.list_tasks(
+        db,
+        keyword,
+        server_id,
+        status=status,
+        sort=sort,
+        order=order,
+        page=page,
+        page_size=pageSize,
+    )
     return success_response(data={"list": items}, total=total)
 
 
@@ -293,22 +307,42 @@ async def get_execution_detail(
 
 # ---------- 任务历史 ----------
 
-@router.get("/history", summary="任务历史（每个任务最近一次执行，可按服务器筛选）")
+@router.get("/history", summary="任务历史（每个任务最近一次执行；服务端筛选/排序/分页）")
 async def history_summary(
     server_id: Optional[int] = Query(default=None, description="按服务器筛选"),
+    keyword: Optional[str] = Query(default=None, max_length=128),
+    status: Optional[str] = Query(default=None, description="按最近一次执行状态筛选"),
+    sort: Optional[str] = Query(default=None, description="排序字段：last_run / name / created_time"),
+    order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=20, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
 ):
-    return success_response(data={"list": await service.history_summary(db, server_id)})
+    items, total, meta = await service.history_summary(
+        db,
+        server_id=server_id,
+        keyword=keyword,
+        status=status,
+        sort=sort,
+        order=order,
+        page=page,
+        page_size=pageSize,
+    )
+    return success_response(data={"list": items, "meta": meta}, total=total)
 
 
 @router.get("/history/task/{task_id}", summary="指定任务的全部执行记录")
 async def history_by_task(
     task_id: int,
+    status: Optional[str] = Query(default=None, description="按执行状态筛选"),
+    order: Optional[str] = Query(default=None, description="按执行时间排序：asc / desc，默认 desc"),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=20, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
 ):
-    items, total = await service.list_executions(db, task_id=task_id, page=page, page_size=pageSize)
+    items, total = await service.list_executions(
+        db, task_id=task_id, status=status, page=page, page_size=pageSize, order=order
+    )
     return success_response(data={"list": items}, total=total)
 
 

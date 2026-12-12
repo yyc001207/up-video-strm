@@ -31,6 +31,7 @@ from app.core.models.openlist.task import OpenListTask
 from app.core.models.uploader import UploadTask
 from app.core.models.uploader.execution import UploadExecution
 from app.core.settings import settings
+from app.utils.helpers import normalize_sort
 
 _OPENLIST_MODES = {"incremental", "full", "strm_only"}
 _MAX_SAMPLE_FILES = 20
@@ -142,6 +143,7 @@ def task_to_dict(
     task: AutomationTask,
     upload_task_name: Optional[str] = None,
     openlist_task_name: Optional[str] = None,
+    last_run_time: Optional[datetime] = None,
 ) -> dict[str, Any]:
     return {
         "id": task.id,
@@ -160,6 +162,7 @@ def task_to_dict(
         "last_round_no": task.last_round_no,
         "consecutive_failures": task.consecutive_failures,
         "scan_time": task.scan_time.isoformat(sep=" ") if task.scan_time else None,
+        "last_run_time": last_run_time.isoformat(sep=" ") if last_run_time else None,
         "is_running": registry.is_running(task.id),
         "created_time": task.created_time.isoformat(sep=" ") if task.created_time else None,
         "updated_time": task.updated_time.isoformat(sep=" ") if task.updated_time else None,
@@ -184,10 +187,33 @@ async def _name_maps(
     return upload_names, openlist_names
 
 
+def _run_time_expr():
+    """运行时间表达式：已开始取开始时间，未开始取创建时间。"""
+    return func.coalesce(AutomationRun.started_time, AutomationRun.created_time)
+
+
+async def _last_run_times(db: AsyncSession, tasks: list[AutomationTask]) -> dict[int, datetime]:
+    """批量取任务最近一次运行时间（用于列表「最近执行」列与排序）。"""
+    if not tasks:
+        return {}
+    rows = await db.execute(
+        select(AutomationRun.task_id, func.max(_run_time_expr()))
+        .where(AutomationRun.task_id.in_([task.id for task in tasks]))
+        .group_by(AutomationRun.task_id)
+    )
+    return {int(task_id): run_time for task_id, run_time in rows if run_time is not None}
+
+
 async def _to_dicts(db: AsyncSession, tasks: list[AutomationTask]) -> list[dict[str, Any]]:
     upload_names, openlist_names = await _name_maps(db, tasks)
+    last_runs = await _last_run_times(db, tasks)
     return [
-        task_to_dict(task, upload_names.get(task.upload_task_id), openlist_names.get(task.openlist_task_id))
+        task_to_dict(
+            task,
+            upload_names.get(task.upload_task_id),
+            openlist_names.get(task.openlist_task_id),
+            last_runs.get(task.id),
+        )
         for task in tasks
     ]
 
@@ -198,15 +224,59 @@ async def _to_dicts(db: AsyncSession, tasks: list[AutomationTask]) -> list[dict[
 
 
 async def list_tasks(
-    db: AsyncSession, keyword: Optional[str] = None, page: int = 1, page_size: int = 20
+    db: AsyncSession,
+    keyword: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 20,
+    status: Optional[str] = None,
+    sort: Optional[str] = None,
+    order: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], int]:
+    """自动化任务列表：关键字 / 运行状态筛选、排序与分页全部在服务端完成。"""
+    sort_field, desc = normalize_sort(
+        sort, order, ("created_time", "name", "scan_time", "last_run"), "created_time"
+    )
     stmt = select(AutomationTask).where(AutomationTask.is_deleted.is_(False))
     if keyword:
         like = f"%{keyword.strip()}%"
         stmt = stmt.where(AutomationTask.name.like(like))
+    if status in ("running", "idle"):
+        # 运行态只存在于进程内的运行实例表，转成 id 白名单 / 黑名单交给 SQL
+        running_ids = [task_id for task_id in registry.RUNNING if registry.is_running(task_id)]
+        if status == "running":
+            if not running_ids:
+                return [], 0
+            stmt = stmt.where(AutomationTask.id.in_(running_ids))
+        elif running_ids:
+            stmt = stmt.where(AutomationTask.id.notin_(running_ids))
     total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+
+    last_run = (
+        select(func.max(_run_time_expr()))
+        .where(AutomationRun.task_id == AutomationTask.id)
+        .correlate(AutomationTask)
+        .scalar_subquery()
+    )
+    if sort_field == "name":
+        stmt = stmt.order_by(AutomationTask.name.desc() if desc else AutomationTask.name.asc())
+        stmt = stmt.order_by(AutomationTask.id.desc() if desc else AutomationTask.id.asc())
+    elif sort_field == "scan_time":
+        stmt = stmt.order_by(AutomationTask.scan_time.is_(None))
+        stmt = stmt.order_by(AutomationTask.scan_time.desc() if desc else AutomationTask.scan_time.asc())
+        stmt = stmt.order_by(AutomationTask.id.desc() if desc else AutomationTask.id.asc())
+    elif sort_field == "last_run":
+        # 从未运行过的任务统一排在末尾
+        stmt = stmt.order_by(last_run.is_(None))
+        stmt = stmt.order_by(last_run.desc() if desc else last_run.asc())
+        stmt = stmt.order_by(AutomationTask.id.desc() if desc else AutomationTask.id.asc())
+    else:
+        stmt = stmt.order_by(
+            AutomationTask.created_time.desc() if desc else AutomationTask.created_time.asc()
+        )
+        stmt = stmt.order_by(AutomationTask.id.desc() if desc else AutomationTask.id.asc())
+
     rows = (
-        await db.scalars(stmt.order_by(AutomationTask.id.desc()).offset((page - 1) * page_size).limit(page_size))
+        await db.scalars(stmt.offset((page - 1) * page_size).limit(page_size))
     ).all()
     return await _to_dicts(db, list(rows)), total
 
@@ -462,15 +532,20 @@ async def list_runs(
     end_time: Optional[date] = None,
     page: int = 1,
     page_size: int = 20,
+    order: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """运行历史列表；``start_time`` / ``end_time`` 为北京时间日期（含首尾两天）。"""
+    """运行历史列表；``start_time`` / ``end_time`` 为北京时间日期（含首尾两天）。
+
+    排序按运行时间（默认倒序），支持传入 ``order=asc`` 切换为正序。
+    """
+    desc = (order or "").strip().lower() != "asc"
     stmt = select(AutomationRun)
     if task_id is not None:
         stmt = stmt.where(AutomationRun.task_id == task_id)
     if status:
         stmt = stmt.where(AutomationRun.status == status)
     # 运行记录以 started_time 为准；尚未开始（running 前）的轮次按 created_time 兜底。
-    run_time = func.coalesce(AutomationRun.started_time, AutomationRun.created_time)
+    run_time = _run_time_expr()
     if start_time is not None:
         stmt = stmt.where(run_time >= datetime.combine(start_time, time.min))
     if end_time is not None:
@@ -478,7 +553,12 @@ async def list_runs(
     total = await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = (
         await db.scalars(
-            stmt.order_by(AutomationRun.id.desc()).offset((page - 1) * page_size).limit(page_size)
+            stmt.order_by(
+                run_time.desc() if desc else run_time.asc(),
+                AutomationRun.id.desc() if desc else AutomationRun.id.asc(),
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
         )
     ).all()
     return [run_to_dict(run) for run in rows], int(total)

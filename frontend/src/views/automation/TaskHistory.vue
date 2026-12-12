@@ -3,9 +3,10 @@
  * 自动追更 · 运行记录（/automation/history）。
  *
  * 两级结构对齐 STRM / 云盘上传运行记录：
- *   一级「任务记录概览」：按任务汇总最近扫描、轮次与运行状态，点「查看记录」进入二级；
- *   二级「执行记录」：该任务全部轮次（服务端分页），行内「日志」打开与 STRM 一致的
- *   执行记录抽屉（摘要 + 统计 + 键值 + 完整日志），可跳转运行详情。
+ *   一级「任务记录概览」：按任务汇总最近执行时间、轮次与运行状态（服务端筛选/排序/分页，
+ *   默认按最后执行时间倒序，表头图标切换升降序），点「查看记录」进入二级；
+ *   二级「执行记录」：该任务全部轮次（服务端分页与按运行时间升降序），行内「日志」打开与
+ *   STRM 一致的执行记录抽屉（摘要 + 统计 + 键值 + 完整日志），可跳转运行详情。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -20,7 +21,6 @@ import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
 import { usePolling } from '@/composables/usePolling'
 import { AUTOMATION_RUN_STATUS_LABELS, PHASE_LABELS_HISTORY } from '@/utils/status'
-import { beijingMillis } from '@/utils/date'
 import type {
   AutomationExecutionBrief,
   AutomationRun,
@@ -67,8 +67,6 @@ function briefText(brief: AutomationExecutionBrief | null): string {
 
 // ---------------------------------------------------------------- 一级：任务记录概览
 
-const tasks = ref<AutomationTask[]>([])
-const tasksReady = ref(false)
 const listRef = ref<QueryTableExpose | null>(null)
 const filteredTotal = ref(0)
 const hasFilter = ref(false)
@@ -79,6 +77,7 @@ const listColumns: QueryTableColumn[] = [
   { key: 'upload', title: '上传任务', minWidth: 150 },
   { key: 'strm', title: 'STRM 任务', minWidth: 150 },
   // { key: 'scan', title: '最近扫描', width: 190 },
+  { key: 'last', title: '最近执行', width: 180, sortable: true },
   { key: 'round', title: '轮次', width: 100, align: 'right' },
   { key: 'status', title: '状态', width: 120 },
   { key: 'actions', title: '操作', width: 120, align: 'right', fixed: 'right' }
@@ -99,48 +98,20 @@ const listFields: SearchField[] = [
   }
 ]
 
-const overview = computed(() => ({
-  total: tasks.value.length,
-  running: tasks.value.filter(task => task.is_running).length
-}))
-
-/** 自动追更任务数量有限：分页拉全量后在前端筛选与分页。 */
-async function loadTasks(): Promise<void> {
-  const collected: AutomationTask[] = []
-  let page = 1
-  for (;;) {
-    const res = await automationApi.listTasks({ page, page_size: 100 })
-    const rows = res.data ?? []
-    collected.push(...rows)
-    const total = res.total ?? collected.length
-    if (rows.length === 0 || collected.length >= total || page >= 20) break
-    page += 1
-  }
-  tasks.value = collected
-  tasksReady.value = true
-}
-
-/** 一级数据源：任务关键字与运行状态筛选后客户端分页。 */
+/** 一级数据源：关键字与运行状态交给服务端筛选，按最后执行时间升降序并服务端分页。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
-  if (!tasksReady.value) await loadTasks()
-
-  const keyword = String(params.search.keyword ?? '').trim().toLowerCase()
+  const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
-
-  const rows = tasks.value.filter(task => {
-    if (keyword) {
-      const haystack = `${task.name} ${task.upload_task_name ?? ''} ${task.openlist_task_name ?? ''}`.toLowerCase()
-      if (!haystack.includes(keyword)) return false
-    }
-    if (status === 'running') return task.is_running
-    if (status === 'idle') return !task.is_running
-    return true
+  const res = await automationApi.listTasks({
+    ...(keyword ? { keyword } : {}),
+    ...(status !== 'all' ? { status } : {}),
+    sort: 'last_run',
+    order: params.sort?.order ?? 'desc',
+    page: params.page,
+    page_size: params.pageSize
   })
-  rows.sort((a, b) => (beijingMillis(b.scan_time) ?? 0) - (beijingMillis(a.scan_time) ?? 0) || a.id - b.id)
-
-  filteredTotal.value = rows.length
-  const start = (params.page - 1) * params.pageSize
-  return { list: rows.slice(start, start + params.pageSize), total: rows.length }
+  filteredTotal.value = res.total ?? (res.data?.length ?? 0)
+  return { list: res.data ?? [], total: filteredTotal.value }
 }
 
 function syncFilterState(params: QueryTableParams): void {
@@ -152,7 +123,6 @@ function syncFilterState(params: QueryTableParams): void {
 async function handleRefresh(): Promise<void> {
   refreshing.value = true
   try {
-    await loadTasks()
     await listRef.value?.refresh()
   } finally {
     refreshing.value = false
@@ -170,7 +140,7 @@ const detailTotal = ref(0)
 const viewingDetail = computed(() => detailTaskId.value !== null)
 
 const detailColumns: QueryTableColumn[] = [
-  { key: 'round', title: '执行记录', width: 190 },
+  { key: 'round', title: '执行记录', width: 190, sortable: true },
   { key: 'status', title: '状态', width: 110 },
   { key: 'phase', title: '阶段', width: 150 },
   { key: 'new', title: '新增文件', width: 100, align: 'right' },
@@ -199,7 +169,7 @@ const detailFields: SearchField[] = [
   { name: 'range', label: '时间范围', type: 'dateRange' }
 ]
 
-/** 二级数据源：固定任务 id，状态与时间范围交给服务端，分页也由服务端完成。 */
+/** 二级数据源：固定任务 id，状态、时间范围与按运行时间排序交给服务端，分页也由服务端完成。 */
 async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<AutomationRun>> {
   if (detailTaskId.value === null) return { list: [], total: 0 }
   const status = String(params.search.status ?? 'all')
@@ -213,6 +183,7 @@ async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<A
     status: status === 'all' ? undefined : status,
     start_time: range?.[0],
     end_time: range?.[1],
+    order: params.sort?.order ?? 'desc',
     page: params.page,
     page_size: params.pageSize
   })
@@ -355,6 +326,7 @@ onMounted(() => {
       :columns="listColumns"
       :fields="listFields"
       :initial-search="{ status: 'all' }"
+      :default-sort="{ field: 'last', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
       :page-sizes="[10, 20, 50]"
@@ -369,12 +341,12 @@ onMounted(() => {
         <div class="qt-title">
           任务概览
           <span class="qt-count">{{ filteredTotal }}</span>
-          <span class="panel-sub qt-title-sub">按最近扫描排序</span>
+          <span class="panel-sub qt-title-sub">按最后执行时间排序，点表头切换升降序</span>
         </div>
         <div class="qt-tools">
-          <span class="chip chip--sm">任务 <b>{{ overview.total }}</b></span>
-          <span v-if="overview.running" class="chip chip--sm">
-            运行中 <b class="is-success">{{ overview.running }}</b>
+          <span class="chip chip--sm">任务 <b>{{ filteredTotal }}</b></span>
+          <span v-if="activeTaskIds.size" class="chip chip--sm">
+            运行中 <b class="is-success">{{ activeTaskIds.size }}</b>
           </span>
           <span class="toolbar-divider" />
           <button class="btn btn--sm" type="button" @click="openLogDir">
@@ -424,6 +396,13 @@ onMounted(() => {
         </div>
       </template>
 
+      <template #cell-last="{ row }">
+        <div class="cell-main">
+          <div class="l1">{{ row.last_run_time || '尚未执行' }}</div>
+          <div class="l2">第 {{ row.last_round_no }} 轮</div>
+        </div>
+      </template>
+
       <template #cell-round="{ row }">
         <span class="num-cell">{{ row.last_round_no }}</span>
       </template>
@@ -468,6 +447,7 @@ onMounted(() => {
       :columns="detailColumns"
       :fields="detailFields"
       :initial-search="{ status: 'all' }"
+      :default-sort="{ field: 'round', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
       :page-sizes="[10, 20, 50]"

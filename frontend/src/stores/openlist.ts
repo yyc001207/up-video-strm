@@ -38,8 +38,9 @@ export const useOpenlistStore = defineStore('openlist', () => {
     servers.value = res.data.servers ?? []
   }
 
-  async function fetchTasks(): Promise<void> {
-    const res = await openlistApi.listTasks()
+  /** 拉取任务列表（排序交给服务端，默认创建时间倒序）。 */
+  async function fetchTasks(params: { sort?: string; order?: 'asc' | 'desc' } = {}): Promise<void> {
+    const res = await openlistApi.listTasks(params)
     tasks.value = res.data.list
   }
 

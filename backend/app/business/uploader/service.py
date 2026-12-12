@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.beijing import beijing_now
@@ -34,6 +35,7 @@ from app.core.models.uploader import (
     UploadTask,
 )
 from app.core.settings import settings
+from app.utils.helpers import normalize_sort
 
 # ---------------------------------------------------------------------------
 # 重命名规则
@@ -252,16 +254,47 @@ async def _validate_rule(db: AsyncSession, rule_id: Optional[int]) -> None:
     await _get_rule(db, rule_id)
 
 
-async def list_upload_tasks(db: AsyncSession) -> list[dict]:
-    rows = (
-        await db.execute(
-            select(UploadTask, UploadRenameRule.name, OpenListServer.server_url)
-            .outerjoin(UploadRenameRule, UploadRenameRule.id == UploadTask.rename_rule_id)
-            .outerjoin(OpenListServer, OpenListServer.id == UploadTask.server_id)
-            .order_by(UploadTask.id)
+async def list_upload_tasks(
+    db: AsyncSession,
+    keyword: Optional[str] = None,
+    sort: Optional[str] = None,
+    order: Optional[str] = None,
+    page: Optional[int] = None,
+    page_size: Optional[int] = None,
+) -> tuple[list[dict], int]:
+    """上传任务列表：关键字筛选、排序与分页全部在服务端完成。
+
+    ``page`` 为空时返回全部（供开始执行页的勾选列表复用）。
+    """
+    sort_field, desc = normalize_sort(sort, order, ("created_time", "name", "id"), "created_time")
+    stmt = (
+        select(UploadTask, UploadRenameRule.name, OpenListServer.server_url)
+        .outerjoin(UploadRenameRule, UploadRenameRule.id == UploadTask.rename_rule_id)
+        .outerjoin(OpenListServer, OpenListServer.id == UploadTask.server_id)
+    )
+    if keyword:
+        like = f"%{keyword.strip()}%"
+        stmt = stmt.where(
+            or_(
+                UploadTask.name.like(like),
+                UploadTask.local_dir.like(like),
+                UploadTask.remote_dir.like(like),
+            )
         )
-    ).all()
-    return [_task_to_dict(task, rule_name, server_url) for task, rule_name, server_url in rows]
+    total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    if sort_field == "name":
+        stmt = stmt.order_by(UploadTask.name.desc() if desc else UploadTask.name.asc())
+        stmt = stmt.order_by(UploadTask.id.desc() if desc else UploadTask.id.asc())
+    elif sort_field == "id":
+        stmt = stmt.order_by(UploadTask.id.desc() if desc else UploadTask.id.asc())
+    else:
+        stmt = stmt.order_by(UploadTask.created_time.desc() if desc else UploadTask.created_time.asc())
+        stmt = stmt.order_by(UploadTask.id.desc() if desc else UploadTask.id.asc())
+    if page is not None:
+        size = page_size or 20
+        stmt = stmt.offset((page - 1) * size).limit(size)
+    rows = (await db.execute(stmt)).all()
+    return [_task_to_dict(task, rule_name, server_url) for task, rule_name, server_url in rows], total
 
 
 async def get_upload_task(db: AsyncSession, task_id: int) -> dict:
@@ -550,21 +583,22 @@ async def list_executions(
     status: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
+    order: Optional[str] = None,
 ) -> tuple[list[dict], int]:
+    """执行记录列表：按执行时间排序（默认倒序），支持状态筛选与服务端分页。"""
+    desc = (order or "").strip().lower() != "asc"
     stmt = select(UploadExecution).where(UploadExecution.is_deleted == False)  # noqa: E712
     if task_id is not None:
         stmt = stmt.where(UploadExecution.task_id == task_id)
     if status:
         stmt = stmt.where(UploadExecution.status == status)
     total = await db.scalar(select(func.count(UploadExecution.id)).where(stmt.whereclause)) or 0
-    result = await db.execute(
-        stmt.order_by(
-            func.coalesce(UploadExecution.started_time, UploadExecution.created_time).desc(),
-            UploadExecution.id.desc(),
-        )
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+    exec_time = func.coalesce(UploadExecution.started_time, UploadExecution.created_time)
+    stmt = stmt.order_by(
+        exec_time.desc() if desc else exec_time.asc(),
+        UploadExecution.id.desc() if desc else UploadExecution.id.asc(),
     )
+    result = await db.execute(stmt.offset((page - 1) * page_size).limit(page_size))
     return [execution_to_dict(item) for item in result.scalars()], total
 
 
@@ -607,12 +641,24 @@ async def list_file_records(
 # ---------------------------------------------------------------------------
 
 
-async def history_summary(db: AsyncSession) -> list[dict]:
-    """按任务汇总历史：任务信息 + 最近一次执行 + 执行次数。"""
-    tasks_result = await db.execute(select(UploadTask).order_by(UploadTask.id.desc()))
-    tasks = list(tasks_result.scalars())
-    if not tasks:
-        return []
+async def history_summary(
+    db: AsyncSession,
+    keyword: Optional[str] = None,
+    status: Optional[str] = None,
+    start_time: Optional[date] = None,
+    end_time: Optional[date] = None,
+    sort: Optional[str] = None,
+    order: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[dict], int, dict]:
+    """按任务汇总历史（服务端筛选、排序与分页）。
+
+    ``start_time`` / ``end_time`` 为北京时间日期，按最近一次执行时间过滤（含首尾两天）。
+    返回值第三项为不受筛选影响的概览计数（任务数 / 有记录数 / 异常数）。
+    """
+    sort_field, desc = normalize_sort(sort, order, ("last_run", "name", "created_time"), "last_run")
+    tasks = list((await db.execute(select(UploadTask))).scalars())
 
     last_id_rows = await db.execute(
         select(func.max(UploadExecution.id))
@@ -620,11 +666,11 @@ async def history_summary(db: AsyncSession) -> list[dict]:
         .group_by(UploadExecution.task_id)
     )
     last_ids = [row[0] for row in last_id_rows if row[0] is not None]
-    latest: dict[int, dict] = {}
+    latest: dict[int, UploadExecution] = {}
     if last_ids:
         latest_result = await db.execute(select(UploadExecution).where(UploadExecution.id.in_(last_ids)))
         for execution in latest_result.scalars():
-            latest[execution.task_id] = execution_to_dict(execution)
+            latest[execution.task_id] = execution
 
     count_rows = await db.execute(
         select(UploadExecution.task_id, func.count(UploadExecution.id))
@@ -633,27 +679,92 @@ async def history_summary(db: AsyncSession) -> list[dict]:
     )
     counts = {task_id: total for task_id, total in count_rows}
 
-    return [
-        {
-            "task_id": task.id,
-            "task_name": task.name,
-            "local_dir": task.local_dir,
-            "remote_dir": task.remote_dir,
-            "season": task.season,
-            "start_episode": task.start_episode,
-            "total_executions": counts.get(task.id, 0),
-            "last_execution": latest.get(task.id),
-        }
-        for task in tasks
+    rows: list[dict] = []
+    for task in tasks:
+        execution = latest.get(task.id)
+        rows.append(
+            {
+                "task_id": task.id,
+                "task_name": task.name,
+                "local_dir": task.local_dir,
+                "remote_dir": task.remote_dir,
+                "season": task.season,
+                "start_episode": task.start_episode,
+                "total_executions": counts.get(task.id, 0),
+                "last_execution": execution_to_dict(execution) if execution else None,
+                "_time": (execution.finished_time or execution.started_time or execution.created_time)
+                if execution
+                else None,
+                "_created": task.created_time,
+            }
+        )
+
+    meta = {
+        "total": len(rows),
+        "with_record": sum(1 for row in rows if row["last_execution"] is not None),
+        "abnormal": sum(
+            1
+            for row in rows
+            if (row["last_execution"] or {}).get("status") in ("fail", "cancelled")
+        ),
+    }
+
+    if keyword:
+        needle = keyword.strip().lower()
+        rows = [
+            row
+            for row in rows
+            if needle
+            in f"{row['task_name']} {row['local_dir'] or ''} {row['remote_dir'] or ''}".lower()
+        ]
+    if status and status != "all":
+        if status == "none":
+            rows = [row for row in rows if row["last_execution"] is None]
+        else:
+            rows = [row for row in rows if (row["last_execution"] or {}).get("status") == status]
+    if start_time is not None:
+        lower = datetime.combine(start_time, time.min)
+        rows = [row for row in rows if row["_time"] is not None and row["_time"] >= lower]
+    if end_time is not None:
+        upper = datetime.combine(end_time + timedelta(days=1), time.min)
+        rows = [row for row in rows if row["_time"] is not None and row["_time"] < upper]
+
+    if sort_field == "name":
+        rows.sort(key=lambda row: (row["task_name"], row["task_id"]), reverse=desc)
+    elif sort_field == "created_time":
+        rows.sort(
+            key=lambda row: (row["_created"] is not None, row["_created"] or datetime.min, row["task_id"]),
+            reverse=desc,
+        )
+    else:
+        # 从未执行的任务统一排在末尾
+        rows.sort(
+            key=lambda row: (row["_time"] is not None, row["_time"] or datetime.min, row["task_id"]),
+            reverse=desc,
+        )
+
+    total = len(rows)
+    start = (page - 1) * page_size
+    items = [
+        {key: value for key, value in row.items() if not key.startswith("_")}
+        for row in rows[start : start + page_size]
     ]
+    return items, total, meta
 
 
 async def history_by_task(
-    db: AsyncSession, task_id: int, page: int = 1, page_size: int = 20
+    db: AsyncSession,
+    task_id: int,
+    page: int = 1,
+    page_size: int = 20,
+    status: Optional[str] = None,
+    order: Optional[str] = None,
 ) -> tuple[list[dict], int]:
-    """某任务的全部执行记录（分页，倒序）。"""
+    """某任务的全部执行记录（按执行时间排序，默认倒序）。"""
     await get_upload_task(db, task_id)
-    return await list_executions(db, task_id=task_id, page=page, page_size=page_size)
+    return await list_executions(
+        db, task_id=task_id, status=status, page=page, page_size=page_size, order=order
+    )
 
 
 async def retry_execution(db: AsyncSession, execution_id: int) -> dict:

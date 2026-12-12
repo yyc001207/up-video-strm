@@ -772,4 +772,9 @@ onMounted(() => {
 .log-drawer {
   height: 60vh;
 }
+
+// 抽屉底部：左侧打开日志文件夹，右侧关闭 / 查看运行详情
+.drawer-footer {
+  justify-content: space-between;
+}
 </style>

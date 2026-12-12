@@ -314,6 +314,7 @@ async function openLogs(row: UploadExecution): Promise<void> {
 /** 打开该执行的运行详情页（只查看，不重新启动）。 */
 async function goRealtime(row: UploadExecution): Promise<void> {
   logVisible.value = false
+  recordsVisible.value = false
   await router.push({
     name: 'UploadRealtime',
     query: {
@@ -735,6 +736,26 @@ async function handleRetry(row: UploadExecution): Promise<void> {
         />
       </div>
     </div>
+
+    <template #footer>
+      <div class="drawer-footer">
+        <button class="btn btn--sm" type="button" @click="openLogDir">
+          <el-icon :size="14"><FolderOpened /></el-icon>
+          打开日志文件夹
+        </button>
+        <div class="drawer-footer__right">
+          <button class="btn btn--sm" type="button" @click="recordsVisible = false">关闭</button>
+          <button
+            class="btn btn--sm btn--primary"
+            type="button"
+            :disabled="!recordsExecution"
+            @click="recordsExecution && goRealtime(recordsExecution)"
+          >
+            查看运行详情
+          </button>
+        </div>
+      </div>
+    </template>
   </el-drawer>
 
   <!-- 执行日志抽屉：只显示该次执行的日志 -->
@@ -837,5 +858,10 @@ async function handleRetry(row: UploadExecution): Promise<void> {
 
 .log-drawer {
   height: 60vh;
+}
+
+// 抽屉底部：左侧打开日志文件夹，右侧关闭 / 查看运行详情
+.drawer-footer {
+  justify-content: space-between;
 }
 </style>

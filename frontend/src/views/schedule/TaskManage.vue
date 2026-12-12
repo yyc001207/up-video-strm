@@ -8,7 +8,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, FolderAdd, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Edit, FolderAdd, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
 
 import { openlistApi } from '@/api/openlist'
 import { openFormDrawer } from '@/components/FormDrawer/FormDrawer.element'
@@ -49,7 +49,7 @@ const columns: QueryTableColumn[] = [
   { key: 'output', title: '输出目录', minWidth: 200, ellipsis: true },
   { key: 'throttle', title: '限流', width: 190 },
   { key: 'last', title: '最近执行', width: 210 },
-  { key: 'actions', title: '操作', width: 156, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 230, align: 'right', fixed: 'right' }
 ]
 
 /** 查询字段：任务名称 / 执行状态 / 排序（与原型查询区一致）。 */
@@ -549,10 +549,15 @@ onMounted(async () => {
             :disabled="runningTaskIds.has(row.id)"
             @click.stop="goExecution([row])"
           >
+            <el-icon :size="13"><VideoPlay /></el-icon>
             执行
           </button>
-          <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">编辑</button>
+          <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">
+            <el-icon :size="13"><Edit /></el-icon>
+            编辑
+          </button>
           <button class="btn btn--text is-danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
+            <el-icon :size="13"><Delete /></el-icon>
             删除
           </button>
         </div>
@@ -621,9 +626,12 @@ onMounted(async () => {
             <el-table-column label="任务名称" prop="name" min-width="110" show-overflow-tooltip />
             <el-table-column label="处理路径" prop="process_path" min-width="150" show-overflow-tooltip />
             <el-table-column label="输出目录" prop="output_dir" min-width="150" show-overflow-tooltip />
-            <el-table-column label="操作" width="70" fixed="right">
+            <el-table-column label="操作" width="100" fixed="right">
               <template #default="{ row }">
-                <button class="btn btn--text is-danger" type="button" @click="removeQuickPreview(row.path)">删除</button>
+                <button class="btn btn--text is-danger" type="button" @click="removeQuickPreview(row.path)">
+                  <el-icon :size="13"><Delete /></el-icon>
+                  删除
+                </button>
               </template>
             </el-table-column>
           </el-table>

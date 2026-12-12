@@ -9,7 +9,7 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Delete, FolderOpened, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Edit, FolderOpened, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
@@ -53,7 +53,7 @@ const columns: QueryTableColumn[] = [
   { key: 'season', title: '季数', width: 88, align: 'right' },
   { key: 'episode', title: '起始集号', width: 100, align: 'right' },
   { key: 'rule', title: '命名规则', minWidth: 140 },
-  { key: 'actions', title: '操作', width: 156, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 230, align: 'right', fixed: 'right' }
 ]
 
 /** 查询字段：任务名称 / 排序（与任务页保持一致）。 */
@@ -437,10 +437,15 @@ onMounted(async () => {
       <template #cell-actions="{ row }">
         <div class="row-actions">
           <button class="btn btn--text" type="button" title="执行（加入开始执行）" @click.stop="goExecution([row.id])">
+            <el-icon :size="13"><VideoPlay /></el-icon>
             执行
           </button>
-          <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">编辑</button>
+          <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">
+            <el-icon :size="13"><Edit /></el-icon>
+            编辑
+          </button>
           <button class="btn btn--text is-danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
+            <el-icon :size="13"><Delete /></el-icon>
             删除
           </button>
         </div>

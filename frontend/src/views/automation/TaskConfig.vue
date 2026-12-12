@@ -9,7 +9,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Delete, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Edit, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
 import { automationApi } from '@/api/automation'
@@ -51,7 +51,7 @@ const columns: QueryTableColumn[] = [
   { key: 'params', title: '运行参数', minWidth: 190 },
   { key: 'status', title: '状态', width: 120 },
   { key: 'scan', title: '最近扫描', width: 190 },
-  { key: 'actions', title: '操作', width: 156, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 230, align: 'right', fixed: 'right' }
 ]
 
 const searchFields: SearchField[] = [
@@ -350,10 +350,15 @@ onBeforeUnmount(() => {
             :disabled="row.is_running"
             @click.stop="goExecution([row.id])"
           >
+            <el-icon :size="13"><VideoPlay /></el-icon>
             执行
           </button>
-          <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">编辑</button>
+          <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">
+            <el-icon :size="13"><Edit /></el-icon>
+            编辑
+          </button>
           <button class="btn btn--text is-danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
+            <el-icon :size="13"><Delete /></el-icon>
             删除
           </button>
         </div>

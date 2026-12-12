@@ -9,7 +9,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, FolderOpened, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowLeft, FolderOpened, List, Refresh, RefreshRight, Tickets, VideoPlay, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { openlistApi } from '@/api/openlist'
@@ -148,7 +148,7 @@ const detailColumns: QueryTableColumn[] = [
   { key: 'subtitles', title: '字幕', width: 110, align: 'right' },
   { key: 'duration', title: '用时', width: 100 },
   { key: 'status', title: '状态', width: 120 },
-  { key: 'actions', title: '操作', width: 196, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 220, align: 'right', fixed: 'right' }
 ]
 
 const detailFields: SearchField[] = [
@@ -415,7 +415,10 @@ onMounted(async () => {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openDetail(row)">查看记录</button>
+          <button class="btn btn--text" type="button" @click.stop="openDetail(row)">
+            <el-icon :size="13"><List /></el-icon>
+            查看记录
+          </button>
         </div>
       </template>
 
@@ -538,8 +541,14 @@ onMounted(async () => {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openExecutionDetail(row)">明细</button>
-          <button class="btn btn--text" type="button" @click.stop="openExecution(row)">日志</button>
+          <button class="btn btn--text" type="button" @click.stop="openExecutionDetail(row)">
+            <el-icon :size="13"><View /></el-icon>
+            明细
+          </button>
+          <button class="btn btn--text" type="button" @click.stop="openExecution(row)">
+            <el-icon :size="13"><Tickets /></el-icon>
+            日志
+          </button>
           <button
             class="btn btn--text"
             type="button"
@@ -547,6 +556,7 @@ onMounted(async () => {
             :disabled="isExecutionRunning(row) || retryingId === row.id"
             @click.stop="handleRetry(row)"
           >
+            <el-icon :size="13"><RefreshRight /></el-icon>
             重跑
           </button>
         </div>

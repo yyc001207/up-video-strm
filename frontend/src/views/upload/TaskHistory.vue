@@ -9,7 +9,7 @@
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, FolderOpened, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowLeft, FolderOpened, List, Refresh, RefreshRight, Search, Tickets, VideoPlay, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
@@ -70,7 +70,7 @@ const listColumns: QueryTableColumn[] = [
   { key: 'files', title: '文件', width: 120, align: 'right' },
   { key: 'duration', title: '耗时', width: 110 },
   { key: 'count', title: '执行次数', width: 100, align: 'right' },
-  { key: 'actions', title: '操作', width: 108, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 124, align: 'right', fixed: 'right' }
 ]
 
 const listFields: SearchField[] = [
@@ -454,7 +454,10 @@ async function handleRetry(row: UploadExecution): Promise<void> {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openDetail(row)">查看记录</button>
+          <button class="btn btn--text" type="button" @click.stop="openDetail(row)">
+            <el-icon :size="13"><List /></el-icon>
+            查看记录
+          </button>
         </div>
       </template>
 
@@ -581,8 +584,14 @@ async function handleRetry(row: UploadExecution): Promise<void> {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openRecords(row)">明细</button>
-          <button class="btn btn--text" type="button" @click.stop="openLogs(row)">日志</button>
+          <button class="btn btn--text" type="button" @click.stop="openRecords(row)">
+            <el-icon :size="13"><View /></el-icon>
+            明细
+          </button>
+          <button class="btn btn--text" type="button" @click.stop="openLogs(row)">
+            <el-icon :size="13"><Tickets /></el-icon>
+            日志
+          </button>
           <button
             class="btn btn--text"
             type="button"
@@ -590,6 +599,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
             :disabled="isRetryDisabled(row)"
             @click.stop="handleRetry(row)"
           >
+            <el-icon :size="13"><RefreshRight /></el-icon>
             重跑
           </button>
         </div>

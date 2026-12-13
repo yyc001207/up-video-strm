@@ -99,16 +99,8 @@ npm run preview                   # 本地预览构建产物
 | [docs/rules/frontend.md](docs/rules/frontend.md) | 前端技术栈、目录结构、页面组件、接口与状态 |
 | [docs/rules/pitfalls.md](docs/rules/pitfalls.md) | 踩坑记录：已真实发生的环境/工具坑（现象、根因、正确做法、自检命令），防同类问题复发 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本演进记录：各版本的级别、变更要点与版本判定依据 |
-| [docs/pending-design-and-plans/v4.3.0-upload-module-plan.md](docs/pending-design-and-plans/v4.3.0-upload-module-plan.md) | 上传管理模块设计计划：信息架构、数据模型、执行流水线、123 云盘对接与测试约束 |
-| [docs/pending-design-and-plans/v4.13.0-automation-module-plan.md](docs/pending-design-and-plans/v4.13.0-automation-module-plan.md) | 自动化任务模块设计计划：四模块平级、B→OpenList 校验→A 链路、等待机制与触发来源 |
-| [docs/prototype/linear-ui-refactor.html](docs/prototype/linear-ui-refactor.html) | 当前界面原型的唯一依据（鸿蒙 PC 方向）：设计令牌、壳层、8 个页面的结构 / 间距 / 颜色 / 组件状态；v5.2.0 前端按此实现 |
-| [docs/pending-design-and-plans/v4.19.1-ui-next-fix-plan.md](docs/pending-design-and-plans/v4.19.1-ui-next-fix-plan.md) | 新版 UI 落地问题修复方案（v4.19.0 复盘）：深色对比度、导航交互、页面标题、参数卡裁切、浅色卡片去白化等 9 项与全站样式复查 |
-| [docs/pending-design-and-plans/v4.9.0-ui-review-round2.md](docs/pending-design-and-plans/v4.9.0-ui-review-round2.md) | 第二轮 UI 评审与修复方案（v4.9.0–4.9.1 已实施）：全局错误治理、运行状态聚合、列表筛选与布局一致性（历史记录） |
-| [docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md](docs/pending-design-and-plans/v4.19.5-frontend-reuse-plan.md) | 前端复用重构方案（方案，待批准）：只抽纯函数与 headless composable，禁止中间商组件；含重复点实测、判据、验收与「明确不做」清单 |
-| [docs/pending-design-and-plans/v4.19.6-pending-items.md](docs/pending-design-and-plans/v4.19.6-pending-items.md) | 待定事项：已形成结论但未批准实施的改动计划与待确认取舍（当前：日志组件与日志管线抽取） |
-| [docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md](docs/pending-design-and-plans/v5.0.0-openlist-upload-plan.md) | 上传目标迁移方案（5.0.0，已实施）：123 云盘直传 → OpenList `fs/put`、目录结构保留上传、自动追更改「预热目录 + 触发 A」 |
-| [docs/pending-design-and-plans/v5.0.0-progress-2026-12-11.md](docs/pending-design-and-plans/v5.0.0-progress-2026-12-11.md) | v5.0.0 实施进度记录：已完成 commit、暂停点、待改文件与风险清单 |
-| [docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md](docs/pending-design-and-plans/v2.1.0-ui-redesign-plan.md) | 早期界面重构方案（v2.1.0 已实施）：布局、导航、日志与响应式基线（历史记录） |
+| [docs/pending-design-and-plans/](docs/pending-design-and-plans/) | 设计与计划类文档目录（各版本的设计方案、实施计划、进度与评审记录，按需查阅） |
+| [docs/prototype/](docs/prototype/) | 界面设计原型目录（HTML） |
 | [AGENTS.md](AGENTS.md) | 开发规范与交付前检查清单 |
 | [LICENSE](LICENSE) | MIT 许可证 |
 

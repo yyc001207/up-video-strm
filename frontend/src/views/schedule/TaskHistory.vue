@@ -81,7 +81,7 @@ const listFields: SearchField[] = [
       { label: '执行中', value: 'running' },
       { label: '成功', value: 'success' },
       { label: '异常', value: 'fail' },
-      { label: '未运行', value: 'none' }
+      { label: '未执行', value: 'none' }
     ]
   },
   { name: 'range', label: '执行时间', type: 'dateRange' }
@@ -406,7 +406,7 @@ onMounted(async () => {
       <template #cell-last="{ row }">
         <div class="cell-status">
           <StatusPill v-if="row.execution" :status="row.execution.status" :breathe="false" />
-          <span v-else class="pill pill--idle"><i />未运行</span>
+          <span v-else class="pill pill--idle"><i />未执行</span>
           <span class="sub-meta">
             {{
               row.execution

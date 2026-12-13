@@ -424,7 +424,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
       <template #cell-last="{ row }">
         <div class="cell-status">
           <StatusPill v-if="row.last_execution" :status="row.last_execution.status" :breathe="false" />
-          <span v-else class="pill pill--idle"><i />未运行</span>
+          <span v-else class="pill pill--idle"><i />未执行</span>
           <span class="sub-meta">
             {{
               row.last_execution

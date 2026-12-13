@@ -84,7 +84,7 @@ const searchFields: SearchField[] = [
       { label: '执行中', value: 'running' },
       { label: '成功', value: 'success' },
       { label: '异常', value: 'fail' },
-      { label: '未运行', value: 'none' }
+      { label: '未执行', value: 'none' }
     ]
   }
 ]
@@ -564,7 +564,7 @@ onMounted(async () => {
             :status="lastExecOf(row)!.status"
             :breathe="false"
           />
-          <span v-else class="pill pill--idle"><i />未运行</span>
+          <span v-else class="pill pill--idle"><i />未执行</span>
           <span class="sub-meta" :title="lastMeta(row)">{{ lastMeta(row) }}</span>
         </div>
       </template>

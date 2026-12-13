@@ -85,7 +85,6 @@ export const AUTOMATION_RESULT_FILTER_OPTIONS = [
 
 /** 自动追更轮次的执行结果筛选选项：比其他模块多「部分成功」，同样不含「全部」。 */
 export const AUTOMATION_RUN_FILTER_OPTIONS = [
-  { label: '运行中', value: 'running' },
   { label: '成功', value: 'success' },
   { label: '部分成功', value: 'partial' },
   { label: '失败', value: 'fail' },

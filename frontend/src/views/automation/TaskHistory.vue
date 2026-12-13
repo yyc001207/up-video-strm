@@ -536,7 +536,11 @@ onMounted(() => {
       </template>
 
       <template #cell-status="{ row }">
-        <span class="pill" :class="statusTone(row.status)"><i />{{ statusText(row.status) }}</span>
+        <!-- 执行结果只表达已结束的结局；本轮还在跑时看「阶段」列 -->
+        <span v-if="row.status !== 'running'" class="pill" :class="statusTone(row.status)">
+          <i />{{ statusText(row.status) }}
+        </span>
+        <span v-else class="sub-meta">—</span>
       </template>
 
       <template #cell-phase="{ row }">

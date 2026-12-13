@@ -15,7 +15,6 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { automationApi, automationRunApi } from '@/api/automation'
 import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
-import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import {
   AUTOMATION_RESULT_FILTER_OPTIONS,
@@ -52,6 +51,32 @@ const selectedIds = ref<number[]>([])
 const hasQuery = ref(false)
 const runningCount = ref(0)
 const keywordSnapshot = ref('')
+
+const RESULT_TEXT: Record<string, string> = {
+  running: '运行中',
+  success: '成功',
+  partial: '部分成功',
+  fail: '失败',
+  cancelled: '已取消'
+}
+
+const RESULT_TONE: Record<string, string> = {
+  running: 'pill--running',
+  success: 'pill--success',
+  partial: 'pill--warn',
+  fail: 'pill--fail',
+  cancelled: 'pill--cancelled'
+}
+
+/** 执行结果文案（自动追更轮次含「部分成功」）。 */
+function resultText(status: string): string {
+  return RESULT_TEXT[status] ?? status
+}
+
+/** 执行结果胶囊色调。 */
+function resultTone(status: string): string {
+  return RESULT_TONE[status] ?? 'pill--idle'
+}
 
 const columns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 240, sortable: true },
@@ -430,7 +455,9 @@ onBeforeUnmount(() => {
       </template>
 
       <template #cell-result="{ row }">
-        <StatusPill v-if="row.last_result" :status="row.last_result" :breathe="false" />
+        <span v-if="row.last_result" class="pill" :class="resultTone(row.last_result)">
+          <i />{{ resultText(row.last_result) }}
+        </span>
         <span v-else class="sub-meta">—</span>
       </template>
 

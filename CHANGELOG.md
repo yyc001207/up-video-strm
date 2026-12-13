@@ -30,6 +30,16 @@
 
 - 暂无。
 
+## [5.11.1] - 2026-12-13（非正式版本）
+
+**级别：PATCH（修复自动追更「执行结果」胶囊空白：`partial` 不被 StatusPill 支持）** · 代码见 `待补`
+
+- **现象**：自动追更任务概览/任务列表的「执行结果」列只显示「4 分钟前」，没有结果胶囊。
+- **根因**：自动追更轮次的结果多了 `partial`（部分成功），而 `StatusPill` 只认 `running / success / fail / cancelled / queued / never / pending`。传入 `partial` 时组件算出未定义的色调与文案，渲染出一个**空白胶囊**，视觉上就只剩下面的相对时间。
+- **修复**：两处改用自动追更自己的文案/色调映射——运行记录一级用 `statusText/statusTone`，任务列表用新增的 `resultText/resultTone`（覆盖 `partial`），不再走 `StatusPill`；顺带移除任务页已无用的 import。
+- **文档**：`docs/rules/frontend.md` 状态约定补一句「`partial` 必须走 `statusText/statusTone` 或 `resultText/resultTone`，否则胶囊空白」。
+- **测试**：前端 `npm run type-check`、`npm run test`（78 项）、`npm run build` 全部通过。
+
 ## [5.11.0] - 2026-12-13（非正式版本）
 
 **级别：MINOR（任务状态体系改为三维：任务状态 / 执行结果 / 运行状态）** · 代码见 `2d44965`

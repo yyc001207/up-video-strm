@@ -418,7 +418,9 @@ onMounted(() => {
 
       <template #cell-last="{ row }">
         <div class="cell-status">
-          <StatusPill v-if="row.last_result" :status="row.last_result" :breathe="false" />
+          <span v-if="row.last_result" class="pill" :class="statusTone(row.last_result)">
+            <i />{{ statusText(row.last_result) }}
+          </span>
           <span v-else class="sub-meta">—</span>
           <span v-if="row.last_run_time" class="sub-meta" :title="row.last_run_time">
             {{ formatRelativeTime(row.last_run_time) }}

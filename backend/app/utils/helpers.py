@@ -26,6 +26,21 @@ def normalize_sort(
     return field, (order or "").strip().lower() != "asc"
 
 
+def task_status_filter(column, task_status: Optional[str]):
+    """任务状态筛选条件：enabled 启用 / disabled 停用 / all 或空值不筛选。
+
+    @param column 任务表的 ``is_active`` 列
+    @param task_status 前端传入的任务状态（缺省按「启用」处理，与页面默认查询一致）
+    @return SQLAlchemy 筛选条件（``all`` 时返回 None）
+    """
+    value = (task_status or "enabled").strip().lower()
+    if value in ("all", ""):
+        return None
+    if value == "disabled":
+        return column == False  # noqa: E712 - SQLAlchemy 需要显式比较
+    return column == True  # noqa: E712
+
+
 def sanitize_filename(name: str) -> str:
     """清洗文件名/路径段：移除文件系统非法字符与首尾空白/点。
 

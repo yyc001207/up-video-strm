@@ -11,12 +11,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, FolderOpened, Refresh } from '@element-plus/icons-vue'
+import { Delete, FolderOpened, Refresh, VideoPause } from '@element-plus/icons-vue'
 
 import { uploaderApi } from '@/api/uploader'
 import LogViewer from '@/components/LogViewer.vue'
 import SearchInput from '@/components/SearchInput.vue'
 import StatusPill from '@/components/StatusPill.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
 import { usePolling } from '@/composables/usePolling'
 import { beijingMillis, parseBeijing } from '@/utils/date'
@@ -55,6 +56,7 @@ const CLOCK_INTERVAL_MS = 1000
 const route = useRoute()
 const router = useRouter()
 const runningStore = useRunningStore()
+const { confirmDanger } = useConfirmAction()
 const { open: openLogDir } = useLogDir('upload')
 
 const socket = ref<WebSocket | null>(null)
@@ -136,6 +138,10 @@ const filteredLines = computed<LogLine[]>(() => {
 const canReconnect = computed(
   () => connectionState.value === 'disconnected' && currentStatus.value === 'running'
 )
+
+/** 停止执行入口：当前查看的执行仍在运行中（未收到终态）时可用。 */
+const canStop = computed(() => hasTargets.value && finalStatus.value === null)
+const stopping = ref(false)
 
 const emptyText = computed(() => {
   if (!hasTargets.value) return '当前没有执行中的上传，请到开始执行发起执行'
@@ -322,6 +328,32 @@ function handleClear(): void {
   nextSeq.value = 1
 }
 
+/** 停止执行：终止当前上传流程，并把这次运行的执行状态更新为已取消。 */
+async function handleStop(): Promise<void> {
+  const target = selectedTarget.value
+  if (!target || stopping.value) return
+  const ok = await confirmDanger({
+    title: '停止执行',
+    message: `停止「${target.taskName}」的当前上传？已上传的文件会保留，执行状态将更新为已取消。`,
+    confirmText: '停止执行',
+    cancelText: '继续执行'
+  })
+  if (!ok) return
+  stopping.value = true
+  try {
+    await uploaderApi.cancelExecution(target.executionId)
+    finalStatus.value = 'cancelled'
+    finishedAt.value = Date.now()
+    disconnectSocket()
+    void runningStore.fetchCounts()
+    ElMessage.success('已停止执行，执行状态更新为已取消')
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    stopping.value = false
+  }
+}
+
 async function handleOpenLogDir(): Promise<void> {
   if (opening.value) return
   opening.value = true
@@ -404,6 +436,17 @@ onBeforeUnmount(() => {
         <button v-if="canReconnect" class="btn btn--sm btn--ghost" type="button" @click="handleReconnect">
           <el-icon :size="14"><Refresh /></el-icon>
           重连
+        </button>
+        <button
+          v-if="canStop"
+          class="btn btn--sm btn--danger"
+          type="button"
+          :disabled="stopping"
+          title="停止执行（执行状态将更新为已取消）"
+          @click="handleStop"
+        >
+          <el-icon :size="14"><VideoPause /></el-icon>
+          {{ stopping ? '停止中…' : '停止执行' }}
         </button>
         <button class="btn btn--sm btn--ghost" type="button" @click="handleClear">
           <el-icon :size="14"><Delete /></el-icon>

@@ -32,6 +32,9 @@ router = APIRouter()
 async def list_tasks(
     keyword: Optional[str] = None,
     status: Optional[str] = Query(default=None, description="运行状态：running / idle"),
+    task_status: Optional[str] = Query(
+        default="enabled", description="任务状态：enabled 启用（默认）/ disabled 停用 / all 全部"
+    ),
     sort: Optional[str] = Query(default=None, description="排序字段：created_time / name / scan_time / last_run"),
     order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
     page: int = Query(default=1, ge=1),
@@ -39,7 +42,14 @@ async def list_tasks(
     db: AsyncSession = Depends(get_db),
 ):
     items, total = await service.list_tasks(
-        db, keyword=keyword, page=page, page_size=page_size, status=status, sort=sort, order=order
+        db,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+        status=status,
+        task_status=task_status,
+        sort=sort,
+        order=order,
     )
     return success_response(data=items, total=total)
 
@@ -81,6 +91,8 @@ async def bind_options(
 
 
 async def _ensure_startable(db: AsyncSession, task: AutomationTask, params: dict) -> None:
+    if not task.is_active:
+        raise BadRequestException(f"任务「{task.name}」已停用，请先启用后再启动")
     if engine.is_running(task.id):
         raise BadRequestException("任务正在运行")
     # 绑定关系再做一次轻校验：上传任务待重配 / 目录不在 STRM 扫描路径下都不能启动

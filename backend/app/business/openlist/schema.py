@@ -104,6 +104,7 @@ class OpenListTaskCreate(BaseModel):
     process_path: str = Field(..., min_length=1, max_length=512)
     pause_count: Optional[int] = Field(default=None, ge=1, le=100000)
     pause_time: Optional[str] = Field(default=None, max_length=512)
+    is_active: bool = True
 
 
 class OpenListTaskUpdate(BaseModel):
@@ -115,6 +116,7 @@ class OpenListTaskUpdate(BaseModel):
     process_path: Optional[str] = Field(default=None, min_length=1, max_length=512)
     pause_count: Optional[int] = Field(default=None, ge=1, le=100000)
     pause_time: Optional[str] = Field(default=None, max_length=512)
+    is_active: Optional[bool] = None
 
 
 class OpenListTaskResponse(BaseModel):
@@ -128,6 +130,7 @@ class OpenListTaskResponse(BaseModel):
     process_path: str
     pause_count: Optional[int] = None
     pause_time: Optional[str] = None
+    is_active: bool = True
     created_time: Optional[datetime] = None
     updated_time: Optional[datetime] = None
 

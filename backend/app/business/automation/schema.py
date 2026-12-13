@@ -20,6 +20,7 @@ class AutomationTaskCreate(BaseModel):
     upload_concurrency: int = Field(default=2, ge=1, le=8)
     upload_retry_times: int = Field(default=3, ge=0, le=10)
     openlist_mode: str = Field(default="incremental")
+    is_active: bool = True
 
 
 class AutomationTaskUpdate(BaseModel):
@@ -31,6 +32,7 @@ class AutomationTaskUpdate(BaseModel):
     upload_concurrency: Optional[int] = Field(default=None, ge=1, le=8)
     upload_retry_times: Optional[int] = Field(default=None, ge=0, le=10)
     openlist_mode: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
 class AutomationBatchDeleteRequest(BaseModel):

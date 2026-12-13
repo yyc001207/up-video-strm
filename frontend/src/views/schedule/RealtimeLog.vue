@@ -13,12 +13,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, FolderOpened, Refresh } from '@element-plus/icons-vue'
+import { Delete, FolderOpened, Refresh, VideoPause } from '@element-plus/icons-vue'
 
 import { desktopApi } from '@/api/desktop'
 import LogViewer from '@/components/LogViewer.vue'
 import SearchInput from '@/components/SearchInput.vue'
 import StatusPill from '@/components/StatusPill.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
 import { connectWs, disconnectWs, type WsState } from '@/utils/ws'
 import { beijingMillis } from '@/utils/date'
 import { clockText } from '@/utils/format'
@@ -83,6 +84,7 @@ const route = useRoute()
 const store = useOpenlistStore()
 const runningStore = useRunningStore()
 const router = useRouter()
+const { confirmDanger } = useConfirmAction()
 
 const socket = ref<WebSocket | null>(null)
 const connectionState = ref<WsState>('disconnected')
@@ -233,6 +235,12 @@ const showStatus = computed(
 const canReconnect = computed(
   () => selectedExecutionId.value !== null && connectionState.value === 'disconnected' && finalStatus.value === null
 )
+
+/** 停止执行入口：当前查看的执行仍在运行中（未收到终态）时可用。 */
+const canStop = computed(
+  () => selectedExecutionId.value !== null && finalStatus.value === null
+)
+const stopping = ref(false)
 
 /** 视频进度百分比：无总数时按 0 处理并隐藏环形进度。 */
 const videoPercent = computed(() => {
@@ -544,6 +552,34 @@ function handleClear(): void {
   nextSeq.value = 1
 }
 
+/** 停止执行：终止当前执行流程，并把这次运行的执行状态更新为已取消。 */
+async function handleStop(): Promise<void> {
+  const executionId = selectedExecutionId.value
+  if (executionId === null || stopping.value) return
+  const ok = await confirmDanger({
+    title: '停止执行',
+    message: `停止「${selectedExecutionName.value || `执行 #${executionId}`}」的当前执行？已生成的文件会保留，执行状态将更新为已取消。`,
+    confirmText: '停止执行',
+    cancelText: '继续执行'
+  })
+  if (!ok) return
+  stopping.value = true
+  try {
+    await store.cancelExecution(executionId)
+    // 立即回显终态：引擎在下一个文件/目录边界收尾，状态最终仍为已取消
+    finalStatus.value = 'cancelled'
+    finishedAt.value = Date.now()
+    pendingLaunch.value = null
+    removeBatchItem(executionId)
+    void runningStore.fetchCounts()
+    ElMessage.success('已停止执行，执行状态更新为已取消')
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    stopping.value = false
+  }
+}
+
 async function handleOpenLogDir(): Promise<void> {
   if (opening.value) return
   opening.value = true
@@ -644,6 +680,17 @@ onBeforeUnmount(() => {
         <button v-if="canReconnect" class="btn btn--sm btn--ghost" type="button" @click="handleReconnect">
           <el-icon :size="14"><Refresh /></el-icon>
           重连
+        </button>
+        <button
+          v-if="canStop"
+          class="btn btn--sm btn--danger"
+          type="button"
+          :disabled="stopping"
+          title="停止执行（执行状态将更新为已取消）"
+          @click="handleStop"
+        >
+          <el-icon :size="14"><VideoPause /></el-icon>
+          {{ stopping ? '停止中…' : '停止执行' }}
         </button>
         <button class="btn btn--sm btn--ghost" type="button" @click="handleClear">
           <el-icon :size="14"><Delete /></el-icon>

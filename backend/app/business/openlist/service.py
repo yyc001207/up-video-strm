@@ -20,6 +20,7 @@ from app.business.openlist import dir_cache
 from app.business.openlist.execution_engine import run_generation, set_semaphore_size
 from app.business.openlist.openlist_api import OpenListAPI
 from app.business.openlist.schema import (
+    OpenListBatchTask,
     OpenListConfigUpdate,
     OpenListDirExecutionBatchCreate,
     OpenListExecutionBatchCreate,
@@ -42,7 +43,7 @@ from app.core.models import (
     OpenListTask,
 )
 from app.core.settings import settings
-from app.utils.helpers import normalize_sort
+from app.utils.helpers import normalize_sort, task_status_filter
 
 # 用户提供的默认 OpenList 服务器配置（可通过全局配置页修改）
 DEFAULT_VIDEO_FORMATS = "mp4,mkv,avi,wmv,flv,mov,webm,ts"
@@ -115,6 +116,7 @@ def task_to_dict(task: OpenListTask, last_execution: Optional[OpenListExecution]
         "process_path": task.process_path,
         "pause_count": task.pause_count,
         "pause_time": task.pause_time,
+        "is_active": bool(task.is_active),
         "created_time": task.created_time.isoformat(sep=" ") if task.created_time else None,
         "updated_time": task.updated_time.isoformat(sep=" ") if task.updated_time else None,
         "last_execution": execution_to_dict(last_execution) if last_execution else None,
@@ -714,17 +716,22 @@ async def list_tasks(
     keyword: Optional[str] = None,
     server_id: Optional[int] = None,
     status: Optional[str] = None,
+    task_status: Optional[str] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
     page: Optional[int] = None,
     page_size: Optional[int] = None,
 ) -> tuple[list[dict], int]:
-    """任务列表：关键字 / 最近执行状态筛选、排序与分页全部在服务端完成。
+    """任务列表：关键字 / 执行状态 / 任务状态筛选、排序与分页全部在服务端完成。
 
+    ``task_status`` 为任务状态（启用 / 停用），缺省只返回启用任务；
     ``page`` 为空时返回全部（供开始执行页的勾选列表复用）。
     """
     sort_field, desc = normalize_sort(sort, order, _TASK_SORT_FIELDS, "created_time")
     stmt = select(OpenListTask).where(OpenListTask.is_deleted == False)  # noqa: E712
+    active_clause = task_status_filter(OpenListTask.is_active, task_status)
+    if active_clause is not None:
+        stmt = stmt.where(active_clause)
     if keyword:
         like = f"%{keyword.strip()}%"
         stmt = stmt.where(
@@ -800,6 +807,11 @@ async def get_task(db: AsyncSession, task_id: int) -> OpenListTask:
     return task
 
 
+def _task_disabled_error(task: OpenListTask) -> BadRequestException:
+    """停用任务统一拒绝文案：停用任务不得被调度或手动触发执行。"""
+    return BadRequestException(f"任务「{task.name}」已停用，请先启用后再执行")
+
+
 async def create_task(db: AsyncSession, data: OpenListTaskCreate) -> dict:
     server = await get_active_server(db, data.server_id)
     task = OpenListTask(
@@ -809,6 +821,7 @@ async def create_task(db: AsyncSession, data: OpenListTaskCreate) -> dict:
         process_path=data.process_path,
         pause_count=data.pause_count,
         pause_time=data.pause_time,
+        is_active=data.is_active,
     )
     db.add(task)
     await db.commit()
@@ -828,6 +841,8 @@ async def update_task(db: AsyncSession, task_id: int, data: OpenListTaskUpdate) 
         task.pause_count = data.pause_count
     if data.pause_time is not None:
         task.pause_time = data.pause_time
+    if data.is_active is not None:
+        task.is_active = data.is_active
     if data.server_id is not None:
         await get_server(db, data.server_id)
         task.server_id = data.server_id
@@ -873,6 +888,7 @@ async def copy_task(db: AsyncSession, task_id: int) -> dict:
         process_path=task.process_path,
         pause_count=task.pause_count,
         pause_time=task.pause_time,
+        is_active=task.is_active,
     )
     db.add(copy)
     await db.commit()
@@ -886,6 +902,8 @@ async def copy_task(db: AsyncSession, task_id: int) -> dict:
 async def create_execution(db: AsyncSession, data: OpenListExecutionCreate) -> dict:
     """创建执行记录（仅落库，不启动后台）。返回 execution_id 供前端先连日志。"""
     task = await get_task(db, data.task_id)
+    if not task.is_active:
+        raise _task_disabled_error(task)
     server = await get_active_server(db, data.server_id)
     # 单服务器模式：历史任务可能绑定到已删除的服务器，执行时统一归一到当前服务器
     if task.server_id != server.id:
@@ -910,11 +928,18 @@ async def batch_create_executions(db: AsyncSession, data: OpenListExecutionBatch
     """批量创建执行记录（多个任务），仅落库不启动。
 
     前端先拿到全部 execution_id 后逐条连接日志、再逐条启动，保证日志不遗漏。
+    先逐条校验任务存在且为启用状态，全部通过后才落库：任一任务不存在或已停用
+    都不会遗留孤儿 running 记录（停用任务不得被调度）。
     """
     server = await get_active_server(db, data.server_id)
-    created: list[OpenListExecution] = []
+    tasks: list[tuple[OpenListTask, OpenListBatchTask]] = []
     for item in data.tasks:
         task = await get_task(db, item.task_id)
+        if not task.is_active:
+            raise _task_disabled_error(task)
+        tasks.append((task, item))
+    created: list[OpenListExecution] = []
+    for task, item in tasks:
         if task.server_id != server.id:
             task.server_id = server.id
         execution = OpenListExecution(
@@ -928,7 +953,7 @@ async def batch_create_executions(db: AsyncSession, data: OpenListExecutionBatch
         )
         db.add(execution)
         created.append(execution)
-    # 整体提交：任一任务不存在则全部回滚，避免遗留孤儿 running 记录
+    # 整体提交：校验阶段已排除非法任务，这里一次提交
     await db.commit()
     for execution in created:
         await db.refresh(execution)
@@ -1015,6 +1040,9 @@ async def start_execution(
             pause_time: Optional[str] = None
         else:
             task = await get_task(db, task_id)
+            # 任务可能在建执行与启动之间被停用：启动前复核，停用任务不得执行
+            if not task.is_active:
+                raise _task_disabled_error(task)
             if task.server_id != server.id:
                 task.server_id = server.id
             process_path = task.process_path
@@ -1050,6 +1078,11 @@ async def start_execution(
 
 
 async def cancel_execution(db: AsyncSession, execution_id: int) -> dict:
+    """停止正在运行的执行：置取消标记并立即把执行状态更新为已取消。
+
+    引擎在下一个文件/目录边界响应取消标记，最终仍会以 cancelled 收尾；
+    立即写库保证任务页与运行记录在点击「停止执行」后马上可见已取消。
+    """
     execution = await db.get(OpenListExecution, execution_id)
     if execution is None or execution.is_deleted:
         raise NotFoundException("执行记录不存在")
@@ -1057,6 +1090,11 @@ async def cancel_execution(db: AsyncSession, execution_id: int) -> dict:
         return {"cancelled": False, "status": execution.status}
     # 阶段⓿-2：取消键统一为 execution_id（任务执行与目录执行一致）
     TaskStatusManager.cancel(str(execution.id))
+    execution.status = "cancelled"
+    execution.error_code = "A_CANCELLED"
+    execution.error_message = "用户停止执行"
+    execution.finished_time = beijing_now()
+    await db.commit()
     return {"cancelled": True, "status": "cancelled"}
 
 
@@ -1098,6 +1136,7 @@ async def history_summary(
     server_id: Optional[int] = None,
     keyword: Optional[str] = None,
     status: Optional[str] = None,
+    task_status: Optional[str] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
     page: int = 1,
@@ -1105,11 +1144,14 @@ async def history_summary(
 ) -> tuple[list[dict], int, dict]:
     """任务概览：每个任务最近一次执行 + 目录执行最近一次（服务端筛选、排序与分页）。
 
-    返回值第三项为不受筛选影响的概览计数（任务数 / 有记录数 / 异常数），
-    供页面顶部的统计徽标使用。
+    ``task_status`` 为任务状态筛选（缺省只统计启用任务）；
+    返回值第三项为概览计数（任务数 / 有记录数 / 异常数），供页面顶部的统计徽标使用。
     """
     sort_field, desc = normalize_sort(sort, order, ("last_run", "name", "created_time"), "last_run")
     stmt = select(OpenListTask).where(OpenListTask.is_deleted == False)  # noqa: E712
+    active_clause = task_status_filter(OpenListTask.is_active, task_status)
+    if active_clause is not None:
+        stmt = stmt.where(active_clause)
     if server_id is not None:
         stmt = stmt.where(OpenListTask.server_id == server_id)
     tasks = list((await db.execute(stmt)).scalars())
@@ -1125,6 +1167,7 @@ async def history_summary(
                 "task_name": task.name,
                 "output_dir": task.output_dir,
                 "process_path": task.process_path,
+                "is_active": bool(task.is_active),
                 "execution": execution_to_dict(execution) if execution else None,
                 "stats": stats.get(task.id, _EMPTY_STATS),
                 "_time": (execution.started_time or execution.created_time) if execution else None,
@@ -1145,6 +1188,7 @@ async def history_summary(
                 "task_name": "目录执行",
                 "output_dir": last_dir_execution.output_dir or "",
                 "process_path": last_dir_execution.process_path or "",
+                "is_active": None,
                 "execution": execution_to_dict(last_dir_execution),
                 "stats": stats.get(0, _EMPTY_STATS),
                 "_time": last_dir_execution.started_time or last_dir_execution.created_time,

@@ -35,7 +35,7 @@ from app.core.models.uploader import (
     UploadTask,
 )
 from app.core.settings import settings
-from app.utils.helpers import normalize_sort
+from app.utils.helpers import normalize_sort, task_status_filter
 
 # ---------------------------------------------------------------------------
 # 重命名规则
@@ -211,6 +211,7 @@ def _task_to_dict(
         "start_episode": task.start_episode,
         "rename_rule_id": task.rename_rule_id,
         "rename_rule_name": rule_name,
+        "is_active": bool(task.is_active),
         "created_time": task.created_time,
         "updated_time": task.updated_time,
     }
@@ -257,13 +258,15 @@ async def _validate_rule(db: AsyncSession, rule_id: Optional[int]) -> None:
 async def list_upload_tasks(
     db: AsyncSession,
     keyword: Optional[str] = None,
+    task_status: Optional[str] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
     page: Optional[int] = None,
     page_size: Optional[int] = None,
 ) -> tuple[list[dict], int]:
-    """上传任务列表：关键字筛选、排序与分页全部在服务端完成。
+    """上传任务列表：关键字 / 任务状态筛选、排序与分页全部在服务端完成。
 
+    ``task_status`` 为任务状态（启用 / 停用），缺省只返回启用任务；
     ``page`` 为空时返回全部（供开始执行页的勾选列表复用）。
     """
     sort_field, desc = normalize_sort(sort, order, ("created_time", "name", "id"), "created_time")
@@ -272,6 +275,9 @@ async def list_upload_tasks(
         .outerjoin(UploadRenameRule, UploadRenameRule.id == UploadTask.rename_rule_id)
         .outerjoin(OpenListServer, OpenListServer.id == UploadTask.server_id)
     )
+    active_clause = task_status_filter(UploadTask.is_active, task_status)
+    if active_clause is not None:
+        stmt = stmt.where(active_clause)
     if keyword:
         like = f"%{keyword.strip()}%"
         stmt = stmt.where(
@@ -330,6 +336,7 @@ async def create_upload_task(db: AsyncSession, data: UploadTaskCreate) -> dict:
         season=data.season,
         start_episode=data.start_episode,
         rename_rule_id=data.rename_rule_id,
+        is_active=data.is_active,
     )
     db.add(task)
     await db.commit()
@@ -359,6 +366,8 @@ async def update_upload_task(db: AsyncSession, task_id: int, data: UploadTaskUpd
         task.season = data.season
     if data.start_episode is not None:
         task.start_episode = data.start_episode
+    if data.is_active is not None:
+        task.is_active = data.is_active
     await db.commit()
     await db.refresh(task)
     return await get_upload_task(db, task_id)
@@ -466,10 +475,17 @@ async def _resolve_task_rename(db: AsyncSession, task: UploadTask) -> tuple[str,
     return DEFAULT_TEMPLATE, None
 
 
+def _task_disabled_error(task: UploadTask) -> BadRequestException:
+    """停用任务统一拒绝文案：停用任务不得被调度或手动触发执行。"""
+    return BadRequestException(f"任务「{task.name}」已停用，请先启用后再执行")
+
+
 async def _create_execution_row(db: AsyncSession, data: UploadExecutionCreate) -> UploadExecution:
     task = await db.get(UploadTask, data.task_id)
     if task is None:
         raise BadRequestException("上传任务不存在")
+    if not task.is_active:
+        raise _task_disabled_error(task)
     template, episode_pattern = await _resolve_task_rename(db, task)
     execution = UploadExecution(
         task_id=task.id,
@@ -501,9 +517,19 @@ async def create_execution(db: AsyncSession, data: UploadExecutionCreate) -> dic
 
 
 async def batch_create_executions(db: AsyncSession, data: UploadExecutionBatchCreate) -> list[dict]:
-    """批量创建执行记录（多任务共享执行参数）。"""
+    """批量创建执行记录（多任务共享执行参数）。
+
+    先逐条校验任务存在且为启用状态，全部通过后才落库，避免停用 / 不存在的任务
+    在批量中途失败时留下已创建的执行记录。
+    """
     results: list[dict] = []
     task_ids = list(dict.fromkeys(data.task_ids))
+    for task_id in task_ids:
+        task = await db.get(UploadTask, task_id)
+        if task is None:
+            raise BadRequestException(f"上传任务不存在：{task_id}")
+        if not task.is_active:
+            raise _task_disabled_error(task)
     for task_id in task_ids:
         execution = await _create_execution_row(
             db,
@@ -542,6 +568,11 @@ async def start_execution(
         raise BadRequestException("执行记录不可启动，当前状态: " + execution.status)
     if execution.started_time is not None:
         raise BadRequestException("执行记录已启动")
+
+    # 建执行与启动之间任务可能被停用：启动前复核，停用任务不得执行
+    task = await db.get(UploadTask, task_id)
+    if task is not None and not task.is_active:
+        raise _task_disabled_error(task)
 
     if not execution_registry.try_register(execution_registry.UPLOAD, execution.id, task_id):
         raise BadRequestException("任务正在执行，请等待当前执行结束")
@@ -645,6 +676,7 @@ async def history_summary(
     db: AsyncSession,
     keyword: Optional[str] = None,
     status: Optional[str] = None,
+    task_status: Optional[str] = None,
     start_time: Optional[date] = None,
     end_time: Optional[date] = None,
     sort: Optional[str] = None,
@@ -654,11 +686,16 @@ async def history_summary(
 ) -> tuple[list[dict], int, dict]:
     """按任务汇总历史（服务端筛选、排序与分页）。
 
+    ``task_status`` 为任务状态筛选（缺省只看启用任务）；
     ``start_time`` / ``end_time`` 为北京时间日期，按最近一次执行时间过滤（含首尾两天）。
-    返回值第三项为不受筛选影响的概览计数（任务数 / 有记录数 / 异常数）。
+    返回值第三项为概览计数（任务数 / 有记录数 / 异常数）。
     """
     sort_field, desc = normalize_sort(sort, order, ("last_run", "name", "created_time"), "last_run")
-    tasks = list((await db.execute(select(UploadTask))).scalars())
+    task_stmt = select(UploadTask)
+    active_clause = task_status_filter(UploadTask.is_active, task_status)
+    if active_clause is not None:
+        task_stmt = task_stmt.where(active_clause)
+    tasks = list((await db.execute(task_stmt)).scalars())
 
     last_id_rows = await db.execute(
         select(func.max(UploadExecution.id))
@@ -690,6 +727,7 @@ async def history_summary(
                 "remote_dir": task.remote_dir,
                 "season": task.season,
                 "start_episode": task.start_episode,
+                "is_active": bool(task.is_active),
                 "total_executions": counts.get(task.id, 0),
                 "last_execution": execution_to_dict(execution) if execution else None,
                 "_time": (execution.finished_time or execution.started_time or execution.created_time)
@@ -773,6 +811,8 @@ async def retry_execution(db: AsyncSession, execution_id: int) -> dict:
     task = await db.get(UploadTask, execution.task_id)
     if task is None:
         raise NotFoundException("原任务已被删除，无法重跑")
+    if not task.is_active:
+        raise _task_disabled_error(task)
     if execution.server_id is None:
         # 旧版本执行（123 云盘时期）没有服务器快照，无法复现：请直接新建执行
         raise BadRequestException("该执行记录为旧版本数据（缺少服务器信息），请重新发起执行")

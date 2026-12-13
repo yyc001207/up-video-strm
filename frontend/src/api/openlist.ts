@@ -15,7 +15,8 @@ import type {
   OpenListTask,
   Res,
   ServerConnectionTestResult,
-  ServerDirItem
+  ServerDirItem,
+  TaskStatusFilter
 } from '@/types/openlist'
 
 export interface ExecutionStartParams {
@@ -106,6 +107,8 @@ export const openlistApi = {
   listTasks(params: {
     keyword?: string
     status?: string
+    /** 任务状态：enabled 启用（默认）/ disabled 停用 / all 全部。 */
+    task_status?: TaskStatusFilter
     sort?: string
     order?: 'asc' | 'desc'
     page?: number
@@ -164,6 +167,8 @@ export const openlistApi = {
   historySummary(params: {
     keyword?: string
     status?: string
+    /** 任务状态：enabled 启用（默认）/ disabled 停用 / all 全部。 */
+    task_status?: TaskStatusFilter
     sort?: string
     order?: 'asc' | 'desc'
     page: number

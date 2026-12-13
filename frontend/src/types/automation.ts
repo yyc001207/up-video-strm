@@ -24,6 +24,8 @@ export interface AutomationTask {
   /** 最近一次运行时间（无运行记录时为 null） */
   last_run_time: string | null
   is_running: boolean
+  /** 任务状态：true 启用 / false 停用（与运行状态互相独立）。 */
+  is_active: boolean
   created_time: string | null
   updated_time: string | null
 }
@@ -36,6 +38,8 @@ export interface AutomationTaskPayload {
   upload_concurrency: number
   upload_retry_times: number
   openlist_mode: AutomationOpenListMode
+  /** 任务状态：新建默认启用，编辑时可切换。 */
+  is_active?: boolean
 }
 
 export type AutomationTaskSaveResult = AutomationTask

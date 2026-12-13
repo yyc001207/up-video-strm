@@ -14,11 +14,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
-import { Clock, Delete, FolderOpened, Refresh } from '@element-plus/icons-vue'
+import { Clock, Delete, FolderOpened, Refresh, VideoPause } from '@element-plus/icons-vue'
 
 import { automationApi, automationRunApi } from '@/api/automation'
 import LogViewer from '@/components/LogViewer.vue'
 import SearchInput from '@/components/SearchInput.vue'
+import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
 import { usePolling } from '@/composables/usePolling'
 import { connectAutomationWs, disconnectWs, type WsState } from '@/utils/ws'
@@ -54,6 +55,7 @@ const TONE_CLASS: Record<StatusTone, string> = {
 const route = useRoute()
 const router = useRouter()
 const runningStore = useRunningStore()
+const { confirmDanger } = useConfirmAction()
 
 const tasks = ref<AutomationTask[]>([])
 const taskId = ref<number | null>(null)
@@ -214,7 +216,8 @@ async function refreshRuntime(): Promise<void> {
 
 async function loadTasks(silent = false): Promise<void> {
   try {
-    const res = await automationApi.listTasks({ page: 1, page_size: 100 })
+    // 运行详情只看历史与运行态：停用任务的运行记录同样需要能选中
+    const res = await automationApi.listTasks({ page: 1, page_size: 100, task_status: 'all' })
     tasks.value = res.data ?? []
     if (taskId.value !== null && !tasks.value.some(item => item.id === taskId.value)) {
       taskId.value = null
@@ -358,6 +361,34 @@ function handleClear(): void {
   resetLogs()
 }
 
+/** 停止执行入口：当前任务存在运行实例时可用（停止后本轮运行状态为已取消）。 */
+const canStop = computed(() => taskId.value !== null && runtime.value !== null)
+const stopping = ref(false)
+
+async function handleStop(): Promise<void> {
+  const id = taskId.value
+  if (id === null || stopping.value) return
+  const name = currentTask.value?.name || `任务 #${id}`
+  const ok = await confirmDanger({
+    title: '停止执行',
+    message: `停止「${name}」的当前运行？本轮运行状态将更新为已取消，已上传/已生成的内容保留。`,
+    confirmText: '停止执行',
+    cancelText: '继续运行'
+  })
+  if (!ok) return
+  stopping.value = true
+  try {
+    await automationRunApi.stop(id)
+    ElMessage.success('已请求停止，本轮运行状态将更新为已取消')
+    void runningStore.fetchCounts()
+    await refreshRuntime()
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    stopping.value = false
+  }
+}
+
 const { open: openLogDir } = useLogDir('automation')
 const openingLogDir = ref(false)
 
@@ -438,6 +469,17 @@ onBeforeUnmount(() => {
       <span class="pill chip--align" :class="TONE_CLASS[view.connectionTone]"><i />{{ view.connectionLabel }}</span>
 
       <div class="right">
+        <button
+          v-if="canStop"
+          class="btn btn--sm btn--danger"
+          type="button"
+          :disabled="stopping"
+          title="停止执行（本轮运行状态将更新为已取消）"
+          @click="handleStop"
+        >
+          <el-icon :size="14"><VideoPause /></el-icon>
+          {{ stopping ? '停止中…' : '停止执行' }}
+        </button>
         <button
           class="btn btn--sm btn--ghost"
           type="button"

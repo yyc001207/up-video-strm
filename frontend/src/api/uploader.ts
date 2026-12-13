@@ -1,7 +1,7 @@
 /** 上传管理接口封装：命名规则、上传任务（绑定 OpenList 服务器与目录）、执行与运行详情。 */
 
 import request from './index'
-import type { HistoryOverviewMeta, Res } from '@/types/openlist'
+import type { HistoryOverviewMeta, Res, TaskStatusFilter } from '@/types/openlist'
 import type {
   UploadConflictPolicy,
   UploadExecution,
@@ -32,6 +32,8 @@ export const uploaderApi = {
 
   listTasks: (params: {
     keyword?: string
+    /** 任务状态：enabled 启用（默认）/ disabled 停用 / all 全部。 */
+    task_status?: TaskStatusFilter
     sort?: string
     order?: 'asc' | 'desc'
     page?: number
@@ -90,6 +92,8 @@ export const uploaderApi = {
   historySummary: (params: {
     keyword?: string
     status?: string
+    /** 任务状态：enabled 启用（默认）/ disabled 停用 / all 全部。 */
+    task_status?: TaskStatusFilter
     start_time?: string
     end_time?: string
     sort?: string

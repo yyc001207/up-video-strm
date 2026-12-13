@@ -7,9 +7,9 @@
  * 行内「执行」与工具栏「批量执行」跳转开始执行页并带入已选任务；
  * 编辑仍使用抽屉（远端目录沿用 DirTreePanel 单选，本地目录可调用桌面端选择框）。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Delete, Edit, FolderOpened, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Edit, FolderOpened, Plus, Refresh, Search, SwitchButton, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
@@ -17,6 +17,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import DirTreePanel from '@/components/DirTreePanel.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
+import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { UploadRenameRule, UploadTask, UploadTaskCreate } from '@/types/uploader'
 import type {
@@ -44,15 +45,16 @@ const filteredTotal = ref(0)
 const selectedIds = ref<number[]>([])
 const hasQuery = ref(false)
 
-/** 表格列：任务（名称 + 本地目录）/ 远端目录 / 季数 / 起始集号 / 命名规则 / 创建时间 / 操作。 */
+/** 表格列：任务（名称 + 本地目录）/ 远端目录 / 季数 / 起始集号 / 命名规则 / 任务状态 / 创建时间 / 操作。 */
 const columns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 260, sortable: true },
   { key: 'remote', title: '远端目录', minWidth: 200, ellipsis: true },
   { key: 'season', title: '季数', width: 88, align: 'right' },
   { key: 'episode', title: '起始集号', width: 100, align: 'right' },
   { key: 'rule', title: '命名规则', minWidth: 140 },
+  { key: 'active', title: '任务状态', width: 100 },
   { key: 'created', title: '创建时间', width: 170, sortable: true },
-  { key: 'actions', title: '操作', width: 230, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 320, align: 'right', fixed: 'right' }
 ]
 
 /** 表头列 key → 后端排序字段；未配置的列不参与排序。 */
@@ -61,9 +63,20 @@ const SORT_FIELDS: Record<string, string> = {
   created: 'created_time'
 }
 
-/** 查询字段：任务名称（排序统一走表头图标）。 */
+/** 查询字段：任务名称 / 任务状态（排序统一走表头图标）。 */
 const searchFields: SearchField[] = [
-  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称或本地目录' }
+  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称或本地目录' },
+  {
+    name: 'task_status',
+    label: '任务状态',
+    type: 'select',
+    placeholder: '启用任务',
+    options: [
+      { label: '启用任务', value: 'enabled' },
+      { label: '停用任务', value: 'disabled' },
+      { label: '全部任务', value: 'all' }
+    ]
+  }
 ]
 
 /** 拉取命名规则（任务编辑抽屉的下拉选项）。 */
@@ -79,11 +92,13 @@ function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 
   return field && active ? { sort: field, order: active.order } : {}
 }
 
-/** QueryTable 的数据源：关键字与排序交给服务端，分页由服务端返回 total。 */
+/** QueryTable 的数据源：关键字、任务状态与排序交给服务端，分页由服务端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<UploadTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
+  const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await uploaderApi.listTasks({
     ...(keyword ? { keyword } : {}),
+    ...(taskStatus !== 'all' ? { task_status: taskStatus as 'enabled' | 'disabled' } : {}),
     ...sortParams(params),
     page: params.page,
     pageSize: params.pageSize
@@ -95,24 +110,86 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Up
 /** 查询/重置后更新「是否有生效条件」，用于空态文案与清除入口。 */
 function syncQueryState(params: QueryTableParams): void {
   hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
+    || String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
-/** 手动刷新：先拉全量数据，再让表格以当前条件重查。 */
-/** 手动刷新：命名规则与服务器信息一并更新，表格以当前条件重查。 */
+/** 手动刷新：命名规则、服务器信息与运行态一并更新，表格以当前条件重查。 */
 async function handleRefresh(): Promise<void> {
   refreshing.value = true
   try {
-    await Promise.all([loadRules(), store.fetchConfig()])
+    await Promise.all([loadRules(), store.fetchConfig(), loadRunning()])
     await tableRef.value?.refresh()
   } finally {
     refreshing.value = false
   }
 }
 
-/** 增删改后刷新命名规则、服务器信息与表格。 */
+/** 增删改后刷新命名规则、服务器信息与运行态，再以当前条件重查表格。 */
 async function afterMutation(): Promise<void> {
-  await Promise.all([loadRules(), store.fetchConfig()])
+  await Promise.all([loadRules(), store.fetchConfig(), loadRunning()])
   await tableRef.value?.refresh()
+}
+
+// ---------- 运行态（停止执行入口） ----------
+
+/** 运行中的上传执行：task_id → execution_id，用于展示「停止执行」并定位执行记录。 */
+const runningMap = ref<Record<number, number>>({})
+
+async function loadRunning(): Promise<void> {
+  try {
+    const res = await uploaderApi.listExecutions({ status: 'running', page: 1, pageSize: 50 })
+    const next: Record<number, number> = {}
+    for (const item of res.data.list) next[item.task_id] = item.id
+    runningMap.value = next
+  } catch {
+    /* 拦截器已提示 */
+  }
+}
+
+/** 运行态每 5s 刷新；有执行进入终态时重查当前页，让「停止执行」及时收起。 */
+const runningPoll = usePolling(
+  async () => {
+    const before = Object.keys(runningMap.value).length
+    await loadRunning()
+    if (before !== Object.keys(runningMap.value).length) await tableRef.value?.refresh()
+  },
+  { interval: 5000, visibleOnly: true }
+)
+
+/** 切换任务状态：停用后不可被调度或手动触发执行（执行状态与历史记录不受影响）。 */
+async function handleToggleActive(task: UploadTask): Promise<void> {
+  const nextActive = !task.is_active
+  if (!nextActive) {
+    const ok = await confirmDanger({
+      title: '停用任务',
+      message: `停用任务「${task.name}」？停用后不可被调度或手动触发执行，执行状态与历史记录不受影响。`,
+      confirmText: '停用'
+    })
+    if (!ok) return
+  }
+  await uploaderApi.updateTask(task.id, { is_active: nextActive })
+  ElMessage.success(nextActive ? '任务已启用' : '任务已停用')
+  await afterMutation()
+}
+
+/** 停止执行：终止该任务当前执行，并把这次运行的执行状态更新为已取消。 */
+async function handleStop(task: UploadTask): Promise<void> {
+  const executionId = runningMap.value[task.id]
+  if (!executionId) return
+  const ok = await confirmDanger({
+    title: '停止执行',
+    message: `停止任务「${task.name}」的当前上传？已上传的文件会保留，执行状态将更新为已取消。`,
+    confirmText: '停止执行',
+    cancelText: '继续执行'
+  })
+  if (!ok) return
+  try {
+    await uploaderApi.cancelExecution(executionId)
+    ElMessage.success('已停止执行，执行状态更新为已取消')
+  } finally {
+    await loadRunning()
+    await tableRef.value?.refresh()
+  }
 }
 
 // ---------- 执行 ----------
@@ -335,7 +412,12 @@ const remoteTip = computed(() => {
 })
 
 onMounted(async () => {
-  await Promise.all([loadRules(), store.fetchConfig()])
+  await Promise.all([loadRules(), store.fetchConfig(), loadRunning()])
+  runningPoll.start()
+})
+
+onBeforeUnmount(() => {
+  runningPoll.stop()
 })
 </script>
 
@@ -345,7 +427,7 @@ onMounted(async () => {
       ref="tableRef"
       :columns="columns"
       :fields="searchFields"
-      :initial-search="{}"
+      :initial-search="{ task_status: 'enabled' }"
       :default-sort="{ field: 'created', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
@@ -417,19 +499,52 @@ onMounted(async () => {
         <span class="chip chip--sm">{{ row.rename_rule_name || '默认规则' }}</span>
       </template>
 
+      <template #cell-active="{ row }">
+        <span class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
+          <i />
+          {{ row.is_active ? '启用' : '停用' }}
+        </span>
+      </template>
+
       <template #cell-created="{ row }">
         <span class="sub-meta">{{ formatDateTime(row.created_time) }}</span>
       </template>
 
       <template #cell-actions="{ row }">
         <div class="row-actions">
-          <button class="btn btn--text" type="button" title="执行（加入开始执行）" @click.stop="goExecution([row.id])">
+          <button
+            v-if="runningMap[row.id]"
+            class="btn btn--text is-danger"
+            type="button"
+            title="停止执行（执行状态将更新为已取消）"
+            @click.stop="handleStop(row)"
+          >
+            <el-icon :size="13"><VideoPause /></el-icon>
+            停止执行
+          </button>
+          <button
+            v-else
+            class="btn btn--text"
+            type="button"
+            :title="row.is_active ? '执行（加入开始执行）' : '任务已停用，请先启用'"
+            :disabled="!row.is_active"
+            @click.stop="goExecution([row.id])"
+          >
             <el-icon :size="13"><VideoPlay /></el-icon>
             执行
           </button>
           <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">
             <el-icon :size="13"><Edit /></el-icon>
             编辑
+          </button>
+          <button
+            class="btn btn--text"
+            type="button"
+            :title="row.is_active ? '停用任务' : '启用任务'"
+            @click.stop="handleToggleActive(row)"
+          >
+            <el-icon :size="13"><SwitchButton /></el-icon>
+            {{ row.is_active ? '停用' : '启用' }}
           </button>
           <button class="btn btn--text is-danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
             <el-icon :size="13"><Delete /></el-icon>

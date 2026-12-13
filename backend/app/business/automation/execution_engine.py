@@ -87,6 +87,10 @@ async def _load_snapshot(task_id: int) -> Optional[Snapshot]:
         task = await db.get(AutomationTask, task_id)
         if task is None or task.is_deleted:
             return None
+        # 停用任务不得被调度：下一轮开始前复核任务状态，停用即停止运行实例
+        if not task.is_active:
+            logger.info("自动化任务 %s 已停用，停止调度", task_id)
+            return None
         upload_task = await db.get(UploadTask, task.upload_task_id)
         openlist_task = await db.get(OpenListTask, task.openlist_task_id)
         if upload_task is None or openlist_task is None or openlist_task.is_deleted:

@@ -50,6 +50,9 @@ export interface OpenListConfig {
   openlist_remote_prefix: string
 }
 
+/** 任务状态筛选：enabled 启用（页面默认）/ disabled 停用 / all 全部。 */
+export type TaskStatusFilter = 'enabled' | 'disabled' | 'all'
+
 export interface OpenListTask {
   id: number
   server_id: number | null
@@ -59,6 +62,8 @@ export interface OpenListTask {
   process_path: string
   pause_count: number | null
   pause_time: string | null
+  /** 任务状态：true 启用 / false 停用（与执行状态互相独立）。 */
+  is_active: boolean
   created_time: string | null
   updated_time: string | null
   last_execution: OpenListExecution | null
@@ -142,6 +147,8 @@ export interface HistorySummaryItem {
   task_name: string
   output_dir: string
   process_path: string
+  /** 任务状态（「目录执行」汇总行没有任务，返回 null）。 */
+  is_active?: boolean | null
   execution: OpenListExecution | null
   /** 执行统计，旧接口未返回时按 0 处理 */
   stats?: HistorySummaryStats

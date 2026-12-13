@@ -76,6 +76,17 @@ const listColumns: QueryTableColumn[] = [
 const listFields: SearchField[] = [
   { name: 'keyword', label: '任务', type: 'search', placeholder: '任务名称 / 本地目录 / 远端目录' },
   {
+    name: 'task_status',
+    label: '任务状态',
+    type: 'select',
+    placeholder: '启用任务',
+    options: [
+      { label: '启用任务', value: 'enabled' },
+      { label: '停用任务', value: 'disabled' },
+      { label: '全部任务', value: 'all' }
+    ]
+  },
+  {
     name: 'status',
     label: '最近状态',
     type: 'select',
@@ -94,10 +105,11 @@ const listFields: SearchField[] = [
 /** 概览派生指标：任务数、有记录数、最近异常数（服务端按全部任务统计）。 */
 const overview = ref<HistoryOverviewMeta>({ total: 0, with_record: 0, abnormal: 0 })
 
-/** 一级数据源：关键字 / 最近状态 / 执行时间范围交给服务端，按最后执行时间升降序并服务端分页。 */
+/** 一级数据源：关键字 / 任务状态 / 最近状态 / 执行时间范围交给服务端，按最后执行时间升降序并服务端分页。 */
 async function querySummary(params: QueryTableParams): Promise<QueryTableResult<UploadHistorySummaryItem>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
+  const taskStatus = String(params.search.task_status ?? 'enabled')
   const rawRange = params.search.range
   const range =
     Array.isArray(rawRange) && rawRange.length === 2
@@ -106,6 +118,7 @@ async function querySummary(params: QueryTableParams): Promise<QueryTableResult<
   const res = await uploaderApi.historySummary({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
+    ...(taskStatus !== 'all' ? { task_status: taskStatus as 'enabled' | 'disabled' } : {}),
     ...(range ? { start_time: range[0], end_time: range[1] } : {}),
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
@@ -122,6 +135,7 @@ function syncFilterState(params: QueryTableParams): void {
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
     String(params.search.status ?? 'all') !== 'all' ||
+    String(params.search.task_status ?? 'enabled') !== 'enabled' ||
     (Array.isArray(range) && range.length === 2)
 }
 
@@ -338,7 +352,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
       ref="listRef"
       :columns="listColumns"
       :fields="listFields"
-      :initial-search="{ status: 'all' }"
+      :initial-search="{ status: 'all', task_status: 'enabled' }"
       :default-sort="{ field: 'last', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
@@ -385,7 +399,10 @@ async function handleRetry(row: UploadExecution): Promise<void> {
 
       <template #cell-task="{ row }">
         <div class="cell-main row-clickable" @click="openDetail(row)">
-          <div class="l1"><span class="nm" :title="row.task_name">{{ row.task_name }}</span></div>
+          <div class="l1">
+            <span class="nm" :title="row.task_name">{{ row.task_name }}</span>
+            <span v-if="row.is_active === false" class="chip chip--sm">已停用</span>
+          </div>
           <div class="l2" :title="`${row.local_dir || '—'} → 云端 ${row.remote_dir || '—'}`">
             {{ row.local_dir || '—' }}
           </div>

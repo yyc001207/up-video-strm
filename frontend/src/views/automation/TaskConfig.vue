@@ -9,10 +9,10 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Delete, Edit, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Edit, Plus, Refresh, Search, SwitchButton, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
-import { automationApi } from '@/api/automation'
+import { automationApi, automationRunApi } from '@/api/automation'
 import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import StatusPill from '@/components/StatusPill.vue'
@@ -50,10 +50,11 @@ const columns: QueryTableColumn[] = [
   { key: 'upload', title: '上传任务', minWidth: 150 },
   { key: 'strm', title: 'STRM 任务', minWidth: 150 },
   { key: 'params', title: '运行参数', minWidth: 190 },
-  { key: 'status', title: '状态', width: 120 },
+  { key: 'active', title: '任务状态', width: 100 },
+  { key: 'status', title: '运行状态', width: 120 },
   { key: 'scan', title: '最近扫描', width: 190, sortable: true },
   { key: 'created', title: '创建时间', width: 170, sortable: true },
-  { key: 'actions', title: '操作', width: 230, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 320, align: 'right', fixed: 'right' }
 ]
 
 /** 表头列 key → 后端排序字段；未配置的列不参与排序。 */
@@ -64,7 +65,18 @@ const SORT_FIELDS: Record<string, string> = {
 }
 
 const searchFields: SearchField[] = [
-  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称 / 绑定任务' }
+  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '搜索任务名称 / 绑定任务' },
+  {
+    name: 'task_status',
+    label: '任务状态',
+    type: 'select',
+    placeholder: '启用任务',
+    options: [
+      { label: '启用任务', value: 'enabled' },
+      { label: '停用任务', value: 'disabled' },
+      { label: '全部任务', value: 'all' }
+    ]
+  }
 ]
 
 /** 表头排序状态 → 接口排序参数（未配置映射的列不传）。 */
@@ -74,11 +86,13 @@ function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 
   return field && active ? { sort: field, order: active.order } : {}
 }
 
-/** 服务端筛选、排序与分页：关键字与排序交给后端，分页由后端返回 total。 */
+/** 服务端筛选、排序与分页：关键字、任务状态与排序交给后端，分页由后端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
+  const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await automationApi.listTasks({
     ...(keyword ? { keyword } : {}),
+    ...(taskStatus !== 'all' ? { task_status: taskStatus as 'enabled' | 'disabled' } : {}),
     ...sortParams(params),
     page: params.page,
     page_size: params.pageSize
@@ -92,6 +106,7 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Au
 
 function syncQueryState(params: QueryTableParams): void {
   hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
+    || String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
 function modeLabel(mode: AutomationOpenListMode): string {
@@ -111,6 +126,41 @@ async function handleRefresh(): Promise<void> {
 /** 增删改后以当前条件重查。 */
 async function afterMutation(): Promise<void> {
   await tableRef.value?.refresh()
+}
+
+/** 切换任务状态：停用后不可被调度，运行中的任务会在下一轮开始前自行停止。 */
+async function handleToggleActive(task: AutomationTask): Promise<void> {
+  const nextActive = !task.is_active
+  if (!nextActive) {
+    const ok = await confirmDanger({
+      title: '停用任务',
+      message: task.is_running
+        ? `停用自动追更「${task.name}」？停用后不再调度，当前运行会在本轮结束后停止。`
+        : `停用自动追更「${task.name}」？停用后不可被调度或手动触发。`,
+      confirmText: '停用'
+    })
+    if (!ok) return
+  }
+  await automationApi.updateTask(task.id, { is_active: nextActive })
+  ElMessage.success(nextActive ? '任务已启用' : '任务已停用')
+  await afterMutation()
+}
+
+/** 停止执行：终止该任务当前运行流程，本轮运行状态更新为已取消。 */
+async function handleStop(task: AutomationTask): Promise<void> {
+  const ok = await confirmDanger({
+    title: '停止执行',
+    message: `停止自动追更「${task.name}」的当前运行？本轮运行状态将更新为已取消，已上传/已生成的内容保留。`,
+    confirmText: '停止执行',
+    cancelText: '继续运行'
+  })
+  if (!ok) return
+  try {
+    await automationRunApi.stop(task.id)
+    ElMessage.success('已请求停止，本轮运行状态将更新为已取消')
+  } finally {
+    await afterMutation()
+  }
 }
 
 // ---------- 执行 ----------
@@ -269,6 +319,7 @@ onBeforeUnmount(() => {
       ref="tableRef"
       :columns="columns"
       :fields="searchFields"
+      :initial-search="{ task_status: 'enabled' }"
       :default-sort="{ field: 'created', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
@@ -347,6 +398,13 @@ onBeforeUnmount(() => {
         </div>
       </template>
 
+      <template #cell-active="{ row }">
+        <span class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
+          <i />
+          {{ row.is_active ? '启用' : '停用' }}
+        </span>
+      </template>
+
       <template #cell-status="{ row }">
         <StatusPill v-if="row.is_running" status="running" :breathe="false" />
         <span v-else class="pill pill--idle"><i />空闲</span>
@@ -366,10 +424,21 @@ onBeforeUnmount(() => {
       <template #cell-actions="{ row }">
         <div class="row-actions">
           <button
+            v-if="row.is_running"
+            class="btn btn--text is-danger"
+            type="button"
+            title="停止执行（本轮运行状态将更新为已取消）"
+            @click.stop="handleStop(row)"
+          >
+            <el-icon :size="13"><VideoPause /></el-icon>
+            停止执行
+          </button>
+          <button
+            v-else
             class="btn btn--text"
             type="button"
-            :title="row.is_running ? '任务正在运行' : '执行（加入开始执行）'"
-            :disabled="row.is_running"
+            :title="row.is_active ? '执行（加入开始执行）' : '任务已停用，请先启用'"
+            :disabled="!row.is_active"
             @click.stop="goExecution([row.id])"
           >
             <el-icon :size="13"><VideoPlay /></el-icon>
@@ -378,6 +447,15 @@ onBeforeUnmount(() => {
           <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">
             <el-icon :size="13"><Edit /></el-icon>
             编辑
+          </button>
+          <button
+            class="btn btn--text"
+            type="button"
+            :title="row.is_active ? '停用任务' : '启用任务'"
+            @click.stop="handleToggleActive(row)"
+          >
+            <el-icon :size="13"><SwitchButton /></el-icon>
+            {{ row.is_active ? '停用' : '启用' }}
           </button>
           <button class="btn btn--text is-danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
             <el-icon :size="13"><Delete /></el-icon>

@@ -31,7 +31,7 @@ from app.core.models.openlist.task import OpenListTask
 from app.core.models.uploader import UploadTask
 from app.core.models.uploader.execution import UploadExecution
 from app.core.settings import settings
-from app.utils.helpers import normalize_sort
+from app.utils.helpers import normalize_sort, task_status_filter
 
 _OPENLIST_MODES = {"incremental", "full", "strm_only"}
 _MAX_SAMPLE_FILES = 20
@@ -161,6 +161,7 @@ def task_to_dict(
         "pending_file_count": _pending_count(task),
         "last_round_no": task.last_round_no,
         "consecutive_failures": task.consecutive_failures,
+        "is_active": bool(task.is_active),
         "scan_time": task.scan_time.isoformat(sep=" ") if task.scan_time else None,
         "last_run_time": last_run_time.isoformat(sep=" ") if last_run_time else None,
         "is_running": registry.is_running(task.id),
@@ -229,14 +230,21 @@ async def list_tasks(
     page: int = 1,
     page_size: int = 20,
     status: Optional[str] = None,
+    task_status: Optional[str] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """自动化任务列表：关键字 / 运行状态筛选、排序与分页全部在服务端完成。"""
+    """自动化任务列表：关键字 / 运行状态 / 任务状态筛选、排序与分页全部在服务端完成。
+
+    ``task_status`` 为任务状态（启用 / 停用），缺省只返回启用任务。
+    """
     sort_field, desc = normalize_sort(
         sort, order, ("created_time", "name", "scan_time", "last_run"), "created_time"
     )
     stmt = select(AutomationTask).where(AutomationTask.is_deleted.is_(False))
+    active_clause = task_status_filter(AutomationTask.is_active, task_status)
+    if active_clause is not None:
+        stmt = stmt.where(active_clause)
     if keyword:
         like = f"%{keyword.strip()}%"
         stmt = stmt.where(AutomationTask.name.like(like))
@@ -311,6 +319,7 @@ async def create_task(db: AsyncSession, data: AutomationTaskCreate) -> dict[str,
         upload_retry_times=data.upload_retry_times,
         openlist_mode=data.openlist_mode,
         check_dir="",
+        is_active=data.is_active,
     )
     db.add(task)
     try:
@@ -324,10 +333,11 @@ async def create_task(db: AsyncSession, data: AutomationTaskCreate) -> dict[str,
 
 async def update_task(db: AsyncSession, task_id: int, data: AutomationTaskUpdate) -> dict[str, Any]:
     task = await get_task(db, task_id)
-    if registry.is_running(task_id):
+    changes = data.model_dump(exclude_unset=True)
+    # 运行中只允许切换任务状态（停用会让引擎在下一轮开始前自行退出），其余字段需先停止
+    if registry.is_running(task_id) and (set(changes) - {"is_active"}):
         raise BadRequestException("任务正在运行，请先停止后再修改")
 
-    changes = data.model_dump(exclude_unset=True)
     upload_task_id = changes.get("upload_task_id", task.upload_task_id)
     openlist_task_id = changes.get("openlist_task_id", task.openlist_task_id)
     mode = changes.get("openlist_mode", task.openlist_mode)
@@ -357,6 +367,8 @@ async def update_task(db: AsyncSession, task_id: int, data: AutomationTaskUpdate
     ):
         if field in changes:
             setattr(task, field, changes[field])
+    if "is_active" in changes:
+        task.is_active = bool(changes["is_active"])
     try:
         await db.commit()
     except IntegrityError:

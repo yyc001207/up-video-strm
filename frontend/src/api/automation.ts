@@ -1,7 +1,7 @@
 /** 自动追更接口封装（模块 C：任务 CRUD / 绑定选项 / 执行与运行历史）。 */
 
 import request from './index'
-import type { Res } from '@/types/openlist'
+import type { Res, TaskStatusFilter } from '@/types/openlist'
 import type {
   AutomationActiveTask,
   AutomationBatchStartItem,
@@ -18,6 +18,8 @@ export const automationApi = {
   listTasks: (params: {
     keyword?: string
     status?: string
+    /** 任务状态：enabled 启用（默认）/ disabled 停用 / all 全部。 */
+    task_status?: TaskStatusFilter
     sort?: string
     order?: 'asc' | 'desc'
     page?: number

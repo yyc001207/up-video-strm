@@ -178,10 +178,11 @@ const isEmpty = computed(
 async function load(): Promise<void> {
   loading.value = true
   const results = await Promise.allSettled([
-    openlistApi.listTasks(),
+    // 今天页是全局概览：任务状态筛选不限制，启用 / 停用任务都要出现
+    openlistApi.listTasks({ task_status: 'all' }),
     openlistApi.listExecutions({ page: 1, pageSize: 20 }, { silent: true }),
     uploaderApi.listExecutions({ page: 1, pageSize: 20 }, { silent: true }),
-    automationApi.listTasks({ page: 1, page_size: 20 }),
+    automationApi.listTasks({ page: 1, page_size: 20, task_status: 'all' }),
     automationRunApi.active()
   ])
   const [tasksResult, scheduleResult, uploadResult, automationResult, activeResult] = results

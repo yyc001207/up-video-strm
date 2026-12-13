@@ -38,9 +38,13 @@ export const useOpenlistStore = defineStore('openlist', () => {
     servers.value = res.data.servers ?? []
   }
 
-  /** 拉取任务列表（排序交给服务端，默认创建时间倒序）。 */
+  /** 拉取任务列表（排序交给服务端，默认创建时间倒序）。
+   *
+   * 固定只取「启用」任务：本缓存供开始执行页的任务选择卡片使用，
+   * 停用任务不得出现在开始执行的候选里（该限制固定不可更改）。
+   */
   async function fetchTasks(params: { sort?: string; order?: 'asc' | 'desc' } = {}): Promise<void> {
-    const res = await openlistApi.listTasks(params)
+    const res = await openlistApi.listTasks({ ...params, task_status: 'enabled' })
     tasks.value = res.data.list
   }
 

@@ -86,8 +86,19 @@ const listColumns: QueryTableColumn[] = [
 const listFields: SearchField[] = [
   { name: 'keyword', label: '任务', type: 'search', placeholder: '任务名称 / 上传任务 / STRM 任务' },
   {
+    name: 'task_status',
+    label: '任务状态',
+    type: 'select',
+    placeholder: '启用任务',
+    options: [
+      { label: '启用任务', value: 'enabled' },
+      { label: '停用任务', value: 'disabled' },
+      { label: '全部任务', value: 'all' }
+    ]
+  },
+  {
     name: 'status',
-    label: '状态',
+    label: '运行状态',
     type: 'select',
     placeholder: '全部状态',
     options: [
@@ -98,13 +109,15 @@ const listFields: SearchField[] = [
   }
 ]
 
-/** 一级数据源：关键字与运行状态交给服务端筛选，按最后执行时间升降序并服务端分页。 */
+/** 一级数据源：关键字、任务状态与运行状态交给服务端筛选，按最后执行时间升降序并服务端分页。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
+  const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await automationApi.listTasks({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
+    ...(taskStatus !== 'all' ? { task_status: taskStatus as 'enabled' | 'disabled' } : {}),
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
     page: params.page,
@@ -117,7 +130,8 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Au
 function syncFilterState(params: QueryTableParams): void {
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
-    String(params.search.status ?? 'all') !== 'all'
+    String(params.search.status ?? 'all') !== 'all' ||
+    String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
 async function handleRefresh(): Promise<void> {
@@ -325,7 +339,7 @@ onMounted(() => {
       ref="listRef"
       :columns="listColumns"
       :fields="listFields"
-      :initial-search="{ status: 'all' }"
+      :initial-search="{ status: 'all', task_status: 'enabled' }"
       :default-sort="{ field: 'last', order: 'desc' }"
       :search-columns="4"
       :page-size="20"
@@ -373,6 +387,7 @@ onMounted(() => {
         <div class="cell-main row-clickable" @click="openDetail(row)">
           <div class="l1">
             <span class="nm" :title="row.name">{{ row.name }}</span>
+            <span v-if="row.is_active === false" class="chip chip--sm">已停用</span>
             <span v-if="row.is_running" class="live-dot" title="任务正在运行" />
           </div>
           <div class="l2" :title="`${row.upload_task_name} → ${row.openlist_task_name}`">

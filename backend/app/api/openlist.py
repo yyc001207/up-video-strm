@@ -164,6 +164,9 @@ async def list_tasks(
     keyword: Optional[str] = Query(default=None, max_length=128),
     server_id: Optional[int] = Query(default=None, description="按服务器筛选"),
     status: Optional[str] = Query(default=None, description="按最近一次执行状态筛选"),
+    task_status: Optional[str] = Query(
+        default="enabled", description="按任务状态筛选：enabled 启用（默认）/ disabled 停用 / all 全部"
+    ),
     sort: Optional[str] = Query(default=None, description="排序字段：created_time / name / last_run / id"),
     order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
     page: Optional[int] = Query(default=None, ge=1, description="为空时返回全部"),
@@ -175,6 +178,7 @@ async def list_tasks(
         keyword,
         server_id,
         status=status,
+        task_status=task_status,
         sort=sort,
         order=order,
         page=page,
@@ -312,6 +316,9 @@ async def history_summary(
     server_id: Optional[int] = Query(default=None, description="按服务器筛选"),
     keyword: Optional[str] = Query(default=None, max_length=128),
     status: Optional[str] = Query(default=None, description="按最近一次执行状态筛选"),
+    task_status: Optional[str] = Query(
+        default="enabled", description="按任务状态筛选：enabled 启用（默认）/ disabled 停用 / all 全部"
+    ),
     sort: Optional[str] = Query(default=None, description="排序字段：last_run / name / created_time"),
     order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
     page: int = Query(default=1, ge=1),
@@ -323,6 +330,7 @@ async def history_summary(
         server_id=server_id,
         keyword=keyword,
         status=status,
+        task_status=task_status,
         sort=sort,
         order=order,
         page=page,

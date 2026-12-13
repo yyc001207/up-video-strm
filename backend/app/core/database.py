@@ -89,6 +89,24 @@ async def _ensure_task_columns() -> None:
             await conn.execute(text("ALTER TABLE open_list_task ADD COLUMN server_id INTEGER"))
 
 
+# 任务表新增「任务状态」列（启用/停用）：与执行状态互相独立，旧任务默认启用
+_TASK_STATUS_COLUMNS: dict[str, str] = {
+    "open_list_task": "BOOLEAN NOT NULL DEFAULT 1",
+    "upload_task": "BOOLEAN NOT NULL DEFAULT 1",
+    "automation_task": "BOOLEAN NOT NULL DEFAULT 1",
+}
+
+
+async def _ensure_task_status_columns() -> None:
+    """任务表补齐「任务状态」列（旧库升级；新库由 create_all 直接建好，此函数自动跳过）。"""
+    async with engine.begin() as conn:
+        for table, ddl in _TASK_STATUS_COLUMNS.items():
+            result = await conn.execute(text(f"PRAGMA table_info({table})"))
+            existing = {row[1] for row in result}
+            if "is_active" not in existing:
+                await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN is_active {ddl}"))
+
+
 async def _drop_obsolete_columns() -> None:
     """清理旧库中已废弃的列（功能已移除但仍残留）。
 
@@ -314,6 +332,7 @@ async def init_db() -> None:
     await _ensure_task_columns()
     await _ensure_upload_columns()
     await _ensure_execution_runtime_columns()
+    await _ensure_task_status_columns()
     await _drop_obsolete_columns()
     await _drop_removed_tables()
     await _purge_legacy_upload_config()

@@ -88,6 +88,7 @@ class UploadTaskCreate(BaseModel):
     season: int = Field(default=1, ge=1, le=99)
     start_episode: int = Field(default=1, ge=1, le=9999)
     rename_rule_id: Optional[int] = Field(default=None, ge=1)
+    is_active: bool = True
 
 
 class UploadTaskUpdate(BaseModel):
@@ -106,6 +107,7 @@ class UploadTaskUpdate(BaseModel):
     season: Optional[int] = Field(default=None, ge=1, le=99)
     start_episode: Optional[int] = Field(default=None, ge=1, le=9999)
     rename_rule_id: Optional[int] = Field(default=None, ge=1)
+    is_active: Optional[bool] = None
 
 
 class UploadTaskResponse(BaseModel):
@@ -119,6 +121,7 @@ class UploadTaskResponse(BaseModel):
     start_episode: int
     rename_rule_id: Optional[int] = None
     rename_rule_name: Optional[str] = None
+    is_active: bool = True
     created_time: Optional[datetime] = None
     updated_time: Optional[datetime] = None
 

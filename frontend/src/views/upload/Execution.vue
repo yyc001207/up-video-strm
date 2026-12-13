@@ -144,7 +144,8 @@ function taskMeta(task: UploadTask): string {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const res = await uploaderApi.listTasks(taskSortParams())
+    // 开始执行只展示启用任务：停用任务不得被选择（该限制固定不可更改）
+    const res = await uploaderApi.listTasks({ ...taskSortParams(), task_status: 'enabled' })
     tasks.value = res.data.list
     const validIds = new Set(tasks.value.map(task => task.id))
     selectedIds.value = selectedIds.value.filter(id => validIds.has(id))

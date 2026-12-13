@@ -51,6 +51,8 @@ export interface UploadTask {
   start_episode: number
   rename_rule_id: number | null
   rename_rule_name: string | null
+  /** 任务状态：true 启用 / false 停用（与执行状态互相独立）。 */
+  is_active: boolean
   created_time: string | null
   updated_time: string | null
 }
@@ -64,6 +66,8 @@ export interface UploadTaskCreate {
   season: number
   start_episode: number
   rename_rule_id?: number | null
+  /** 任务状态，新建默认启用。 */
+  is_active?: boolean
 }
 
 export type UploadTaskUpdate = Partial<UploadTaskCreate>
@@ -195,6 +199,8 @@ export interface UploadHistorySummaryItem {
   remote_dir: string
   season: number
   start_episode: number
+  /** 任务状态：true 启用 / false 停用。 */
+  is_active?: boolean
   total_executions: number
   last_execution: UploadExecution | null
 }

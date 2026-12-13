@@ -178,7 +178,13 @@ watch(selectedTasks, syncRunParams)
 async function loadTasks(silent = false): Promise<void> {
   if (!silent) loading.value = true
   try {
-    const res = await automationApi.listTasks({ ...taskSortParams(), page: 1, page_size: 100 })
+    // 开始执行只展示启用任务：停用任务不得被选择（该限制固定不可更改）
+    const res = await automationApi.listTasks({
+      ...taskSortParams(),
+      task_status: 'enabled',
+      page: 1,
+      page_size: 100
+    })
     tasks.value = res.data ?? []
     // 任务可能被删除：清理已不合法的选中项。
     const validIds = new Set(tasks.value.map(task => task.id))

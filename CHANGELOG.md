@@ -32,7 +32,7 @@
 
 ## [5.11.1] - 2026-12-13（非正式版本）
 
-**级别：PATCH（修复自动追更「执行结果」胶囊空白：`partial` 不被 StatusPill 支持）** · 代码见 `待补`
+**级别：PATCH（修复自动追更「执行结果」胶囊空白：`partial` 不被 StatusPill 支持）** · 代码见 `756d1e4`
 
 - **现象**：自动追更任务概览/任务列表的「执行结果」列只显示「4 分钟前」，没有结果胶囊。
 - **根因**：自动追更轮次的结果多了 `partial`（部分成功），而 `StatusPill` 只认 `running / success / fail / cancelled / queued / never / pending`。传入 `partial` 时组件算出未定义的色调与文案，渲染出一个**空白胶囊**，视觉上就只剩下面的相对时间。

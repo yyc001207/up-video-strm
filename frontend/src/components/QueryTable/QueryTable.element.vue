@@ -263,19 +263,24 @@ function handleSearch(values: SearchFormValues) {
   emit('search', buildParams())
 }
 
-/** 清空搜索条件与关联的列筛选，回到第一页并清空行选择 */
-function clearSearchState() {
-  const emptySearch: SearchFormValues = {}
-  searchValues.value = emptySearch
-  appliedSearch.value = { ...emptySearch }
-  filters.value = filtersFromSearch(emptySearch)
+/**
+ * 恢复搜索区的默认值（`initialSearch`）与关联的列筛选，回到第一页并清空行选择。
+ *
+ * 重置是「回到默认值」而不是「清空」：例如任务页默认只看启用任务，
+ * 重置后仍应停在「启用任务」这一默认选项上。
+ */
+function resetSearchState() {
+  const defaults: SearchFormValues = { ...props.initialSearch }
+  searchValues.value = defaults
+  appliedSearch.value = { ...defaults }
+  filters.value = filtersFromSearch(defaults)
   page.value = 1
   clearSelection()
 }
 
-/** 搜索区重置：保持防抖，避免与搜索按钮的连续操作重复请求 */
+/** 搜索区重置：回到默认值，保持防抖，避免与搜索按钮的连续操作重复请求 */
 function handleSearchReset() {
-  clearSearchState()
+  resetSearchState()
   scheduleQuery()
   emit('reset', buildParams())
 }
@@ -373,9 +378,9 @@ async function refresh() {
   await fetchData()
 }
 
-/** 清空搜索条件、回到第一页并立即刷新 */
+/** 恢复默认查询条件、回到第一页并立即刷新 */
 async function reset() {
-  clearSearchState()
+  resetSearchState()
   cancelPendingQuery()
   emit('reset', buildParams())
   await fetchData()

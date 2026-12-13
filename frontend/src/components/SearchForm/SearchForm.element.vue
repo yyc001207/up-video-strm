@@ -60,7 +60,12 @@ function handleSearch() {
   emit('search', { ...values.value })
 }
 
-/** 清空所有字段并触发重置事件 */
+/**
+ * 触发重置事件。
+ *
+ * 这里先把本地值清空并通知 v-model；使用方（`QueryTable`）收到 `reset` 后
+ * 会立即把 `initialSearch` 的默认值写回，因此界面最终停在页面声明的默认条件上。
+ */
 function handleReset() {
   if (formRef.value) {
     formRef.value.reset({})

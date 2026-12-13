@@ -100,7 +100,7 @@ export interface QueryTableProps<Row = QueryTableRow> {
   query: QueryTableQuery<Row>
   /** 搜索字段配置，复用 SearchForm；为空时不渲染搜索区 */
   fields?: SearchField[]
-  /** 搜索表单初始值，只在初始化时读取 */
+  /** 搜索表单初始值：首次查询、点击重置与「清除查询条件」都会回到这份默认值 */
   initialSearch?: SearchFormValues
   /**
    * 初始排序：表头显示对应排序图标，首次请求即带上该排序。

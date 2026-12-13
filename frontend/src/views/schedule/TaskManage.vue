@@ -20,9 +20,11 @@ import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import {
   EXECUTION_RESULT_FILTER_OPTIONS,
-  NO_EXECUTION_LABEL,
+  RUN_STATE_FILTER_OPTIONS,
   TASK_STATUS_FILTER_OPTIONS,
-  TASK_STATUS_LABELS
+  TASK_STATUS_LABELS,
+  runStateTone,
+  runStateText
 } from '@/utils/status'
 import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
@@ -48,13 +50,14 @@ const filteredTotal = ref(0)
 const selectedIds = ref<number[]>([])
 const hasQuery = ref(false)
 
-/** 表格列：任务（名称 + 处理路径）/ 输出目录 / 限流 / 任务状态 / 最近执行 / 创建时间 / 操作。 */
+/** 表格列：任务 / 输出目录 / 限流 / 任务状态 / 执行结果 / 运行状态 / 创建时间 / 操作。 */
 const columns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 260, sortable: true },
   { key: 'output', title: '输出目录', minWidth: 200, ellipsis: true },
   { key: 'throttle', title: '限流', width: 190 },
   { key: 'active', title: '任务状态', width: 100 },
-  { key: 'last', title: '最近执行', width: 190, sortable: true },
+  { key: 'last', title: '执行结果', width: 170, sortable: true },
+  { key: 'run_state', title: '运行状态', width: 110 },
   { key: 'created', title: '创建时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 168, align: 'right', fixed: 'right' }
 ]
@@ -78,10 +81,17 @@ const searchFields: SearchField[] = [
   },
   {
     name: 'status',
-    label: '最近执行结果',
+    label: '执行结果',
     type: 'select',
     placeholder: '全部结果',
     options: EXECUTION_RESULT_FILTER_OPTIONS
+  },
+  {
+    name: 'run_status',
+    label: '运行状态',
+    type: 'select',
+    placeholder: '全部运行状态',
+    options: RUN_STATE_FILTER_OPTIONS
   }
 ]
 
@@ -123,14 +133,16 @@ function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 
   return field && active ? { sort: field, order: active.order } : {}
 }
 
-/** QueryTable 的数据源：关键字、任务状态、执行状态与排序交给服务端，分页由服务端返回 total。 */
+/** QueryTable 的数据源：关键字、任务状态、执行结果、运行状态与排序交给服务端，分页由服务端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<OpenListTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all') || 'all'
+  const runStatus = String(params.search.run_status ?? 'all') || 'all'
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await openlistApi.listTasks({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
+    ...(runStatus !== 'all' ? { run_status: runStatus } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
     ...sortParams(params),
     page: params.page,
@@ -144,6 +156,7 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Op
 function syncQueryState(params: QueryTableParams): void {
   hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
     || (String(params.search.status ?? 'all') || 'all') !== 'all'
+    || (String(params.search.run_status ?? 'all') || 'all') !== 'all'
     || String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
@@ -555,14 +568,16 @@ onMounted(async () => {
 
       <template #cell-last="{ row }">
         <div class="cell-status">
-          <StatusPill
-            v-if="lastExecOf(row)"
-            :status="lastExecOf(row)!.status"
-            :breathe="false"
-          />
-          <span v-else class="pill pill--idle"><i />{{ NO_EXECUTION_LABEL }}</span>
+          <StatusPill v-if="row.last_result" :status="row.last_result" :breathe="false" />
+          <span v-else class="sub-meta">—</span>
           <span class="sub-meta" :title="lastMeta(row)">{{ lastMeta(row) }}</span>
         </div>
+      </template>
+
+      <template #cell-run_state="{ row }">
+        <span class="pill" :class="runStateTone(row.run_state)">
+          <i />{{ runStateText(row.run_state) }}
+        </span>
       </template>
 
       <template #cell-created="{ row }">

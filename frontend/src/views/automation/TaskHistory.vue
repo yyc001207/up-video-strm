@@ -23,9 +23,13 @@ import { usePolling } from '@/composables/usePolling'
 import { AUTOMATION_RUN_STATUS_LABELS, PHASE_LABELS_HISTORY } from '@/utils/status'
 import { formatRelativeTime } from '@/utils/date'
 import {
+  AUTOMATION_RESULT_FILTER_OPTIONS,
   AUTOMATION_RUN_FILTER_OPTIONS,
+  RUN_STATE_FILTER_OPTIONS,
   TASK_STATUS_FILTER_OPTIONS,
-  TASK_STATUS_LABELS
+  TASK_STATUS_LABELS,
+  runStateText,
+  runStateTone
 } from '@/utils/status'
 import type {
   AutomationExecutionBrief,
@@ -83,10 +87,10 @@ const listColumns: QueryTableColumn[] = [
   { key: 'upload', title: '上传任务', minWidth: 150 },
   { key: 'strm', title: 'STRM 任务', minWidth: 150 },
   // { key: 'scan', title: '最近扫描', width: 190 },
-  { key: 'last', title: '最近执行', width: 180, sortable: true },
+  { key: 'last', title: '执行结果', width: 170, sortable: true },
   { key: 'round', title: '轮次', width: 100, align: 'right' },
   { key: 'active', dataIndex: 'is_active', title: '任务状态', width: 100 },
-  { key: 'status', title: '运行状态', width: 110 },
+  { key: 'run_state', title: '运行状态', width: 110 },
   { key: 'actions', title: '操作', width: 64, align: 'right', fixed: 'right' }
 ]
 
@@ -101,14 +105,17 @@ const listFields: SearchField[] = [
   },
   {
     name: 'status',
+    label: '执行结果',
+    type: 'select',
+    placeholder: '全部结果',
+    options: AUTOMATION_RESULT_FILTER_OPTIONS
+  },
+  {
+    name: 'run_status',
     label: '运行状态',
     type: 'select',
-    // 运行态只有这两个值，来自进程内运行实例表（不落库），与执行结果无关
     placeholder: '全部运行状态',
-    options: [
-      { label: '运行中', value: 'running' },
-      { label: '空闲', value: 'idle' }
-    ]
+    options: RUN_STATE_FILTER_OPTIONS
   }
 ]
 
@@ -116,10 +123,12 @@ const listFields: SearchField[] = [
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all') || 'all'
+  const runStatus = String(params.search.run_status ?? 'all') || 'all'
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await automationApi.listTasks({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
+    ...(runStatus !== 'all' ? { run_status: runStatus } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
@@ -134,6 +143,7 @@ function syncFilterState(params: QueryTableParams): void {
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
     (String(params.search.status ?? 'all') || 'all') !== 'all' ||
+    (String(params.search.run_status ?? 'all') || 'all') !== 'all' ||
     String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
@@ -407,20 +417,24 @@ onMounted(() => {
       </template>
 
       <template #cell-last="{ row }">
-        <!-- 运行中 / 空闲已由「运行状态」列表达，这里只给时间，避免同一含义出现两次 -->
-        <span v-if="row.last_run_time" class="sub-meta" :title="row.last_run_time">
-          {{ formatRelativeTime(row.last_run_time) }}
-        </span>
-        <span v-else class="sub-meta">尚未运行</span>
+        <div class="cell-status">
+          <StatusPill v-if="row.last_result" :status="row.last_result" :breathe="false" />
+          <span v-else class="sub-meta">—</span>
+          <span v-if="row.last_run_time" class="sub-meta" :title="row.last_run_time">
+            {{ formatRelativeTime(row.last_run_time) }}
+          </span>
+          <span v-else class="sub-meta">尚未运行</span>
+        </div>
       </template>
 
       <template #cell-round="{ row }">
         <span class="num-cell">{{ row.last_round_no }}</span>
       </template>
 
-      <template #cell-status="{ row }">
-        <span v-if="row.is_running" class="pill pill--running"><i />运行中</span>
-        <span v-else class="pill pill--idle"><i />空闲</span>
+      <template #cell-run_state="{ row }">
+        <span class="pill" :class="runStateTone(row.run_state)">
+          <i />{{ runStateText(row.run_state) }}
+        </span>
       </template>
 
       <template #cell-actions="{ row }">

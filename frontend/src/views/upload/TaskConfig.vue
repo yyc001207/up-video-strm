@@ -20,9 +20,11 @@ import { useConfirmAction } from '@/composables/useConfirmAction'
 import StatusPill from '@/components/StatusPill.vue'
 import {
   EXECUTION_RESULT_FILTER_OPTIONS,
-  NO_EXECUTION_LABEL,
+  RUN_STATE_FILTER_OPTIONS,
   TASK_STATUS_FILTER_OPTIONS,
-  TASK_STATUS_LABELS
+  TASK_STATUS_LABELS,
+  runStateText,
+  runStateTone
 } from '@/utils/status'
 import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
@@ -61,6 +63,7 @@ const columns: QueryTableColumn[] = [
   { key: 'rule', title: '命名规则', minWidth: 140 },
   { key: 'active', title: '任务状态', width: 100 },
   { key: 'status', title: '执行结果', width: 110 },
+  { key: 'run_state', title: '运行状态', width: 110 },
   { key: 'created', title: '创建时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 168, align: 'right', fixed: 'right' }
 ]
@@ -87,6 +90,13 @@ const searchFields: SearchField[] = [
     type: 'select',
     placeholder: '全部结果',
     options: EXECUTION_RESULT_FILTER_OPTIONS
+  },
+  {
+    name: 'run_status',
+    label: '运行状态',
+    type: 'select',
+    placeholder: '全部运行状态',
+    options: RUN_STATE_FILTER_OPTIONS
   }
 ]
 
@@ -108,10 +118,12 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Up
   const keyword = String(params.search.keyword ?? '').trim()
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const status = String(params.search.status ?? 'all') || 'all'
+  const runStatus = String(params.search.run_status ?? 'all') || 'all'
   const res = await uploaderApi.listTasks({
     ...(keyword ? { keyword } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
     ...(status !== 'all' ? { status } : {}),
+    ...(runStatus !== 'all' ? { run_status: runStatus } : {}),
     ...sortParams(params),
     page: params.page,
     pageSize: params.pageSize
@@ -125,6 +137,7 @@ function syncQueryState(params: QueryTableParams): void {
   hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
     || String(params.search.task_status ?? 'enabled') !== 'enabled'
     || (String(params.search.status ?? 'all') || 'all') !== 'all'
+    || (String(params.search.run_status ?? 'all') || 'all') !== 'all'
 }
 
 /** 手动刷新：命名规则、服务器信息与运行态一并更新，表格以当前条件重查。 */
@@ -521,8 +534,14 @@ onBeforeUnmount(() => {
       </template>
 
       <template #cell-status="{ row }">
-        <StatusPill v-if="row.last_execution" :status="row.last_execution.status" :breathe="false" />
-        <span v-else class="pill pill--idle"><i />{{ NO_EXECUTION_LABEL }}</span>
+        <StatusPill v-if="row.last_result" :status="row.last_result" :breathe="false" />
+        <span v-else class="sub-meta">—</span>
+      </template>
+
+      <template #cell-run_state="{ row }">
+        <span class="pill" :class="runStateTone(row.run_state)">
+          <i />{{ runStateText(row.run_state) }}
+        </span>
       </template>
 
       <template #cell-created="{ row }">

@@ -24,9 +24,11 @@ import { useOpenlistStore } from '@/stores/openlist'
 import {
   EXECUTION_DETAIL_FILTER_OPTIONS,
   EXECUTION_RESULT_FILTER_OPTIONS,
-  NO_EXECUTION_LABEL,
+  RUN_STATE_FILTER_OPTIONS,
   TASK_STATUS_FILTER_OPTIONS,
-  TASK_STATUS_LABELS
+  TASK_STATUS_LABELS,
+  runStateText,
+  runStateTone
 } from '@/utils/status'
 import type { HistoryOverviewMeta, HistorySummaryItem, OpenListExecution, OpenListLog } from '@/types/openlist'
 import type {
@@ -58,8 +60,9 @@ const overview = ref<HistoryOverviewMeta>({ total: 0, with_record: 0, abnormal: 
 const listColumns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 240 },
   { key: 'active', dataIndex: 'is_active', title: '任务状态', width: 100 },
+  { key: 'run_state', title: '运行状态', width: 110 },
   { key: 'count', title: '执行次数', width: 170 },
-  { key: 'last', title: '最近执行', width: 170, sortable: true },
+  { key: 'last', title: '执行结果', width: 170, sortable: true },
   { key: 'videos', title: '累计视频', width: 110, align: 'right' },
   { key: 'fail', title: '失败', width: 90, align: 'right' },
   { key: 'actions', title: '操作', width: 64, align: 'right', fixed: 'right' }
@@ -76,21 +79,30 @@ const listFields: SearchField[] = [
   },
   {
     name: 'status',
-    label: '最近执行结果',
+    label: '执行结果',
     type: 'select',
     placeholder: '全部结果',
     options: EXECUTION_RESULT_FILTER_OPTIONS
+  },
+  {
+    name: 'run_status',
+    label: '运行状态',
+    type: 'select',
+    placeholder: '全部运行状态',
+    options: RUN_STATE_FILTER_OPTIONS
   }
 ]
 
-/** 一级数据源：关键字、任务状态与最近执行结果交给服务端，按最后执行时间升降序并服务端分页。 */
+/** 一级数据源：关键字、任务状态、执行结果与运行状态交给服务端，按最后执行时间升降序并服务端分页。 */
 async function querySummary(params: QueryTableParams): Promise<QueryTableResult<HistorySummaryItem>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all') || 'all'
+  const runStatus = String(params.search.run_status ?? 'all') || 'all'
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await openlistApi.historySummary({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
+    ...(runStatus !== 'all' ? { run_status: runStatus } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
@@ -106,6 +118,7 @@ function syncFilterState(params: QueryTableParams): void {
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
     (String(params.search.status ?? 'all') || 'all') !== 'all' ||
+    (String(params.search.run_status ?? 'all') || 'all') !== 'all' ||
     String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
@@ -385,10 +398,16 @@ onMounted(async () => {
         </div>
       </template>
 
+      <template #cell-run_state="{ row }">
+        <span class="pill" :class="runStateTone(row.run_state)">
+          <i />{{ runStateText(row.run_state) }}
+        </span>
+      </template>
+
       <template #cell-last="{ row }">
         <div class="cell-status">
-          <StatusPill v-if="row.execution" :status="row.execution.status" :breathe="false" />
-          <span v-else class="pill pill--idle"><i />{{ NO_EXECUTION_LABEL }}</span>
+          <StatusPill v-if="row.last_result" :status="row.last_result" :breathe="false" />
+          <span v-else class="sub-meta">—</span>
           <span class="sub-meta">
             {{
               row.execution

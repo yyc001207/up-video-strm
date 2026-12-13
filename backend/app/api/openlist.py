@@ -164,7 +164,12 @@ async def refresh_server_dirs_all(
 async def list_tasks(
     keyword: Optional[str] = Query(default=None, max_length=128),
     server_id: Optional[int] = Query(default=None, description="按服务器筛选"),
-    status: Optional[str] = Query(default=None, description="按最近一次执行状态筛选"),
+    status: Optional[str] = Query(
+        default=None, description="按最近一次执行结果筛选：success / fail / cancelled"
+    ),
+    run_status: Optional[str] = Query(
+        default=None, description="按运行状态筛选：running 运行中 / idle 空闲 / never 未执行"
+    ),
     task_status: Optional[str] = Query(
         default="enabled", description="按任务状态筛选：enabled 启用（默认）/ disabled 停用 / all 全部"
     ),
@@ -179,6 +184,7 @@ async def list_tasks(
         keyword,
         server_id,
         status=status,
+        run_status=run_status,
         task_status=task_status,
         sort=sort,
         order=order,
@@ -316,7 +322,12 @@ async def get_execution_detail(
 async def history_summary(
     server_id: Optional[int] = Query(default=None, description="按服务器筛选"),
     keyword: Optional[str] = Query(default=None, max_length=128),
-    status: Optional[str] = Query(default=None, description="按最近一次执行状态筛选"),
+    status: Optional[str] = Query(
+        default=None, description="按最近一次执行结果筛选：success / fail / cancelled"
+    ),
+    run_status: Optional[str] = Query(
+        default=None, description="按运行状态筛选：running 运行中 / idle 空闲 / never 未执行"
+    ),
     task_status: Optional[str] = Query(
         default="enabled", description="按任务状态筛选：enabled 启用（默认）/ disabled 停用 / all 全部"
     ),
@@ -333,6 +344,7 @@ async def history_summary(
         server_id=server_id,
         keyword=keyword,
         status=status,
+        run_status=run_status,
         task_status=task_status,
         start_time=start_time,
         end_time=end_time,

@@ -35,7 +35,12 @@ from app.core.models.uploader import (
     UploadTask,
 )
 from app.core.settings import settings
-from app.utils.helpers import normalize_sort, task_status_filter
+from app.utils.helpers import (
+    derive_run_state,
+    normalize_sort,
+    split_status_params,
+    task_status_filter,
+)
 
 # ---------------------------------------------------------------------------
 # 重命名规则
@@ -260,6 +265,7 @@ async def list_upload_tasks(
     keyword: Optional[str] = None,
     task_status: Optional[str] = None,
     status: Optional[str] = None,
+    run_status: Optional[str] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
     page: Optional[int] = None,
@@ -290,8 +296,9 @@ async def list_upload_tasks(
                 UploadTask.remote_dir.like(like),
             )
         )
-    if status and status != "all":
-        # 最近一次执行（按 id 倒序取第一条）的状态；none 表示还没有任何执行记录
+    result_filter, state_filter = split_status_params(status, run_status)
+    if result_filter or state_filter:
+        # 最近一次执行（按 id 倒序取第一条）的状态
         latest_status = (
             select(UploadExecution.status)
             .where(
@@ -303,7 +310,14 @@ async def list_upload_tasks(
             .correlate(UploadTask)
             .scalar_subquery()
         )
-        stmt = stmt.where(latest_status.is_(None) if status == "none" else latest_status == status)
+        if result_filter:
+            stmt = stmt.where(latest_status == result_filter)
+        if state_filter == "running":
+            stmt = stmt.where(latest_status == "running")
+        elif state_filter == "never":
+            stmt = stmt.where(latest_status.is_(None))
+        elif state_filter == "idle":
+            stmt = stmt.where(latest_status.is_not(None), latest_status != "running")
     total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     if sort_field == "name":
         stmt = stmt.order_by(UploadTask.name.desc() if desc else UploadTask.name.asc())
@@ -322,6 +336,9 @@ async def list_upload_tasks(
     for item in items:
         execution = latest.get(item["id"])
         item["last_execution"] = execution_to_dict(execution) if execution else None
+        latest_status = execution.status if execution else None
+        item["run_state"] = derive_run_state(latest_status)
+        item["last_result"] = latest_status if latest_status and latest_status != "running" else None
     return items, total
 
 
@@ -719,6 +736,7 @@ async def history_summary(
     db: AsyncSession,
     keyword: Optional[str] = None,
     status: Optional[str] = None,
+    run_status: Optional[str] = None,
     task_status: Optional[str] = None,
     start_time: Optional[date] = None,
     end_time: Optional[date] = None,
@@ -773,6 +791,12 @@ async def history_summary(
                 "is_active": bool(task.is_active),
                 "total_executions": counts.get(task.id, 0),
                 "last_execution": execution_to_dict(execution) if execution else None,
+                "run_state": derive_run_state(execution.status if execution else None),
+                "last_result": (
+                    execution.status
+                    if execution and execution.status != "running"
+                    else None
+                ),
                 "_time": (execution.finished_time or execution.started_time or execution.created_time)
                 if execution
                 else None,
@@ -798,11 +822,15 @@ async def history_summary(
             if needle
             in f"{row['task_name']} {row['local_dir'] or ''} {row['remote_dir'] or ''}".lower()
         ]
-    if status and status != "all":
-        if status == "none":
-            rows = [row for row in rows if row["last_execution"] is None]
-        else:
-            rows = [row for row in rows if (row["last_execution"] or {}).get("status") == status]
+    result_filter, state_filter = split_status_params(status, run_status)
+    if result_filter and result_filter != "all":
+        rows = [
+            row
+            for row in rows
+            if (row["last_execution"] or {}).get("status") == result_filter
+        ]
+    if state_filter:
+        rows = [row for row in rows if row.get("run_state") == state_filter]
     if start_time is not None:
         lower = datetime.combine(start_time, time.min)
         rows = [row for row in rows if row["_time"] is not None and row["_time"] >= lower]

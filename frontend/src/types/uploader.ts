@@ -37,6 +37,8 @@ export interface UploadRenamePreviewResponse {
 }
 
 /** 上传任务。 */
+import type { RunState } from './openlist'
+
 export interface UploadTask {
   id: number
   name: string
@@ -55,6 +57,9 @@ export interface UploadTask {
   is_active: boolean
   /** 最近一次执行（列表接口返回；详情/创建接口不带此字段）。 */
   last_execution?: UploadExecutionSummary | null
+  /** 运行状态与最近一次已结束的执行结果（任务层派生）。 */
+  run_state?: RunState
+  last_result?: string | null
   created_time: string | null
   updated_time: string | null
 }

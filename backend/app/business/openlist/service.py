@@ -43,7 +43,12 @@ from app.core.models import (
     OpenListTask,
 )
 from app.core.settings import settings
-from app.utils.helpers import normalize_sort, task_status_filter
+from app.utils.helpers import (
+    derive_run_state,
+    normalize_sort,
+    split_status_params,
+    task_status_filter,
+)
 
 # 用户提供的默认 OpenList 服务器配置（可通过全局配置页修改）
 DEFAULT_VIDEO_FORMATS = "mp4,mkv,avi,wmv,flv,mov,webm,ts"
@@ -716,15 +721,18 @@ async def list_tasks(
     keyword: Optional[str] = None,
     server_id: Optional[int] = None,
     status: Optional[str] = None,
+    run_status: Optional[str] = None,
     task_status: Optional[str] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
     page: Optional[int] = None,
     page_size: Optional[int] = None,
 ) -> tuple[list[dict], int]:
-    """任务列表：关键字 / 执行状态 / 任务状态筛选、排序与分页全部在服务端完成。
+    """任务列表：关键字 / 执行结果 / 运行状态 / 任务状态筛选、排序与分页全部在服务端完成。
 
     ``task_status`` 为任务状态（启用 / 停用），缺省只返回启用任务；
+    ``status`` 为执行结果（success / fail / cancelled），``run_status`` 为运行状态
+    （running / idle / never），旧的 ``status=running|none`` 仍按运行状态兼容处理；
     ``page`` 为空时返回全部（供开始执行页的勾选列表复用）。
     """
     sort_field, desc = normalize_sort(sort, order, _TASK_SORT_FIELDS, "created_time")
@@ -745,13 +753,17 @@ async def list_tasks(
         stmt = stmt.where(OpenListTask.server_id == server_id)
 
     last_time = _latest_execution_expr(_execution_time_expr())
-    if status:
-        last_status = _latest_execution_expr(OpenListExecution.status)
-        if status == "none":
-            stmt = stmt.where(last_status.is_(None))
-        else:
-            # 一个状态一个筛选值：失败与已取消分别可选，不再合并为「异常」
-            stmt = stmt.where(last_status == status)
+    result_filter, state_filter = split_status_params(status, run_status)
+    last_status = _latest_execution_expr(OpenListExecution.status)
+    if result_filter:
+        # 执行结果只包含已结束的结局：成功 / 失败 / 已取消
+        stmt = stmt.where(last_status == result_filter)
+    if state_filter == "running":
+        stmt = stmt.where(last_status == "running")
+    elif state_filter == "never":
+        stmt = stmt.where(last_status.is_(None))
+    elif state_filter == "idle":
+        stmt = stmt.where(last_status.is_not(None), last_status != "running")
 
     total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     if sort_field == "name":
@@ -777,7 +789,12 @@ async def list_tasks(
     tasks = list(result.scalars())
     last_execs = await _last_executions(db, [t.id for t in tasks])
     servers = await _load_task_servers(db, tasks)
-    return [task_to_dict(t, last_execs.get(t.id), servers.get(t.server_id)) for t in tasks], total
+    items = [task_to_dict(t, last_execs.get(t.id), servers.get(t.server_id)) for t in tasks]
+    for item in items:
+        latest = (item.get("last_execution") or {}).get("status")
+        item["run_state"] = derive_run_state(latest)
+        item["last_result"] = latest if latest and latest != "running" else None
+    return items, total
 
 
 async def _last_executions(db: AsyncSession, task_ids: list[int]) -> dict[int, OpenListExecution]:
@@ -1134,6 +1151,7 @@ async def history_summary(
     server_id: Optional[int] = None,
     keyword: Optional[str] = None,
     status: Optional[str] = None,
+    run_status: Optional[str] = None,
     task_status: Optional[str] = None,
     start_time: Optional[date] = None,
     end_time: Optional[date] = None,
@@ -1144,7 +1162,9 @@ async def history_summary(
 ) -> tuple[list[dict], int, dict]:
     """任务概览：每个任务最近一次执行 + 目录执行最近一次（服务端筛选、排序与分页）。
 
-    ``task_status`` 为任务状态筛选（缺省只统计启用任务）；
+    ``task_status`` 为任务状态筛选（缺省只统计启用任务）；``status`` 为执行结果
+    （success / fail / cancelled），``run_status`` 为运行状态（running / idle / never），
+    旧的 ``status=running|none`` 仍按运行状态兼容处理；
     ``start_time`` / ``end_time`` 为北京时间日期，按最近一次执行时间过滤（含首尾两天）；
     返回值第三项为概览计数（任务数 / 有记录数 / 异常数），供页面顶部的统计徽标使用。
     """
@@ -1162,6 +1182,7 @@ async def history_summary(
     rows: list[dict[str, Any]] = []
     for task in tasks:
         execution = last.get(task.id)
+        latest_status = execution.status if execution else None
         rows.append(
             {
                 "task_id": task.id,
@@ -1170,6 +1191,8 @@ async def history_summary(
                 "process_path": task.process_path,
                 "is_active": bool(task.is_active),
                 "execution": execution_to_dict(execution) if execution else None,
+                "run_state": derive_run_state(latest_status),
+                "last_result": latest_status if latest_status and latest_status != "running" else None,
                 "stats": stats.get(task.id, _EMPTY_STATS),
                 "_time": (execution.started_time or execution.created_time) if execution else None,
                 "_created": task.created_time,
@@ -1191,6 +1214,8 @@ async def history_summary(
                 "process_path": last_dir_execution.process_path or "",
                 "is_active": None,
                 "execution": execution_to_dict(last_dir_execution),
+                "run_state": derive_run_state(last_dir_execution.status),
+                "last_result": None,
                 "stats": stats.get(0, _EMPTY_STATS),
                 "_time": last_dir_execution.started_time or last_dir_execution.created_time,
                 "_created": None,
@@ -1212,12 +1237,12 @@ async def history_summary(
             for row in rows
             if needle in f"{row['task_name']} {row['process_path'] or ''}".lower()
         ]
-    if status and status != "all":
-        if status == "none":
-            rows = [row for row in rows if row["execution"] is None]
-        else:
-            # 「失败」只匹配 fail；「已取消」单独可选，与异常统计（fail + cancelled）区分
-            rows = [row for row in rows if (row["execution"] or {}).get("status") == status]
+    result_filter, state_filter = split_status_params(status, run_status)
+    if result_filter and result_filter != "all":
+        # 「失败」只匹配 fail；「已取消」单独可选，与异常统计（fail + cancelled）区分
+        rows = [row for row in rows if (row["execution"] or {}).get("status") == result_filter]
+    if state_filter:
+        rows = [row for row in rows if row.get("run_state") == state_filter]
 
     # 执行时间范围按北京时间自然日过滤：含开始日 00:00:00 起，到结束日次日 00:00 前
     if start_time is not None:

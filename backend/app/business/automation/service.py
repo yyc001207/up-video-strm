@@ -31,7 +31,12 @@ from app.core.models.openlist.task import OpenListTask
 from app.core.models.uploader import UploadTask
 from app.core.models.uploader.execution import UploadExecution
 from app.core.settings import settings
-from app.utils.helpers import normalize_sort, task_status_filter
+from app.utils.helpers import (
+    derive_run_state,
+    normalize_sort,
+    split_status_params,
+    task_status_filter,
+)
 
 _OPENLIST_MODES = {"incremental", "full", "strm_only"}
 _MAX_SAMPLE_FILES = 20
@@ -232,13 +237,17 @@ async def list_tasks(
     page: int = 1,
     page_size: int = 20,
     status: Optional[str] = None,
+    run_status: Optional[str] = None,
     task_status: Optional[str] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """自动化任务列表：关键字 / 运行状态 / 任务状态 / 执行时间筛选、排序与分页全部在服务端完成。
+    """自动化任务列表：关键字 / 执行结果 / 运行状态 / 任务状态 / 执行时间筛选、排序与分页。
 
     ``task_status`` 为任务状态（启用 / 停用），缺省只返回启用任务；
+    ``status`` 为最近一轮的执行结果（success / partial / fail / cancelled），
+    ``run_status`` 为运行状态（running / idle / never），旧的 ``status=running|idle|none``
+    仍按运行状态兼容处理；
     ``start_time`` / ``end_time`` 为北京时间日期，按最近一次运行时间过滤（含首尾两天）。
     """
     sort_field, desc = normalize_sort(
@@ -251,15 +260,13 @@ async def list_tasks(
     if keyword:
         like = f"%{keyword.strip()}%"
         stmt = stmt.where(AutomationTask.name.like(like))
-    if status in ("running", "idle"):
-        # 运行态只存在于进程内的运行实例表，转成 id 白名单 / 黑名单交给 SQL
-        running_ids = [task_id for task_id in registry.RUNNING if registry.is_running(task_id)]
-        if status == "running":
-            if not running_ids:
-                return [], 0
-            stmt = stmt.where(AutomationTask.id.in_(running_ids))
-        elif running_ids:
-            stmt = stmt.where(AutomationTask.id.notin_(running_ids))
+    result_filter, state_filter = split_status_params(status, run_status)
+    # 旧口径：status=idle 曾表示「不在运行」，按运行状态处理
+    if (status or "").strip().lower() == "idle":
+        state_filter, result_filter = "idle", None
+    # 运行状态与执行结果依赖「最近一轮」，SQL 里没有可靠的聚合子查询位置，
+    # 统一在取数后按 Python 计算（自动追更任务数量级有限，代价可接受）。
+    running_ids = {task_id for task_id in registry.RUNNING if registry.is_running(task_id)}
     last_run = (
         select(func.max(_run_time_expr()))
         .where(AutomationRun.task_id == AutomationTask.id)
@@ -271,7 +278,6 @@ async def list_tasks(
         stmt = stmt.where(last_run >= datetime.combine(start_time, time.min))
     if end_time is not None:
         stmt = stmt.where(last_run < datetime.combine(end_time + timedelta(days=1), time.min))
-    total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     if sort_field == "name":
         stmt = stmt.order_by(AutomationTask.name.desc() if desc else AutomationTask.name.asc())
         stmt = stmt.order_by(AutomationTask.id.desc() if desc else AutomationTask.id.asc())
@@ -290,10 +296,47 @@ async def list_tasks(
         )
         stmt = stmt.order_by(AutomationTask.id.desc() if desc else AutomationTask.id.asc())
 
-    rows = (
-        await db.scalars(stmt.offset((page - 1) * page_size).limit(page_size))
-    ).all()
-    return await _to_dicts(db, list(rows)), total
+    rows = list((await db.scalars(stmt)).all())
+    status_map = await _last_run_statuses(db, [task.id for task in rows])
+
+    def state_of(task_id: int) -> str:
+        if task_id in running_ids:
+            return "running"
+        return derive_run_state(status_map.get(task_id))
+
+    filtered: list[AutomationTask] = []
+    for task in rows:
+        latest = status_map.get(task.id)
+        result = latest if latest and latest != "running" else None
+        if result_filter and result != result_filter:
+            continue
+        if state_filter and state_of(task.id) != state_filter:
+            continue
+        filtered.append(task)
+    total = len(filtered)
+    page_rows = filtered[(page - 1) * page_size : page * page_size]
+    items = await _to_dicts(db, page_rows)
+    for item in items:
+        latest = status_map.get(item["id"])
+        item["run_state"] = state_of(item["id"])
+        item["last_result"] = latest if latest and latest != "running" else None
+    return items, total
+
+
+async def _last_run_statuses(db: AsyncSession, task_ids: list[int]) -> dict[int, Optional[str]]:
+    """批量取每个任务最近一轮的 ``status``（无记录时不出现在返回值中）。"""
+    if not task_ids:
+        return {}
+    result = await db.execute(
+        select(AutomationRun.task_id, AutomationRun.status, _run_time_expr())
+        .where(AutomationRun.task_id.in_(task_ids))
+        .order_by(_run_time_expr().desc(), AutomationRun.id.desc())
+    )
+    statuses: dict[int, Optional[str]] = {}
+    for task_id, status, _time in result:
+        if task_id not in statuses:
+            statuses[int(task_id)] = status
+    return statuses
 
 
 async def get_task(db: AsyncSession, task_id: int) -> AutomationTask:

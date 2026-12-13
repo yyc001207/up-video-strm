@@ -53,6 +53,9 @@ export interface OpenListConfig {
 /** 任务状态筛选：enabled 启用（页面默认）/ disabled 停用 / all 全部。 */
 export type TaskStatusFilter = 'enabled' | 'disabled' | 'all'
 
+/** 运行状态（任务层派生）：running 运行中 / idle 空闲 / never 未执行。 */
+export type RunState = 'running' | 'idle' | 'never'
+
 export interface OpenListTask {
   id: number
   server_id: number | null
@@ -64,6 +67,9 @@ export interface OpenListTask {
   pause_time: string | null
   /** 任务状态：true 启用 / false 停用（与执行状态互相独立）。 */
   is_active: boolean
+  /** 运行状态与最近一次已结束的执行结果（列表接口返回）。 */
+  run_state?: RunState
+  last_result?: string | null
   created_time: string | null
   updated_time: string | null
   last_execution: OpenListExecution | null
@@ -149,6 +155,10 @@ export interface HistorySummaryItem {
   process_path: string
   /** 任务状态（「目录执行」汇总行没有任务，返回 null）。 */
   is_active?: boolean | null
+  /** 运行状态（任务层派生）：running 运行中 / idle 空闲 / never 未执行。 */
+  run_state?: RunState
+  /** 最近一次已结束的执行结果（运行中或无记录时为 null）。 */
+  last_result?: string | null
   execution: OpenListExecution | null
   /** 执行统计，旧接口未返回时按 0 处理 */
   stats?: HistorySummaryStats

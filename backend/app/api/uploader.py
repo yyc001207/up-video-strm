@@ -76,8 +76,10 @@ async def list_upload_tasks(
         default="enabled", description="按任务状态筛选：enabled 启用（默认）/ disabled 停用 / all 全部"
     ),
     status: Optional[str] = Query(
-        default=None,
-        description="按最近一次执行结果筛选：running / success / fail / cancelled / none（从未执行）",
+        default=None, description="按最近一次执行结果筛选：success / fail / cancelled"
+    ),
+    run_status: Optional[str] = Query(
+        default=None, description="按运行状态筛选：running 运行中 / idle 空闲 / never 未执行"
     ),
     sort: Optional[str] = Query(default=None, description="排序字段：created_time / name / id"),
     order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
@@ -90,6 +92,7 @@ async def list_upload_tasks(
         keyword=keyword,
         task_status=task_status,
         status=status,
+        run_status=run_status,
         sort=sort,
         order=order,
         page=page,
@@ -190,7 +193,12 @@ async def list_execution_logs(
 @router.get("/history", summary="历史汇总（按任务：最近执行 + 执行次数；服务端筛选/排序/分页）")
 async def history_summary(
     keyword: Optional[str] = Query(default=None, max_length=128),
-    status: Optional[str] = Query(default=None, description="按最近一次执行状态筛选"),
+    status: Optional[str] = Query(
+        default=None, description="按最近一次执行结果筛选：success / fail / cancelled"
+    ),
+    run_status: Optional[str] = Query(
+        default=None, description="按运行状态筛选：running 运行中 / idle 空闲 / never 未执行"
+    ),
     task_status: Optional[str] = Query(
         default="enabled", description="按任务状态筛选：enabled 启用（默认）/ disabled 停用 / all 全部"
     ),
@@ -206,6 +214,7 @@ async def history_summary(
         db,
         keyword=keyword,
         status=status,
+        run_status=run_status,
         task_status=task_status,
         start_time=start_time,
         end_time=end_time,

@@ -17,7 +17,14 @@ import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
-import { TASK_STATUS_FILTER_OPTIONS, TASK_STATUS_LABELS } from '@/utils/status'
+import {
+  AUTOMATION_RESULT_FILTER_OPTIONS,
+  RUN_STATE_FILTER_OPTIONS,
+  TASK_STATUS_FILTER_OPTIONS,
+  TASK_STATUS_LABELS,
+  runStateText,
+  runStateTone
+} from '@/utils/status'
 import { usePolling } from '@/composables/usePolling'
 import { formatDateTime, formatRelativeTime } from '@/utils/date'
 import type {
@@ -52,7 +59,8 @@ const columns: QueryTableColumn[] = [
   { key: 'strm', title: 'STRM 任务', minWidth: 150 },
   { key: 'params', title: '运行参数', minWidth: 190 },
   { key: 'active', title: '任务状态', width: 100 },
-  { key: 'status', title: '运行状态', width: 120 },
+  { key: 'result', title: '执行结果', width: 110 },
+  { key: 'run_state', title: '运行状态', width: 120 },
   { key: 'scan', title: '最近扫描', width: 150, sortable: true },
   { key: 'created', title: '创建时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 168, align: 'right', fixed: 'right' }
@@ -77,13 +85,17 @@ const searchFields: SearchField[] = [
   {
     // 运行态只有这两个值，来自进程内运行实例表（不落库），与执行结果无关
     name: 'status',
+    label: '执行结果',
+    type: 'select',
+    placeholder: '全部结果',
+    options: AUTOMATION_RESULT_FILTER_OPTIONS
+  },
+  {
+    name: 'run_status',
     label: '运行状态',
     type: 'select',
     placeholder: '全部运行状态',
-    options: [
-      { label: '运行中', value: 'running' },
-      { label: '空闲', value: 'idle' }
-    ]
+    options: RUN_STATE_FILTER_OPTIONS
   }
 ]
 
@@ -99,10 +111,12 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Au
   const keyword = String(params.search.keyword ?? '').trim()
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const status = String(params.search.status ?? 'all') || 'all'
+  const runStatus = String(params.search.run_status ?? 'all') || 'all'
   const res = await automationApi.listTasks({
     ...(keyword ? { keyword } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
     ...(status !== 'all' ? { status } : {}),
+    ...(runStatus !== 'all' ? { run_status: runStatus } : {}),
     ...sortParams(params),
     page: params.page,
     page_size: params.pageSize
@@ -415,9 +429,15 @@ onBeforeUnmount(() => {
         </span>
       </template>
 
-      <template #cell-status="{ row }">
-        <StatusPill v-if="row.is_running" status="running" :breathe="false" />
-        <span v-else class="pill pill--idle"><i />空闲</span>
+      <template #cell-result="{ row }">
+        <StatusPill v-if="row.last_result" :status="row.last_result" :breathe="false" />
+        <span v-else class="sub-meta">—</span>
+      </template>
+
+      <template #cell-run_state="{ row }">
+        <span class="pill" :class="runStateTone(row.run_state)">
+          <i />{{ runStateText(row.run_state) }}
+        </span>
       </template>
 
       <template #cell-scan="{ row }">

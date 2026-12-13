@@ -30,6 +30,17 @@
 
 - 暂无。
 
+## [5.11.0] - 2026-12-13（非正式版本）
+
+**级别：MINOR（任务状态体系改为三维：任务状态 / 执行结果 / 运行状态）** · 代码见 `待补`
+
+- **三维拆分**：新增任务层「运行状态」`run_state`（`running` 运行中 / `idle` 空闲 / `never` 未执行）；「运行中」「未执行」从执行结果中移除，执行结果只保留已结束的 `success / fail / cancelled`（自动追更另有 `partial`）。任务列表与运行记录（一级概览）都返回 `is_active`、`last_result`、`run_state` 三个字段，并同时展示三列、各自可筛。
+- **接口**：三个模块的任务列表与运行记录概览新增 `run_status` 参数；`status` 改为只筛执行结果（`fail` 只匹配失败）。旧调用 `status=running|none`（自动追更 `idle`）自动折算到 `run_status`，响应结构不变，保持兼容。
+- **派生规则**（`app/utils/helpers.py`）：`derive_run_state` 按最近一次执行判定运行状态，`split_status_params` 负责新旧参数兼容；自动追更的运行中仍取自进程内运行实例表，`idle/never` 由轮次记录判定；`last_result` 在运行中或无记录时为 `null`。
+- **前端**：`status.ts` 新增 `RUN_STATE_LABELS` / `RUN_STATE_FILTER_OPTIONS` / `runStateText` / `runStateTone` 与 `AUTOMATION_RESULT_FILTER_OPTIONS`，执行结果选项收敛为成功 / 失败 / 已取消；六个列表页新增运行状态列与筛选，执行结果列在运行中/未执行时显示「—」；二级执行记录保留记录级「进行中」胶囊，但筛选不再提供进行中/未执行。
+- **文档**：重写 `docs/rules/status-model.md`（三维定义、派生规则、接口参数与兼容、筛选对照），同步 `docs/rules/backend.md` 第 15 条、`docs/rules/frontend.md` 状态命名约定、`manual/用户手册.md`（1.4 核心概念、3.7 / 3.9.3 列表与查询区）。
+- **测试**：新增 `test_three_state_model`（三维字段与筛选）、更新自动追更运行状态用例为 `run_status` 语义，后端相关回归 64 项通过；前端 `npm run type-check`、`npm run test`（78 项）、`npm run build` 全部通过。
+
 ## [5.10.1] - 2026-12-13（非正式版本）
 
 **级别：PATCH（修复选择框残留 `all`：初始查询不再写入已移除的取值）** · 代码见 `aca7a76`

@@ -31,7 +31,12 @@ router = APIRouter()
 @router.get("/tasks", summary="自动化任务列表")
 async def list_tasks(
     keyword: Optional[str] = None,
-    status: Optional[str] = Query(default=None, description="运行状态：running / idle"),
+    status: Optional[str] = Query(
+        default=None, description="按最近一轮执行结果筛选：success / partial / fail / cancelled"
+    ),
+    run_status: Optional[str] = Query(
+        default=None, description="按运行状态筛选：running 运行中 / idle 空闲 / never 未执行"
+    ),
     task_status: Optional[str] = Query(
         default="enabled", description="任务状态：enabled 启用（默认）/ disabled 停用 / all 全部"
     ),
@@ -49,6 +54,7 @@ async def list_tasks(
         page=page,
         page_size=page_size,
         status=status,
+        run_status=run_status,
         task_status=task_status,
         start_time=start_time,
         end_time=end_time,

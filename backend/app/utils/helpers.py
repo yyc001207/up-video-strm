@@ -26,6 +26,30 @@ def normalize_sort(
     return field, (order or "").strip().lower() != "asc"
 
 
+def derive_run_state(latest_status: Optional[str]) -> str:
+    """任务运行状态（任务层派生值）：running 运行中 / idle 空闲 / never 未执行。
+
+    @param latest_status 最近一次执行的 ``status``（没有执行记录时传 None）
+    @return ``running`` / ``idle`` / ``never``
+    """
+    if latest_status is None:
+        return "never"
+    return "running" if latest_status == "running" else "idle"
+
+
+def split_status_params(status: Optional[str], run_status: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """兼容旧参数：``status=running|none`` 曾用于表达运行状态，现拆到 ``run_status``。
+
+    @return (执行结果筛选值, 运行状态筛选值)，两者均为 None 表示不筛
+    """
+    result = (status or "").strip().lower() or None
+    state = (run_status or "").strip().lower() or None
+    if result in ("running", "none", "never"):
+        state = state or ("running" if result == "running" else "never")
+        result = None
+    return result, state
+
+
 def task_status_filter(column, task_status: Optional[str]):
     """任务状态筛选条件：enabled 启用 / disabled 停用 / all 或空值不筛选。
 

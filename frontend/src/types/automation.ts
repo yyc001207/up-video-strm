@@ -26,6 +26,10 @@ export interface AutomationTask {
   is_running: boolean
   /** 任务状态：true 启用 / false 停用（与运行状态互相独立）。 */
   is_active: boolean
+  /** 运行状态（任务层派生）：running 运行中 / idle 空闲 / never 未执行。 */
+  run_state?: 'running' | 'idle' | 'never'
+  /** 最近一轮已结束的执行结果（运行中或无记录时为 null）。 */
+  last_result?: string | null
   created_time: string | null
   updated_time: string | null
 }

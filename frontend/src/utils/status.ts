@@ -23,33 +23,62 @@ export const TASK_STATUS_FILTER_OPTIONS = [
   { label: '停用任务', value: 'disabled' }
 ]
 
-/** 执行结果（`execution.status`）文案：与 `StatusPill` 的胶囊保持一致。 */
+/** 执行结果（已结束的执行）：成功 / 失败 / 已取消（自动追更轮次另有「部分成功」）。 */
 export const EXECUTION_RESULT_LABELS = {
-  running: '运行中',
   success: '成功',
   fail: '失败',
   cancelled: '已取消'
 } as const
 
-/** 「没有执行记录」的文案：派生展示态，不是执行结果枚举值。 */
-export const NO_EXECUTION_LABEL = '未执行'
+/** 运行状态（任务层派生）：运行中 / 空闲 / 未执行。 */
+export const RUN_STATE_LABELS = {
+  running: '运行中',
+  idle: '空闲',
+  never: '未执行'
+} as const
+
+/** 运行状态文案（缺省字段按「空闲」兜底，避免旧数据无值）。 */
+export function runStateText(state?: string | null): string {
+  if (state === 'running') return RUN_STATE_LABELS.running
+  if (state === 'never') return RUN_STATE_LABELS.never
+  return RUN_STATE_LABELS.idle
+}
+
+/** 运行状态胶囊色调：运行中蓝点、空闲灰、未执行更浅。 */
+export function runStateTone(state?: string | null): string {
+  if (state === 'running') return 'pill--running'
+  if (state === 'never') return 'pill--cancelled'
+  return 'pill--idle'
+}
+
+/** 运行状态筛选选项（不含「全部」，留空即全部）。 */
+export const RUN_STATE_FILTER_OPTIONS = [
+  { label: RUN_STATE_LABELS.running, value: 'running' },
+  { label: RUN_STATE_LABELS.idle, value: 'idle' },
+  { label: RUN_STATE_LABELS.never, value: 'never' }
+]
 
 /**
  * 一级概览的执行结果筛选选项：一个状态一个选项，不再用「异常」合并失败与已取消。
  * 不含「全部」——除任务状态外，选择框留空即表示查全部（占位文案负责提示）。
  */
 export const EXECUTION_RESULT_FILTER_OPTIONS = [
-  { label: '执行中', value: 'running' },
   { label: '成功', value: 'success' },
   { label: '失败', value: 'fail' },
-  { label: '已取消', value: 'cancelled' },
-  { label: NO_EXECUTION_LABEL, value: 'none' }
+  { label: '已取消', value: 'cancelled' }
 ]
 
 /** 二级执行记录的筛选选项：与概览同一套取值，同样不提供「全部」（留空即全部）。 */
 export const EXECUTION_DETAIL_FILTER_OPTIONS = [
-  { label: '执行中', value: 'running' },
   { label: '成功', value: 'success' },
+  { label: '失败', value: 'fail' },
+  { label: '已取消', value: 'cancelled' }
+]
+
+/** 自动追更任务的执行结果筛选选项：多「部分成功」。 */
+export const AUTOMATION_RESULT_FILTER_OPTIONS = [
+  { label: '成功', value: 'success' },
+  { label: '部分成功', value: 'partial' },
   { label: '失败', value: 'fail' },
   { label: '已取消', value: 'cancelled' }
 ]

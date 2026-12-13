@@ -3,7 +3,7 @@
  * 自动追更 · 运行记录（/automation/history）。
  *
  * 两级结构对齐 STRM / 云盘上传运行记录：
- *   一级「任务记录概览」：按任务汇总最近执行时间、轮次与运行状态（服务端筛选/排序/分页，
+ *   一级「任务记录概览」：按任务汇总任务状态、最近执行时间、轮次与运行状态（服务端筛选/排序/分页，
  *   默认按最后执行时间倒序，表头图标切换升降序），点「查看记录」进入二级；
  *   二级「执行记录」：该任务全部轮次（服务端分页与按运行时间升降序），行内「日志」打开与
  *   STRM 一致的执行记录抽屉（摘要 + 统计 + 键值 + 完整日志），可跳转运行详情。
@@ -79,7 +79,8 @@ const listColumns: QueryTableColumn[] = [
   // { key: 'scan', title: '最近扫描', width: 190 },
   { key: 'last', title: '最近执行', width: 180, sortable: true },
   { key: 'round', title: '轮次', width: 100, align: 'right' },
-  { key: 'status', title: '状态', width: 120 },
+  { key: 'task_status', title: '任务状态', width: 100 },
+  { key: 'status', title: '运行状态', width: 110 },
   { key: 'actions', title: '操作', width: 64, align: 'right', fixed: 'right' }
 ]
 
@@ -100,9 +101,9 @@ const listFields: SearchField[] = [
     name: 'status',
     label: '运行状态',
     type: 'select',
-    placeholder: '全部状态',
+    placeholder: '全部运行状态',
     options: [
-      { label: '全部状态', value: 'all' },
+      { label: '全部运行状态', value: 'all' },
       { label: '运行中', value: 'running' },
       { label: '空闲', value: 'idle' }
     ]
@@ -155,7 +156,7 @@ const viewingDetail = computed(() => detailTaskId.value !== null)
 
 const detailColumns: QueryTableColumn[] = [
   { key: 'round', title: '执行记录', width: 190, sortable: true },
-  { key: 'status', title: '状态', width: 110 },
+  { key: 'status', title: '执行结果', width: 110 },
   { key: 'phase', title: '阶段', width: 150 },
   { key: 'new', title: '新增文件', width: 100, align: 'right' },
   { key: 'skipped', title: '跳过文件', width: 100, align: 'right' },
@@ -168,11 +169,11 @@ const detailColumns: QueryTableColumn[] = [
 const detailFields: SearchField[] = [
   {
     name: 'status',
-    label: '结果',
+    label: '执行结果',
     type: 'select',
-    placeholder: '全部结果',
+    placeholder: '全部执行结果',
     options: [
-      { label: '全部结果', value: 'all' },
+      { label: '全部执行结果', value: 'all' },
       { label: '运行中', value: 'running' },
       { label: '成功', value: 'success' },
       { label: '部分成功', value: 'partial' },
@@ -387,13 +388,20 @@ onMounted(() => {
         <div class="cell-main row-clickable" @click="openDetail(row)">
           <div class="l1">
             <span class="nm" :title="row.name">{{ row.name }}</span>
-            <span v-if="row.is_active === false" class="chip chip--sm">已停用</span>
             <span v-if="row.is_running" class="live-dot" title="任务正在运行" />
           </div>
           <div class="l2" :title="`${row.upload_task_name} → ${row.openlist_task_name}`">
             {{ row.upload_task_name || '—' }} → {{ row.openlist_task_name || '—' }}
           </div>
         </div>
+      </template>
+
+      <template #cell-task-status="{ row }">
+        <span v-if="row.is_active === null || row.is_active === undefined" class="sub-meta">—</span>
+        <span v-else class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
+          <i />
+          {{ row.is_active ? '启用' : '停用' }}
+        </span>
       </template>
 
       <template #cell-upload="{ row }">
@@ -444,7 +452,7 @@ onMounted(() => {
           :title="hasFilter ? '没有符合条件的任务' : '还没有可查看的任务'"
           :description="
             hasFilter
-              ? '调整任务关键字或状态后重新查询。'
+              ? '调整任务关键字、任务状态或运行状态后重新查询。'
               : '先创建自动追更任务并启动一轮，这里会按任务汇总运行记录。'
           "
           :action-text="hasFilter ? '清除查询条件' : '去添加任务'"
@@ -618,6 +626,7 @@ onMounted(() => {
         <div>
           <h2>
             {{ runDetail.task_name }}
+            <span class="sub-meta">执行结果</span>
             <span class="pill" :class="statusTone(runDetail.status)"><i />{{ statusText(runDetail.status) }}</span>
           </h2>
           <div class="path">#{{ runDetail.id }} · 第 {{ runDetail.round_no }} 轮 · {{ phaseText(runDetail.phase) }}</div>

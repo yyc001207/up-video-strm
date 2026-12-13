@@ -50,6 +50,7 @@ const overview = ref<HistoryOverviewMeta>({ total: 0, with_record: 0, abnormal: 
 
 const listColumns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 240 },
+  { key: 'task_status', title: '任务状态', width: 100 },
   { key: 'count', title: '执行次数', width: 170 },
   { key: 'last', title: '最近执行', width: 170, sortable: true },
   { key: 'videos', title: '累计视频', width: 110, align: 'right' },
@@ -72,11 +73,11 @@ const listFields: SearchField[] = [
   },
   {
     name: 'status',
-    label: '最近状态',
+    label: '最近执行结果',
     type: 'select',
-    placeholder: '全部状态',
+    placeholder: '全部结果',
     options: [
-      { label: '全部状态', value: 'all' },
+      { label: '全部结果', value: 'all' },
       { label: '执行中', value: 'running' },
       { label: '成功', value: 'success' },
       { label: '异常', value: 'fail' },
@@ -137,18 +138,18 @@ const detailColumns: QueryTableColumn[] = [
   { key: 'videos', title: '视频', width: 130 },
   { key: 'subtitles', title: '字幕', width: 110, align: 'right' },
   { key: 'duration', title: '用时', width: 100 },
-  { key: 'status', title: '状态', width: 120 },
+  { key: 'status', title: '执行结果', width: 120 },
   { key: 'actions', title: '操作', width: 104, align: 'right', fixed: 'right' }
 ]
 
 const detailFields: SearchField[] = [
   {
     name: 'status',
-    label: '结果',
+    label: '执行结果',
     type: 'select',
-    placeholder: '全部结果',
+    placeholder: '全部执行结果',
     options: [
-      { label: '全部结果', value: 'all' },
+      { label: '全部执行结果', value: 'all' },
       { label: '成功', value: 'success' },
       { label: '失败', value: 'fail' },
       { label: '已取消', value: 'cancelled' },
@@ -371,10 +372,17 @@ onMounted(async () => {
         <div class="cell-main row-clickable" @click="openDetail(row)">
           <div class="l1">
             <span class="nm" :title="row.task_name">{{ row.task_name }}</span>
-            <span v-if="row.is_active === false" class="chip chip--sm">已停用</span>
           </div>
           <div class="l2" :title="row.process_path">{{ row.process_path || '—' }}</div>
         </div>
+      </template>
+
+      <template #cell-task-status="{ row }">
+        <span v-if="row.is_active === null || row.is_active === undefined" class="sub-meta">—</span>
+        <span v-else class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
+          <i />
+          {{ row.is_active ? '启用' : '停用' }}
+        </span>
       </template>
 
       <template #cell-count="{ row }">
@@ -427,7 +435,7 @@ onMounted(async () => {
           :title="hasFilter ? '没有符合条件的任务' : '还没有任务记录'"
           :description="
             hasFilter
-              ? '调整任务名称或最近状态后重新查询，处理路径也参与关键字匹配。'
+              ? '调整任务名称、任务状态或最近执行结果后重新查询，处理路径也参与关键字匹配。'
               : '先创建任务并执行一次，这里会按任务汇总执行次数、最近状态与异常数量。'
           "
           :action-text="hasFilter ? '清除查询条件' : '去添加任务'"
@@ -595,6 +603,7 @@ onMounted(async () => {
         <div>
           <h2>
             {{ detailExecution.task_name }}
+            <span class="sub-meta">执行结果</span>
             <StatusPill :status="detailExecution.status" :breathe="false" />
           </h2>
           <div class="path">#{{ detailExecution.id }} · {{ detailExecution.process_path || '—' }}</div>

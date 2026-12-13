@@ -65,6 +65,7 @@ const refreshing = ref(false)
 
 const listColumns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 260 },
+  { key: 'task_status', title: '任务状态', width: 100 },
   { key: 'season', title: '季数 / 起始集', width: 140 },
   { key: 'last', title: '最近执行', width: 170, sortable: true },
   { key: 'files', title: '文件', width: 120, align: 'right' },
@@ -88,11 +89,11 @@ const listFields: SearchField[] = [
   },
   {
     name: 'status',
-    label: '最近状态',
+    label: '最近执行结果',
     type: 'select',
-    placeholder: '全部状态',
+    placeholder: '全部结果',
     options: [
-      { label: '全部状态', value: 'all' },
+      { label: '全部结果', value: 'all' },
       { label: '成功', value: 'success' },
       { label: '失败', value: 'fail' },
       { label: '已取消', value: 'cancelled' },
@@ -160,7 +161,7 @@ const viewingDetail = computed(() => detailTaskId.value !== null)
 
 const detailColumns: QueryTableColumn[] = [
   { key: 'rec', title: '执行记录', width: 190 },
-  { key: 'status', title: '状态', width: 120 },
+  { key: 'status', title: '执行结果', width: 120 },
   { key: 'trigger', title: '谁启动的', minWidth: 150 },
   { key: 'policy', title: '冲突策略', width: 100 },
   { key: 'files', title: '文件', width: 150, align: 'right' },
@@ -174,11 +175,11 @@ const detailColumns: QueryTableColumn[] = [
 const detailFields: SearchField[] = [
   {
     name: 'status',
-    label: '结果',
+    label: '执行结果',
     type: 'select',
-    placeholder: '全部结果',
+    placeholder: '全部执行结果',
     options: [
-      { label: '全部结果', value: 'all' },
+      { label: '全部执行结果', value: 'all' },
       { label: '成功', value: 'success' },
       { label: '失败', value: 'fail' },
       { label: '已取消', value: 'cancelled' },
@@ -401,12 +402,19 @@ async function handleRetry(row: UploadExecution): Promise<void> {
         <div class="cell-main row-clickable" @click="openDetail(row)">
           <div class="l1">
             <span class="nm" :title="row.task_name">{{ row.task_name }}</span>
-            <span v-if="row.is_active === false" class="chip chip--sm">已停用</span>
           </div>
           <div class="l2" :title="`${row.local_dir || '—'} → 云端 ${row.remote_dir || '—'}`">
             {{ row.local_dir || '—' }}
           </div>
         </div>
+      </template>
+
+      <template #cell-task-status="{ row }">
+        <span v-if="row.is_active === null || row.is_active === undefined" class="sub-meta">—</span>
+        <span v-else class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
+          <i />
+          {{ row.is_active ? '启用' : '停用' }}
+        </span>
       </template>
 
       <template #cell-season="{ row }">
@@ -458,7 +466,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
           :title="hasFilter ? '没有符合条件的任务' : '还没有上传历史'"
           :description="
             hasFilter
-              ? '调整任务名称、最近状态或执行时间后重新查询，本地目录与远端目录也参与关键字匹配。'
+              ? '调整任务名称、任务状态、最近执行结果或执行时间后重新查询，本地目录与远端目录也参与关键字匹配。'
               : '执行一次上传任务后，这里会按任务汇总最近状态、文件数与执行次数。'
           "
           :action-text="hasFilter ? '清除查询条件' : '开始执行'"
@@ -626,6 +634,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
           <div>
             <h2>
               {{ recordsExecution.task_name }}
+              <span class="sub-meta">执行结果</span>
               <StatusPill :status="recordsExecution.status" :breathe="false" />
             </h2>
             <div class="path">

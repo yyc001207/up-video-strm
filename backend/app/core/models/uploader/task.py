@@ -37,9 +37,9 @@ class UploadTask(Base):
     rename_rule_id: Mapped[Optional[int]] = mapped_column(
         Integer, nullable=True, comment="重命名规则 ID（NULL 使用默认模板）"
     )
-    # 任务状态（与执行状态互相独立）：停用后不可被调度或手动触发执行
+    # 任务状态（与执行状态互相独立）：停用后不可被调度或手动触发执行；库级默认 1 保证旧数据/裸 SQL 插入均为启用
     is_active: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, comment="任务状态：True 启用 / False 停用"
+        Boolean, nullable=False, default=True, server_default="1", comment="任务状态：True 启用 / False 停用"
     )
     created_time: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=beijing_now, comment="创建时间"

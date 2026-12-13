@@ -36,8 +36,9 @@
 
 - **列表查询区重置**：`QueryTable` 的重置（查询区「重置」按钮、空态的「清除查询条件」与 `tableRef.reset()`）由「清空所有条件」改为「恢复 `initialSearch` 声明的默认值」——例如任务页默认只看「启用任务」，重置后仍停在「启用任务」；执行状态、任务状态等下拉回到各自默认选项，未声明默认值的字段才回到空值。
 - **一致性**：重置同时清空表头筛选、回到第 1 页并清空行选择；`initialSearch` 的语义在类型注释中明确为「首次查询与重置的默认值」。
-- **文档**：`docs/rules/frontend.md`（QueryTable 通用规则）、`manual/用户手册.md`（列表页统一规则）补充重置口径。
-- **测试**：前端 `npm run type-check`、`npm run test`（78 项）、`npm run build` 全部通过。
+- **旧数据默认启用**：任务状态列迁移时 `ALTER ... NOT NULL DEFAULT 1` 由 SQLite 回填全部旧行，升级前的任务一律为「启用」；若列已存在但历史值为 NULL（早期手工改表 / 中断升级）则回填为 1，已停用（0）的任务不被改写；三张任务表的模型层同步加 `server_default='1'`，新库与旧库的库级默认一致。
+- **文档**：`docs/rules/frontend.md`（QueryTable 通用规则）、`docs/rules/backend.md`（任务状态与迁移口径）、`manual/用户手册.md`（列表页统一规则）补充重置与旧数据口径。
+- **测试**：前端 `npm run type-check`、`npm run test`（78 项）、`npm run build` 全部通过；后端 `pytest` 310 项全部通过（新增旧库回填与 NULL 回填用例）。
 
 ## [5.7.0] - 2026-12-13（非正式版本）
 

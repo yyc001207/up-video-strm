@@ -68,9 +68,9 @@ class AutomationTask(Base):
     consecutive_failures: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, comment="连续轮次失败次数（成功清零，达 3 终止）"
     )
-    # 任务状态（与运行状态互相独立）：停用后不可被调度或手动触发执行
+    # 任务状态（与运行状态互相独立）：停用后不可被调度或手动触发执行；库级默认 1 保证旧数据/裸 SQL 插入均为启用
     is_active: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, comment="任务状态：True 启用 / False 停用"
+        Boolean, nullable=False, default=True, server_default="1", comment="任务状态：True 启用 / False 停用"
     )
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, comment="逻辑删除")
     created_time: Mapped[datetime] = mapped_column(

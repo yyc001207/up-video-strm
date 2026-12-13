@@ -97,14 +97,35 @@ _TASK_STATUS_COLUMNS: dict[str, str] = {
 }
 
 
+def task_status_statements(existing_columns: dict[str, set[str]]) -> list[str]:
+    """按现有列集合生成「任务状态」列迁移语句（纯函数，便于单元测试）。
+
+    - 缺列：``ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1``，SQLite 会用默认值
+      回填全部旧行，因此升级前的任务一律为「启用」；
+    - 已有列但历史值为 NULL（早期手工改表或中断升级）：回填为 1，旧数据同样按启用处理；
+      已明确停用（0）的任务不会被改写，保证重启不会把停用的任务重新启用。
+    """
+    statements: list[str] = []
+    for table, ddl in _TASK_STATUS_COLUMNS.items():
+        if "is_active" in existing_columns.get(table, set()):
+            statements.append(f"UPDATE {table} SET is_active = 1 WHERE is_active IS NULL")
+        else:
+            statements.append(f"ALTER TABLE {table} ADD COLUMN is_active {ddl}")
+    return statements
+
+
 async def _ensure_task_status_columns() -> None:
-    """任务表补齐「任务状态」列（旧库升级；新库由 create_all 直接建好，此函数自动跳过）。"""
+    """任务表补齐「任务状态」列并回填旧数据（旧数据一律按启用处理）。
+
+    新库由 create_all 直接建好，此函数只会生成空操作之外的回填语句（幂等）。
+    """
     async with engine.begin() as conn:
-        for table, ddl in _TASK_STATUS_COLUMNS.items():
-            result = await conn.execute(text(f"PRAGMA table_info({table})"))
-            existing = {row[1] for row in result}
-            if "is_active" not in existing:
-                await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN is_active {ddl}"))
+        existing_columns: dict[str, set[str]] = {}
+        for table in _TASK_STATUS_COLUMNS:
+            rows = await conn.execute(text(f"PRAGMA table_info({table})"))
+            existing_columns[table] = {row[1] for row in rows}
+        for statement in task_status_statements(existing_columns):
+            await conn.execute(text(statement))
 
 
 async def _drop_obsolete_columns() -> None:

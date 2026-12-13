@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections import deque
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Optional
 from uuid import uuid4
@@ -1137,6 +1137,8 @@ async def history_summary(
     keyword: Optional[str] = None,
     status: Optional[str] = None,
     task_status: Optional[str] = None,
+    start_time: Optional[date] = None,
+    end_time: Optional[date] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
     page: int = 1,
@@ -1145,6 +1147,7 @@ async def history_summary(
     """任务概览：每个任务最近一次执行 + 目录执行最近一次（服务端筛选、排序与分页）。
 
     ``task_status`` 为任务状态筛选（缺省只统计启用任务）；
+    ``start_time`` / ``end_time`` 为北京时间日期，按最近一次执行时间过滤（含首尾两天）；
     返回值第三项为概览计数（任务数 / 有记录数 / 异常数），供页面顶部的统计徽标使用。
     """
     sort_field, desc = normalize_sort(sort, order, ("last_run", "name", "created_time"), "last_run")
@@ -1222,6 +1225,14 @@ async def history_summary(
             ]
         else:
             rows = [row for row in rows if (row["execution"] or {}).get("status") == status]
+
+    # 执行时间范围按北京时间自然日过滤：含开始日 00:00:00 起，到结束日次日 00:00 前
+    if start_time is not None:
+        lower = datetime.combine(start_time, time.min)
+        rows = [row for row in rows if row["_time"] is not None and row["_time"] >= lower]
+    if end_time is not None:
+        upper = datetime.combine(end_time + timedelta(days=1), time.min)
+        rows = [row for row in rows if row["_time"] is not None and row["_time"] < upper]
 
     if sort_field == "name":
         rows.sort(key=lambda row: (row["task_name"], row["task_id"]), reverse=desc)

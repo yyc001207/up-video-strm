@@ -6,6 +6,7 @@
 实时日志下载端点返回纯文本，流式响应无 {code,msg,data} 包裹，供前端 blob 下载。
 """
 
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
@@ -319,6 +320,8 @@ async def history_summary(
     task_status: Optional[str] = Query(
         default="enabled", description="按任务状态筛选：enabled 启用（默认）/ disabled 停用 / all 全部"
     ),
+    start_time: Optional[date] = Query(default=None, description="最近执行时间范围起（含）"),
+    end_time: Optional[date] = Query(default=None, description="最近执行时间范围止（含）"),
     sort: Optional[str] = Query(default=None, description="排序字段：last_run / name / created_time"),
     order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
     page: int = Query(default=1, ge=1),
@@ -331,6 +334,8 @@ async def history_summary(
         keyword=keyword,
         status=status,
         task_status=task_status,
+        start_time=start_time,
+        end_time=end_time,
         sort=sort,
         order=order,
         page=page,

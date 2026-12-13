@@ -35,6 +35,8 @@ async def list_tasks(
     task_status: Optional[str] = Query(
         default="enabled", description="任务状态：enabled 启用（默认）/ disabled 停用 / all 全部"
     ),
+    start_time: Optional[date] = Query(default=None, description="最近执行时间范围起（含）"),
+    end_time: Optional[date] = Query(default=None, description="最近执行时间范围止（含）"),
     sort: Optional[str] = Query(default=None, description="排序字段：created_time / name / scan_time / last_run"),
     order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
     page: int = Query(default=1, ge=1),
@@ -48,6 +50,8 @@ async def list_tasks(
         page_size=page_size,
         status=status,
         task_status=task_status,
+        start_time=start_time,
+        end_time=end_time,
         sort=sort,
         order=order,
     )

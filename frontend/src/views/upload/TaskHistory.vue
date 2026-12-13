@@ -75,7 +75,7 @@ const listColumns: QueryTableColumn[] = [
 ]
 
 const listFields: SearchField[] = [
-  { name: 'keyword', label: '任务', type: 'search', placeholder: '任务名称 / 本地目录 / 远端目录' },
+  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '任务名称 / 本地目录 / 远端目录' },
   {
     name: 'task_status',
     label: '任务状态',

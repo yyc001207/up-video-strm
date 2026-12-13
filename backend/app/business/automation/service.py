@@ -227,6 +227,8 @@ async def _to_dicts(db: AsyncSession, tasks: list[AutomationTask]) -> list[dict[
 async def list_tasks(
     db: AsyncSession,
     keyword: Optional[str] = None,
+    start_time: Optional[date] = None,
+    end_time: Optional[date] = None,
     page: int = 1,
     page_size: int = 20,
     status: Optional[str] = None,
@@ -234,9 +236,10 @@ async def list_tasks(
     sort: Optional[str] = None,
     order: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """自动化任务列表：关键字 / 运行状态 / 任务状态筛选、排序与分页全部在服务端完成。
+    """自动化任务列表：关键字 / 运行状态 / 任务状态 / 执行时间筛选、排序与分页全部在服务端完成。
 
-    ``task_status`` 为任务状态（启用 / 停用），缺省只返回启用任务。
+    ``task_status`` 为任务状态（启用 / 停用），缺省只返回启用任务；
+    ``start_time`` / ``end_time`` 为北京时间日期，按最近一次运行时间过滤（含首尾两天）。
     """
     sort_field, desc = normalize_sort(
         sort, order, ("created_time", "name", "scan_time", "last_run"), "created_time"
@@ -257,14 +260,18 @@ async def list_tasks(
             stmt = stmt.where(AutomationTask.id.in_(running_ids))
         elif running_ids:
             stmt = stmt.where(AutomationTask.id.notin_(running_ids))
-    total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-
     last_run = (
         select(func.max(_run_time_expr()))
         .where(AutomationRun.task_id == AutomationTask.id)
         .correlate(AutomationTask)
         .scalar_subquery()
     )
+    # 执行时间范围按最近一次运行时间过滤（北京时间自然日，含首尾两天）
+    if start_time is not None:
+        stmt = stmt.where(last_run >= datetime.combine(start_time, time.min))
+    if end_time is not None:
+        stmt = stmt.where(last_run < datetime.combine(end_time + timedelta(days=1), time.min))
+    total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     if sort_field == "name":
         stmt = stmt.order_by(AutomationTask.name.desc() if desc else AutomationTask.name.asc())
         stmt = stmt.order_by(AutomationTask.id.desc() if desc else AutomationTask.id.asc())

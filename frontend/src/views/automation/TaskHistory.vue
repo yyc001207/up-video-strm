@@ -86,7 +86,7 @@ const listColumns: QueryTableColumn[] = [
 ]
 
 const listFields: SearchField[] = [
-  { name: 'keyword', label: '任务', type: 'search', placeholder: '任务名称 / 上传任务 / STRM 任务' },
+  { name: 'keyword', label: '任务名称', type: 'search', placeholder: '任务名称 / 上传任务 / STRM 任务' },
   {
     name: 'task_status',
     label: '任务状态',
@@ -108,18 +108,25 @@ const listFields: SearchField[] = [
       { label: '运行中', value: 'running' },
       { label: '空闲', value: 'idle' }
     ]
-  }
+  },
+  { name: 'range', label: '执行时间', type: 'dateRange' }
 ]
 
-/** 一级数据源：关键字、任务状态与运行状态交给服务端筛选，按最后执行时间升降序并服务端分页。 */
+/** 一级数据源：关键字、任务状态、运行状态与执行时间范围交给服务端，按最后执行时间升降序并服务端分页。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
   const taskStatus = String(params.search.task_status ?? 'enabled')
+  const rawRange = params.search.range
+  const range =
+    Array.isArray(rawRange) && rawRange.length === 2
+      ? ([rawRange[0], rawRange[1]] as [string, string])
+      : null
   const res = await automationApi.listTasks({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
+    ...(range ? { start_time: range[0], end_time: range[1] } : {}),
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
     page: params.page,
@@ -130,10 +137,12 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Au
 }
 
 function syncFilterState(params: QueryTableParams): void {
+  const range = params.search.range
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
     String(params.search.status ?? 'all') !== 'all' ||
-    String(params.search.task_status ?? 'enabled') !== 'enabled'
+    String(params.search.task_status ?? 'enabled') !== 'enabled' ||
+    (Array.isArray(range) && range.length === 2)
 }
 
 async function handleRefresh(): Promise<void> {
@@ -421,14 +430,11 @@ onMounted(() => {
       </template>
 
       <template #cell-last="{ row }">
-        <div class="cell-status">
-          <span class="pill" :class="row.is_running ? 'pill--running' : 'pill--idle'">
-            <i />{{ row.is_running ? '运行中' : row.last_run_time ? '空闲' : '未运行' }}
-          </span>
-          <span class="sub-meta">
-            {{ row.last_run_time ? formatRelativeTime(row.last_run_time) : '尚无运行记录' }}
-          </span>
-        </div>
+        <!-- 运行中 / 空闲已由「运行状态」列表达，这里只给时间，避免同一含义出现两次 -->
+        <span v-if="row.last_run_time" class="sub-meta" :title="row.last_run_time">
+          {{ formatRelativeTime(row.last_run_time) }}
+        </span>
+        <span v-else class="sub-meta">尚未运行</span>
       </template>
 
       <template #cell-round="{ row }">
@@ -457,7 +463,7 @@ onMounted(() => {
           :title="hasFilter ? '没有符合条件的任务' : '还没有可查看的任务'"
           :description="
             hasFilter
-              ? '调整任务关键字、任务状态或运行状态后重新查询。'
+              ? '调整任务名称、任务状态、运行状态或执行时间后重新查询。'
               : '先创建自动追更任务并启动一轮，这里会按任务汇总运行记录。'
           "
           :action-text="hasFilter ? '清除查询条件' : '去添加任务'"

@@ -54,7 +54,7 @@ const columns: QueryTableColumn[] = [
   { key: 'status', title: '运行状态', width: 120 },
   { key: 'scan', title: '最近扫描', width: 190, sortable: true },
   { key: 'created', title: '创建时间', width: 170, sortable: true },
-  { key: 'actions', title: '操作', width: 320, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 168, align: 'right', fixed: 'right' }
 ]
 
 /** 表头列 key → 后端排序字段；未配置的列不参与排序。 */
@@ -423,44 +423,67 @@ onBeforeUnmount(() => {
 
       <template #cell-actions="{ row }">
         <div class="row-actions">
-          <button
-            v-if="row.is_running"
-            class="btn btn--text is-danger"
-            type="button"
-            title="停止执行（本轮运行状态将更新为已取消）"
-            @click.stop="handleStop(row)"
-          >
-            <el-icon :size="13"><VideoPause /></el-icon>
-            停止执行
-          </button>
-          <button
+          <el-tooltip v-if="row.is_running" content="停止执行（本轮运行状态将更新为已取消）" placement="top" :show-after="240">
+            <span class="row-act">
+              <button
+                class="btn btn--text btn--icon is-danger"
+                type="button"
+                aria-label="停止执行"
+                @click.stop="handleStop(row)"
+              >
+                <el-icon :size="14"><VideoPause /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
+          <el-tooltip
             v-else
-            class="btn btn--text"
-            type="button"
-            :title="row.is_active ? '执行（加入开始执行）' : '任务已停用，请先启用'"
-            :disabled="!row.is_active"
-            @click.stop="goExecution([row.id])"
+            :content="row.is_active ? '执行（加入开始执行）' : '任务已停用，请先启用'"
+            placement="top"
+            :show-after="240"
           >
-            <el-icon :size="13"><VideoPlay /></el-icon>
-            执行
-          </button>
-          <button class="btn btn--text" type="button" title="编辑任务" @click.stop="openEdit(row)">
-            <el-icon :size="13"><Edit /></el-icon>
-            编辑
-          </button>
-          <button
-            class="btn btn--text"
-            type="button"
-            :title="row.is_active ? '停用任务' : '启用任务'"
-            @click.stop="handleToggleActive(row)"
-          >
-            <el-icon :size="13"><SwitchButton /></el-icon>
-            {{ row.is_active ? '停用' : '启用' }}
-          </button>
-          <button class="btn btn--text is-danger" type="button" title="删除任务" @click.stop="handleDelete(row)">
-            <el-icon :size="13"><Delete /></el-icon>
-            删除
-          </button>
+            <span class="row-act">
+              <button
+                class="btn btn--text btn--icon"
+                type="button"
+                aria-label="执行"
+                :disabled="!row.is_active"
+                @click.stop="goExecution([row.id])"
+              >
+                <el-icon :size="14"><VideoPlay /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
+          <el-tooltip content="编辑任务" placement="top" :show-after="240">
+            <span class="row-act">
+              <button class="btn btn--text btn--icon" type="button" aria-label="编辑任务" @click.stop="openEdit(row)">
+                <el-icon :size="14"><Edit /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
+          <el-tooltip :content="row.is_active ? '停用任务' : '启用任务'" placement="top" :show-after="240">
+            <span class="row-act">
+              <button
+                class="btn btn--text btn--icon"
+                type="button"
+                :aria-label="row.is_active ? '停用任务' : '启用任务'"
+                @click.stop="handleToggleActive(row)"
+              >
+                <el-icon :size="14"><SwitchButton /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
+          <el-tooltip content="删除任务" placement="top" :show-after="240">
+            <span class="row-act">
+              <button
+                class="btn btn--text btn--icon is-danger"
+                type="button"
+                aria-label="删除任务"
+                @click.stop="handleDelete(row)"
+              >
+                <el-icon :size="14"><Delete /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
         </div>
       </template>
 

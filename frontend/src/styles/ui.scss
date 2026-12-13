@@ -1050,6 +1050,19 @@ select.input option {
   transition: opacity 0.14s var(--ease);
 }
 
+/* 表格行内操作统一为纯图标按钮：作用只用悬浮提示（el-tooltip）表达，不再显示文字 */
+.row-actions .row-act {
+  display: inline-flex;
+}
+
+.row-actions .btn--icon.btn--text {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  gap: 0;
+}
+
 .trow:hover .row-actions,
 .trow:focus-within .row-actions {
   opacity: 1;

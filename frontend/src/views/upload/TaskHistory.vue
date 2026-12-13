@@ -70,7 +70,7 @@ const listColumns: QueryTableColumn[] = [
   { key: 'files', title: '文件', width: 120, align: 'right' },
   { key: 'duration', title: '耗时', width: 110 },
   { key: 'count', title: '执行次数', width: 100, align: 'right' },
-  { key: 'actions', title: '操作', width: 124, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 64, align: 'right', fixed: 'right' }
 ]
 
 const listFields: SearchField[] = [
@@ -168,7 +168,7 @@ const detailColumns: QueryTableColumn[] = [
   { key: 'failed', title: '失败', width: 90, align: 'right' },
   { key: 'duration', title: '耗时', width: 100 },
   { key: 'started', title: '开始时间', width: 170, sortable: true },
-  { key: 'actions', title: '操作', width: 250, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 104, align: 'right', fixed: 'right' }
 ]
 
 const detailFields: SearchField[] = [
@@ -443,10 +443,13 @@ async function handleRetry(row: UploadExecution): Promise<void> {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openDetail(row)">
-            <el-icon :size="13"><Document /></el-icon>
-            查看记录
-          </button>
+          <el-tooltip content="查看该任务的执行记录" placement="top" :show-after="240">
+            <span class="row-act">
+              <button class="btn btn--text btn--icon" type="button" aria-label="查看记录" @click.stop="openDetail(row)">
+                <el-icon :size="14"><Document /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
         </div>
       </template>
 
@@ -574,24 +577,37 @@ async function handleRetry(row: UploadExecution): Promise<void> {
 
       <template #cell-actions="{ row }">
         <div class="row-actions row-actions--always">
-          <button class="btn btn--text" type="button" @click.stop="openRecords(row)">
-            <el-icon :size="13"><View /></el-icon>
-            明细
-          </button>
-          <button class="btn btn--text" type="button" @click.stop="openLogs(row)">
-            <el-icon :size="13"><Tickets /></el-icon>
-            日志
-          </button>
-          <button
-            class="btn btn--text"
-            type="button"
-            :title="isRetryDisabled(row) ? '执行中，暂不能重跑' : '按原参数重跑'"
-            :disabled="isRetryDisabled(row)"
-            @click.stop="handleRetry(row)"
+          <el-tooltip content="执行明细与文件明细" placement="top" :show-after="240">
+            <span class="row-act">
+              <button class="btn btn--text btn--icon" type="button" aria-label="执行明细" @click.stop="openRecords(row)">
+                <el-icon :size="14"><View /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
+          <el-tooltip content="执行日志" placement="top" :show-after="240">
+            <span class="row-act">
+              <button class="btn btn--text btn--icon" type="button" aria-label="执行日志" @click.stop="openLogs(row)">
+                <el-icon :size="14"><Tickets /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
+          <el-tooltip
+            :content="isRetryDisabled(row) ? '执行中，暂不能重跑' : '按原参数重跑'"
+            placement="top"
+            :show-after="240"
           >
-            <el-icon :size="13"><RefreshRight /></el-icon>
-            重跑
-          </button>
+            <span class="row-act">
+              <button
+                class="btn btn--text btn--icon"
+                type="button"
+                aria-label="重跑"
+                :disabled="isRetryDisabled(row)"
+                @click.stop="handleRetry(row)"
+              >
+                <el-icon :size="14"><RefreshRight /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
         </div>
       </template>
     </QueryTable>

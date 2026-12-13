@@ -44,7 +44,7 @@ const columns: QueryTableColumn[] = [
   { key: 'template', title: '命名模板', minWidth: 240 },
   { key: 'pattern', title: '集数正则', minWidth: 180 },
   { key: 'updated', title: '更新时间', width: 180 },
-  { key: 'actions', title: '操作', width: 160, align: 'right', fixed: 'right' }
+  { key: 'actions', title: '操作', width: 72, align: 'right', fixed: 'right' }
 ]
 
 const searchFields: SearchField[] = [
@@ -275,14 +275,25 @@ async function handlePreview(): Promise<void> {
 
       <template #cell-actions="{ row }">
         <div class="row-actions">
-          <button class="btn btn--text" type="button" title="编辑规则" @click.stop="openEdit(row)">
-            <el-icon :size="13"><Edit /></el-icon>
-            编辑
-          </button>
-          <button class="btn btn--text is-danger" type="button" title="删除规则" @click.stop="handleDelete(row)">
-            <el-icon :size="13"><Delete /></el-icon>
-            删除
-          </button>
+          <el-tooltip content="编辑规则" placement="top" :show-after="240">
+            <span class="row-act">
+              <button class="btn btn--text btn--icon" type="button" aria-label="编辑规则" @click.stop="openEdit(row)">
+                <el-icon :size="14"><Edit /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
+          <el-tooltip content="删除规则" placement="top" :show-after="240">
+            <span class="row-act">
+              <button
+                class="btn btn--text btn--icon is-danger"
+                type="button"
+                aria-label="删除规则"
+                @click.stop="handleDelete(row)"
+              >
+                <el-icon :size="14"><Delete /></el-icon>
+              </button>
+            </span>
+          </el-tooltip>
         </div>
       </template>
 

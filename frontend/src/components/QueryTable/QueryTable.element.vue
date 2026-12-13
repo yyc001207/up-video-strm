@@ -12,6 +12,7 @@ import {
   ElTable,
   ElTableColumn,
 } from 'element-plus'
+import { RefreshLeft, Search } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { TableInstance } from 'element-plus'
 import SearchFormElement from '../SearchForm/SearchForm.element.vue'
@@ -431,6 +432,8 @@ defineExpose<QueryTableExpose>({
         :fields="fields"
         :columns="searchColumns"
         :label-width="labelWidth"
+        :search-icon="Search"
+        :reset-icon="RefreshLeft"
         @search="handleSearch"
         @reset="handleSearchReset"
       />

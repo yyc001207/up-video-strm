@@ -10,6 +10,8 @@
 |---|----|------------|
 | 1 | 临时目录落进仓库（`pip-*` / `tmp*` 垃圾目录） | 临时目录必须显式指向仓库内 `.build/tmp-run` 并在同一条命令末尾删除，禁止依赖系统 temp |
 | 2 | 打包时 PyInstaller 静默 exit 1（目录删除被拦截） | 打包走 `.build/run_pyinstaller.py` + `env -u PYTHONPATH` + 独立 work/dist，构建后再把 onedir 移回 `dist/` |
+| 3 | 安装包版本号是新的，界面却还是旧版本 | 版本号变了必须重新跑 `npm run build`，旧 `dist` 会让界面停在上个版本 |
+| 4 | QueryTable 单元格插槽名写错，整列静默空白 | 插槽名必须逐字符等于 `cell-${column.key}`，含下划线的 key 不能写成连字符 |
 
 ---
 
@@ -222,3 +224,34 @@ datas=[(str(FRONTEND_DIST), "frontend/dist"), ...]
 ```bash
 diff -q frontend/dist/index.html backend/frontend/dist/index.html   # 应无输出
 ```
+
+---
+
+## 4. QueryTable 单元格插槽名写错，整列静默空白
+
+### 现象
+
+2026-12-13 给三个运行记录页新增「任务状态」列：
+
+```ts
+{ key: 'task_status', title: '任务状态', width: 100 }
+```
+
+模板写成 `#cell-task-status`（连字符）。结果该列有表头、有宽度，但**整列空白**；接口返回的 `is_active` 明明有值，控制台也没有任何报错。
+
+### 根因
+
+`QueryTable.element.vue` 按 `$slots[`cell-${column.key}`]` 查找单元格插槽：
+
+```vue
+<slot v-if="$slots[`cell-${column.key}`]" :name="`cell-${column.key}`" ... />
+<template v-else>{{ cellText(column, row) }}</template>
+```
+
+列 key 是 `task_status`（下划线），插槽名就必须是 `cell-task_status`。写成 `cell-task-status` 时 `v-if` 为假，静默退回 `cellText`，而它读 `row['task_status']` 同样不存在 → 渲染空串。Vue 对未使用的具名插槽不报错，类型检查也发现不了。
+
+### 正确做法
+
+- 插槽名逐字符等于 `cell-${column.key}`；
+- 列 key 尽量不带下划线：字段是 `is_active` 时用 `{ key: 'active', dataIndex: 'is_active' }`，插槽写 `#cell-active`（三个任务页已沿用此写法）；
+- 新增列后先确认该列有内容再提交；同一页面里 `key` 与插槽名不一致属于缺陷，不是「样式问题」。

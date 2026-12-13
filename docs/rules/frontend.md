@@ -81,6 +81,7 @@ frontend/
 - 行内操作与查询按钮：表格「操作」列统一为**纯图标按钮**（`btn btn--text btn--icon` + `el-tooltip`，`aria-label` 与提示文案同名，尺寸 28×28、危险操作用 `is-danger`），不再显示文字；禁用态用外层 `.row-act` 的 `span` 包裹，保证悬浮提示仍可见（禁用按钮本身 `pointer-events: none`）。列宽按图标数量收紧（1 个 64px / 2 个 72px / 3 个 104px / 5 个 168px）。查询区的「搜索 / 重置」按钮由 `QueryTable` 固定传入 `Search` / `RefreshLeft` 图标（`SearchForm` 的 `searchIcon` / `resetIcon`），文字保留。
 - 查询区下拉即查：`SearchForm` 在 `handleUpdate` 中比对字段，改动字段属于 `type: 'select'` 时立即 `emit('search')`（关键字 / 日期范围仍走「搜索」按钮或回车），因此任务状态、执行状态、运行状态等选择框**选完立即查询**；下拉选项顺序统一为「全部任务 / 启用任务 / 停用任务」，默认值仍是启用任务。
 - 状态命名约定：任务自身开关叫**任务状态**（启用 / 停用，来自 `is_active`）；单次运行的结果叫**执行结果**（成功 / 失败 / 已取消 / 执行中，接口字段仍是 `status`，只改展示文案）；自动追更的循环态叫**运行状态**（运行中 / 空闲）。三级状态不得共用「状态」这一含糊表头；`docs` 与页面文案里的「状态」一律带上限定词。
+- 单元格插槽约定：`QueryTable` 的单元格插槽名逐字符等于 `cell-${column.key}`。列 key 带下划线时插槽必须同样带下划线（`#cell-task_status`）；更推荐用无下划线的 key + `dataIndex`（如 `{ key: 'active', dataIndex: 'is_active' }` → `#cell-active`）。写错时不会报错，只会静默渲染空串（见 `pitfalls.md` 第 4 条）。
 
 ## 页面与组件
 

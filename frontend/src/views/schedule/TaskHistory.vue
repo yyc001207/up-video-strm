@@ -50,7 +50,7 @@ const overview = ref<HistoryOverviewMeta>({ total: 0, with_record: 0, abnormal: 
 
 const listColumns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 240 },
-  { key: 'task_status', title: '任务状态', width: 100 },
+  { key: 'active', dataIndex: 'is_active', title: '任务状态', width: 100 },
   { key: 'count', title: '执行次数', width: 170 },
   { key: 'last', title: '最近执行', width: 170, sortable: true },
   { key: 'videos', title: '累计视频', width: 110, align: 'right' },
@@ -377,7 +377,7 @@ onMounted(async () => {
         </div>
       </template>
 
-      <template #cell-task-status="{ row }">
+      <template #cell-active="{ row }">
         <span v-if="row.is_active === null || row.is_active === undefined" class="sub-meta">—</span>
         <span v-else class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
           <i />

@@ -65,7 +65,7 @@ const refreshing = ref(false)
 
 const listColumns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 260 },
-  { key: 'task_status', title: '任务状态', width: 100 },
+  { key: 'active', dataIndex: 'is_active', title: '任务状态', width: 100 },
   { key: 'season', title: '季数 / 起始集', width: 140 },
   { key: 'last', title: '最近执行', width: 170, sortable: true },
   { key: 'files', title: '文件', width: 120, align: 'right' },
@@ -409,7 +409,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
         </div>
       </template>
 
-      <template #cell-task-status="{ row }">
+      <template #cell-active="{ row }">
         <span v-if="row.is_active === null || row.is_active === undefined" class="sub-meta">—</span>
         <span v-else class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
           <i />

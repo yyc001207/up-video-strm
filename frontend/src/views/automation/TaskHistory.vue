@@ -21,6 +21,7 @@ import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
 import { usePolling } from '@/composables/usePolling'
 import { AUTOMATION_RUN_STATUS_LABELS, PHASE_LABELS_HISTORY } from '@/utils/status'
+import { formatRelativeTime } from '@/utils/date'
 import type {
   AutomationExecutionBrief,
   AutomationRun,
@@ -79,7 +80,7 @@ const listColumns: QueryTableColumn[] = [
   // { key: 'scan', title: '最近扫描', width: 190 },
   { key: 'last', title: '最近执行', width: 180, sortable: true },
   { key: 'round', title: '轮次', width: 100, align: 'right' },
-  { key: 'task_status', title: '任务状态', width: 100 },
+  { key: 'active', dataIndex: 'is_active', title: '任务状态', width: 100 },
   { key: 'status', title: '运行状态', width: 110 },
   { key: 'actions', title: '操作', width: 64, align: 'right', fixed: 'right' }
 ]
@@ -396,7 +397,7 @@ onMounted(() => {
         </div>
       </template>
 
-      <template #cell-task-status="{ row }">
+      <template #cell-active="{ row }">
         <span v-if="row.is_active === null || row.is_active === undefined" class="sub-meta">—</span>
         <span v-else class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
           <i />
@@ -420,9 +421,13 @@ onMounted(() => {
       </template>
 
       <template #cell-last="{ row }">
-        <div class="cell-main">
-          <div class="l1">{{ row.last_run_time || '尚未执行' }}</div>
-          <div class="l2">第 {{ row.last_round_no }} 轮</div>
+        <div class="cell-status">
+          <span class="pill" :class="row.is_running ? 'pill--running' : 'pill--idle'">
+            <i />{{ row.is_running ? '运行中' : row.last_run_time ? '空闲' : '未运行' }}
+          </span>
+          <span class="sub-meta">
+            {{ row.last_run_time ? formatRelativeTime(row.last_run_time) : '尚无运行记录' }}
+          </span>
         </div>
       </template>
 

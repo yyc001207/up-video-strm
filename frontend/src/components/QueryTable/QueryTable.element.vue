@@ -483,6 +483,10 @@ defineExpose<QueryTableExpose>({
           :show-overflow-tooltip="column.ellipsis ?? false"
         >
           <template #default="{ row, $index }">
+            <!--
+              单元格插槽名严格等于 `cell-${column.key}`：列 key 一旦含下划线，
+              插槽必须写 `#cell-xxx_yyy`（写成连字符会静默失配，退回空文本）。
+            -->
             <slot
               v-if="$slots[`cell-${column.key}`]"
               :name="`cell-${column.key}`"

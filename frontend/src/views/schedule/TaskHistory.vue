@@ -555,7 +555,9 @@ onMounted(async () => {
       </template>
 
       <template #cell-status="{ row }">
-        <StatusPill :status="row.status" :breathe="false" />
+        <!-- 执行结果只表达已结束的结局；本条还在跑时显示「—」，进度看左侧计数 / 进度列 -->
+        <StatusPill v-if="row.status !== 'running'" :status="row.status" :breathe="false" />
+        <span v-else class="sub-meta">—</span>
       </template>
 
       <template #cell-actions="{ row }">

@@ -10,6 +10,68 @@ import type { WsState } from '@/utils/ws'
 /** 标签/状态色调，与 Element Plus 的 `el-tag` type 对齐。 */
 export type StatusTone = 'success' | 'warning' | 'danger' | 'info'
 
+/** 任务状态（`is_active`）文案：三个模块的任务列表共用。 */
+export const TASK_STATUS_LABELS = {
+  enabled: '启用',
+  disabled: '停用'
+} as const
+
+/** 任务状态筛选选项：顺序固定「全部任务 / 启用任务 / 停用任务」。 */
+export const TASK_STATUS_FILTER_OPTIONS = [
+  { label: '全部任务', value: 'all' },
+  { label: '启用任务', value: 'enabled' },
+  { label: '停用任务', value: 'disabled' }
+]
+
+/** 执行结果（`execution.status`）文案：与 `StatusPill` 的胶囊保持一致。 */
+export const EXECUTION_RESULT_LABELS = {
+  running: '运行中',
+  success: '成功',
+  fail: '失败',
+  cancelled: '已取消'
+} as const
+
+/** 「没有执行记录」的文案：派生展示态，不是执行结果枚举值。 */
+export const NO_EXECUTION_LABEL = '未执行'
+
+/** 一级概览的执行结果筛选选项：一个状态一个选项，不再用「异常」合并失败与已取消。 */
+export const EXECUTION_RESULT_FILTER_OPTIONS = [
+  { label: '全部结果', value: 'all' },
+  { label: '执行中', value: 'running' },
+  { label: '成功', value: 'success' },
+  { label: '失败', value: 'fail' },
+  { label: '已取消', value: 'cancelled' },
+  { label: NO_EXECUTION_LABEL, value: 'none' }
+]
+
+/** 二级执行记录的筛选选项：与概览同一套取值，只是把「全部」写成「全部执行结果」。 */
+export const EXECUTION_DETAIL_FILTER_OPTIONS = [
+  { label: '全部执行结果', value: 'all' },
+  { label: '执行中', value: 'running' },
+  { label: '成功', value: 'success' },
+  { label: '失败', value: 'fail' },
+  { label: '已取消', value: 'cancelled' }
+]
+
+/** 自动追更轮次的执行结果筛选选项：比其他模块多「部分成功」。 */
+export const AUTOMATION_RUN_FILTER_OPTIONS = [
+  { label: '全部执行结果', value: 'all' },
+  { label: '运行中', value: 'running' },
+  { label: '成功', value: 'success' },
+  { label: '部分成功', value: 'partial' },
+  { label: '失败', value: 'fail' },
+  { label: '已取消', value: 'cancelled' }
+]
+
+/** 上传执行内单个文件的状态文案（文件级表格）。 */
+export const UPLOAD_RECORD_STATUS_LABELS: Record<string, string> = {
+  pending: '待处理',
+  uploading: '上传中',
+  success: '成功',
+  skipped: '跳过',
+  failed: '失败'
+}
+
 /** 自动追更阶段文案：开始执行页 / 运行详情页共用。 */
 export const PHASE_LABELS: Record<string, string> = {
   starting: '准备中',

@@ -18,6 +18,12 @@ import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import DirTreePanel from '@/components/DirTreePanel.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
+import {
+  EXECUTION_RESULT_FILTER_OPTIONS,
+  NO_EXECUTION_LABEL,
+  TASK_STATUS_FILTER_OPTIONS,
+  TASK_STATUS_LABELS
+} from '@/utils/status'
 import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
 import { buildTaskName } from '@/utils/openlistPath'
@@ -68,24 +74,14 @@ const searchFields: SearchField[] = [
     label: '任务状态',
     type: 'select',
     placeholder: '启用任务',
-    options: [
-      { label: '全部任务', value: 'all' },
-      { label: '启用任务', value: 'enabled' },
-      { label: '停用任务', value: 'disabled' }
-    ]
+    options: TASK_STATUS_FILTER_OPTIONS
   },
   {
     name: 'status',
-    label: '执行状态',
+    label: '最近执行结果',
     type: 'select',
-    placeholder: '全部状态',
-    options: [
-      { label: '全部状态', value: 'all' },
-      { label: '执行中', value: 'running' },
-      { label: '成功', value: 'success' },
-      { label: '异常', value: 'fail' },
-      { label: '未执行', value: 'none' }
-    ]
+    placeholder: '全部结果',
+    options: EXECUTION_RESULT_FILTER_OPTIONS
   }
 ]
 
@@ -553,7 +549,7 @@ onMounted(async () => {
       <template #cell-active="{ row }">
         <span class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
           <i />
-          {{ row.is_active ? '启用' : '停用' }}
+          {{ row.is_active ? TASK_STATUS_LABELS.enabled : TASK_STATUS_LABELS.disabled }}
         </span>
       </template>
 
@@ -564,7 +560,7 @@ onMounted(async () => {
             :status="lastExecOf(row)!.status"
             :breathe="false"
           />
-          <span v-else class="pill pill--idle"><i />未执行</span>
+          <span v-else class="pill pill--idle"><i />{{ NO_EXECUTION_LABEL }}</span>
           <span class="sub-meta" :title="lastMeta(row)">{{ lastMeta(row) }}</span>
         </div>
       </template>

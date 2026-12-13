@@ -17,6 +17,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import DirTreePanel from '@/components/DirTreePanel.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
+import { TASK_STATUS_FILTER_OPTIONS, TASK_STATUS_LABELS } from '@/utils/status'
 import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { UploadRenameRule, UploadTask, UploadTaskCreate } from '@/types/uploader'
@@ -71,11 +72,7 @@ const searchFields: SearchField[] = [
     label: '任务状态',
     type: 'select',
     placeholder: '启用任务',
-    options: [
-      { label: '全部任务', value: 'all' },
-      { label: '启用任务', value: 'enabled' },
-      { label: '停用任务', value: 'disabled' }
-    ]
+    options: TASK_STATUS_FILTER_OPTIONS
   }
 ]
 
@@ -502,7 +499,7 @@ onBeforeUnmount(() => {
       <template #cell-active="{ row }">
         <span class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
           <i />
-          {{ row.is_active ? '启用' : '停用' }}
+          {{ row.is_active ? TASK_STATUS_LABELS.enabled : TASK_STATUS_LABELS.disabled }}
         </span>
       </template>
 

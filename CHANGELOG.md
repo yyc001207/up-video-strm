@@ -30,6 +30,16 @@
 
 - 暂无。
 
+## [5.9.0] - 2026-12-13（非正式版本）
+
+**级别：MINOR（建立状态模型单一参照；执行结果筛选项一值一项，失败与已取消分开可选；状态文案集中管理）** · 代码见 `待补`
+
+- **新增 `docs/rules/status-model.md`**：把状态分成五层（任务状态 / 执行结果 / 轮次阶段 / 文件状态 / 系统连接），逐项写明字段、取值、页面文案、可筛选性与流转；并列出新增状态时必须同步的四步。
+- **执行结果筛选项统一**：六个查询区不再出现「异常」合并项，改为一值一项——全部结果 / 执行中 / 成功 / 失败 / 已取消 / 未执行（二级为「全部执行结果」开头，自动追更二级含「部分成功」）。STRM 任务列表与运行记录概览的 `status=fail` 由「失败 + 已取消」改为**精确匹配失败**；概览的异常计数 `meta.abnormal` 仍是统计口径（失败 + 已取消），与筛选项解耦。
+- **状态文案集中**：`src/utils/status.ts` 新增 `TASK_STATUS_LABELS`、`TASK_STATUS_FILTER_OPTIONS`、`EXECUTION_RESULT_LABELS`、`EXECUTION_RESULT_FILTER_OPTIONS`、`EXECUTION_DETAIL_FILTER_OPTIONS`、`AUTOMATION_RUN_FILTER_OPTIONS`、`NO_EXECUTION_LABEL`、`UPLOAD_RECORD_STATUS_LABELS`；六个页面（三个任务页 + 三个运行记录页）的筛选项与启用/停用、未执行胶囊改为引用常量，页面内不再硬编码中文。上传运行记录的 `RECORD_STATUS_LABELS` 迁移到该文件。
+- **文档**：`docs/rules/frontend.md` 的状态命名约定改为指向 `status-model.md` 并要求文案取自 `status.ts`；`docs/rules/backend.md` 新增第 15 条「状态筛选语义」；`manual/用户手册.md` 最近执行结果选项同步为「全部结果 / 执行中 / 成功 / 失败 / 已取消 / 未执行」。
+- **测试**：新增 `backend/tests/test_status_filters.py`（2 项：STRM 失败/已取消分别过滤且异常计数不变、上传保持精确匹配）；`test_list_sorting.py` 中「异常含已取消」的旧断言更新为新语义；相关回归 30 项通过。前端 `npm run type-check`、`npm run test`（78 项）、`npm run build` 全部通过。
+
 ## [5.8.1] - 2026-12-13（非正式版本）
 
 **级别：PATCH（补全「未执行」的定位并统一文案：它是派生展示态，不是执行状态值）** · 代码见 `2b28391`

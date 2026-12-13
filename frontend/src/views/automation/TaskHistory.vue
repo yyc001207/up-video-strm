@@ -22,6 +22,11 @@ import { useLogDir } from '@/composables/useLogDir'
 import { usePolling } from '@/composables/usePolling'
 import { AUTOMATION_RUN_STATUS_LABELS, PHASE_LABELS_HISTORY } from '@/utils/status'
 import { formatRelativeTime } from '@/utils/date'
+import {
+  AUTOMATION_RUN_FILTER_OPTIONS,
+  TASK_STATUS_FILTER_OPTIONS,
+  TASK_STATUS_LABELS
+} from '@/utils/status'
 import type {
   AutomationExecutionBrief,
   AutomationRun,
@@ -92,16 +97,13 @@ const listFields: SearchField[] = [
     label: '任务状态',
     type: 'select',
     placeholder: '启用任务',
-    options: [
-      { label: '全部任务', value: 'all' },
-      { label: '启用任务', value: 'enabled' },
-      { label: '停用任务', value: 'disabled' }
-    ]
+    options: TASK_STATUS_FILTER_OPTIONS
   },
   {
     name: 'status',
     label: '运行状态',
     type: 'select',
+    // 运行态只有这两个值，来自进程内运行实例表（不落库），与执行结果无关
     placeholder: '全部运行状态',
     options: [
       { label: '全部运行状态', value: 'all' },
@@ -182,14 +184,7 @@ const detailFields: SearchField[] = [
     label: '执行结果',
     type: 'select',
     placeholder: '全部执行结果',
-    options: [
-      { label: '全部执行结果', value: 'all' },
-      { label: '运行中', value: 'running' },
-      { label: '成功', value: 'success' },
-      { label: '部分成功', value: 'partial' },
-      { label: '失败', value: 'fail' },
-      { label: '已取消', value: 'cancelled' }
-    ]
+    options: AUTOMATION_RUN_FILTER_OPTIONS
   },
   { name: 'range', label: '时间范围', type: 'dateRange' }
 ]
@@ -410,7 +405,7 @@ onMounted(() => {
         <span v-if="row.is_active === null || row.is_active === undefined" class="sub-meta">—</span>
         <span v-else class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
           <i />
-          {{ row.is_active ? '启用' : '停用' }}
+          {{ row.is_active ? TASK_STATUS_LABELS.enabled : TASK_STATUS_LABELS.disabled }}
         </span>
       </template>
 

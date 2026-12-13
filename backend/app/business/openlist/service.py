@@ -749,10 +749,8 @@ async def list_tasks(
         last_status = _latest_execution_expr(OpenListExecution.status)
         if status == "none":
             stmt = stmt.where(last_status.is_(None))
-        elif status == "fail":
-            # 与前端一致：「异常」含失败与已取消
-            stmt = stmt.where(last_status.in_(("fail", "cancelled")))
         else:
+            # 一个状态一个筛选值：失败与已取消分别可选，不再合并为「异常」
             stmt = stmt.where(last_status == status)
 
     total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
@@ -1217,13 +1215,8 @@ async def history_summary(
     if status and status != "all":
         if status == "none":
             rows = [row for row in rows if row["execution"] is None]
-        elif status == "fail":
-            rows = [
-                row
-                for row in rows
-                if (row["execution"] or {}).get("status") in ("fail", "cancelled")
-            ]
         else:
+            # 「失败」只匹配 fail；「已取消」单独可选，与异常统计（fail + cancelled）区分
             rows = [row for row in rows if (row["execution"] or {}).get("status") == status]
 
     # 执行时间范围按北京时间自然日过滤：含开始日 00:00:00 起，到结束日次日 00:00 前

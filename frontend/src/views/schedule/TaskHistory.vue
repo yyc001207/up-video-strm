@@ -21,6 +21,13 @@ import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
 import { useOpenlistStore } from '@/stores/openlist'
+import {
+  EXECUTION_DETAIL_FILTER_OPTIONS,
+  EXECUTION_RESULT_FILTER_OPTIONS,
+  NO_EXECUTION_LABEL,
+  TASK_STATUS_FILTER_OPTIONS,
+  TASK_STATUS_LABELS
+} from '@/utils/status'
 import type { HistoryOverviewMeta, HistorySummaryItem, OpenListExecution, OpenListLog } from '@/types/openlist'
 import type {
   QueryTableColumn,
@@ -65,24 +72,14 @@ const listFields: SearchField[] = [
     label: '任务状态',
     type: 'select',
     placeholder: '启用任务',
-    options: [
-      { label: '全部任务', value: 'all' },
-      { label: '启用任务', value: 'enabled' },
-      { label: '停用任务', value: 'disabled' }
-    ]
+    options: TASK_STATUS_FILTER_OPTIONS
   },
   {
     name: 'status',
     label: '最近执行结果',
     type: 'select',
     placeholder: '全部结果',
-    options: [
-      { label: '全部结果', value: 'all' },
-      { label: '执行中', value: 'running' },
-      { label: '成功', value: 'success' },
-      { label: '异常', value: 'fail' },
-      { label: '未执行', value: 'none' }
-    ]
+    options: EXECUTION_RESULT_FILTER_OPTIONS
   },
   { name: 'range', label: '执行时间', type: 'dateRange' }
 ]
@@ -157,13 +154,7 @@ const detailFields: SearchField[] = [
     label: '执行结果',
     type: 'select',
     placeholder: '全部执行结果',
-    options: [
-      { label: '全部执行结果', value: 'all' },
-      { label: '成功', value: 'success' },
-      { label: '失败', value: 'fail' },
-      { label: '已取消', value: 'cancelled' },
-      { label: '执行中', value: 'running' }
-    ]
+    options: EXECUTION_DETAIL_FILTER_OPTIONS
   }
 ]
 
@@ -390,7 +381,7 @@ onMounted(async () => {
         <span v-if="row.is_active === null || row.is_active === undefined" class="sub-meta">—</span>
         <span v-else class="pill" :class="row.is_active ? 'pill--success' : 'pill--idle'">
           <i />
-          {{ row.is_active ? '启用' : '停用' }}
+          {{ row.is_active ? TASK_STATUS_LABELS.enabled : TASK_STATUS_LABELS.disabled }}
         </span>
       </template>
 
@@ -406,7 +397,7 @@ onMounted(async () => {
       <template #cell-last="{ row }">
         <div class="cell-status">
           <StatusPill v-if="row.execution" :status="row.execution.status" :breathe="false" />
-          <span v-else class="pill pill--idle"><i />未执行</span>
+          <span v-else class="pill pill--idle"><i />{{ NO_EXECUTION_LABEL }}</span>
           <span class="sub-meta">
             {{
               row.execution

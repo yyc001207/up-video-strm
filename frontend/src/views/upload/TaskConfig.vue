@@ -72,9 +72,9 @@ const searchFields: SearchField[] = [
     type: 'select',
     placeholder: '启用任务',
     options: [
+      { label: '全部任务', value: 'all' },
       { label: '启用任务', value: 'enabled' },
-      { label: '停用任务', value: 'disabled' },
-      { label: '全部任务', value: 'all' }
+      { label: '停用任务', value: 'disabled' }
     ]
   }
 ]
@@ -98,7 +98,7 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Up
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await uploaderApi.listTasks({
     ...(keyword ? { keyword } : {}),
-    ...(taskStatus !== 'all' ? { task_status: taskStatus as 'enabled' | 'disabled' } : {}),
+    task_status: taskStatus as 'enabled' | 'disabled' | 'all',
     ...sortParams(params),
     page: params.page,
     pageSize: params.pageSize

@@ -65,9 +65,9 @@ const listFields: SearchField[] = [
     type: 'select',
     placeholder: '启用任务',
     options: [
+      { label: '全部任务', value: 'all' },
       { label: '启用任务', value: 'enabled' },
-      { label: '停用任务', value: 'disabled' },
-      { label: '全部任务', value: 'all' }
+      { label: '停用任务', value: 'disabled' }
     ]
   },
   {
@@ -93,7 +93,7 @@ async function querySummary(params: QueryTableParams): Promise<QueryTableResult<
   const res = await openlistApi.historySummary({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
-    ...(taskStatus !== 'all' ? { task_status: taskStatus as 'enabled' | 'disabled' } : {}),
+    task_status: taskStatus as 'enabled' | 'disabled' | 'all',
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
     page: params.page,

@@ -45,14 +45,27 @@ watch(
   { deep: true },
 )
 
+/** 下拉字段名集合：这些字段改动后立即触发搜索，无需再点「搜索」。 */
+const selectFields = computed(() =>
+  new Set(props.fields.filter((field) => field.type === 'select').map((field) => field.name)),
+)
+
 /**
  * 同步派生表单的值并触发 v-model。
+ *
+ * 下拉（选择框）改动后立即派发 `search`，让列表在选择瞬间按新条件重查；
+ * 输入框 / 时间范围仍需点「搜索」，避免逐字输入时频繁请求。
  *
  * @param next 最新表单值
  */
 function handleUpdate(next: SearchFormValues) {
+  const previous = values.value
+  const changed = Object.keys(next).filter((key) => next[key] !== previous[key])
   values.value = next
   emit('update:modelValue', { ...next })
+  if (changed.some((key) => selectFields.value.has(key))) {
+    emit('search', { ...next })
+  }
 }
 
 /** 触发搜索事件，向外传递当前表单快照 */

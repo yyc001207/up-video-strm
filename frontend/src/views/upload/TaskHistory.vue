@@ -89,28 +89,21 @@ const listFields: SearchField[] = [
     type: 'select',
     placeholder: '全部结果',
     options: EXECUTION_RESULT_FILTER_OPTIONS
-  },
-  { name: 'range', label: '执行时间', type: 'dateRange' }
+  }
 ]
 
 /** 概览派生指标：任务数、有记录数、最近异常数（服务端按全部任务统计）。 */
 const overview = ref<HistoryOverviewMeta>({ total: 0, with_record: 0, abnormal: 0 })
 
-/** 一级数据源：关键字 / 任务状态 / 最近状态 / 执行时间范围交给服务端，按最后执行时间升降序并服务端分页。 */
+/** 一级数据源：关键字 / 任务状态 / 最近执行结果交给服务端，按最后执行时间升降序并服务端分页。 */
 async function querySummary(params: QueryTableParams): Promise<QueryTableResult<UploadHistorySummaryItem>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
   const taskStatus = String(params.search.task_status ?? 'enabled')
-  const rawRange = params.search.range
-  const range =
-    Array.isArray(rawRange) && rawRange.length === 2
-      ? ([rawRange[0], rawRange[1]] as [string, string])
-      : null
   const res = await uploaderApi.historySummary({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
-    ...(range ? { start_time: range[0], end_time: range[1] } : {}),
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
     page: params.page,
@@ -122,12 +115,10 @@ async function querySummary(params: QueryTableParams): Promise<QueryTableResult<
 }
 
 function syncFilterState(params: QueryTableParams): void {
-  const range = params.search.range
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
     String(params.search.status ?? 'all') !== 'all' ||
-    String(params.search.task_status ?? 'enabled') !== 'enabled' ||
-    (Array.isArray(range) && range.length === 2)
+    String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
 async function handleRefresh(): Promise<void> {
@@ -450,7 +441,7 @@ async function handleRetry(row: UploadExecution): Promise<void> {
           :title="hasFilter ? '没有符合条件的任务' : '还没有上传历史'"
           :description="
             hasFilter
-              ? '调整任务名称、任务状态、最近执行结果或执行时间后重新查询，本地目录与远端目录也参与关键字匹配。'
+              ? '调整任务名称、任务状态或最近执行结果后重新查询，本地目录与远端目录也参与关键字匹配。'
               : '执行一次上传任务后，这里会按任务汇总最近状态、文件数与执行次数。'
           "
           :action-text="hasFilter ? '清除查询条件' : '开始执行'"

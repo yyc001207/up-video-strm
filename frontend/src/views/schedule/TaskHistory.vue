@@ -80,25 +80,18 @@ const listFields: SearchField[] = [
     type: 'select',
     placeholder: '全部结果',
     options: EXECUTION_RESULT_FILTER_OPTIONS
-  },
-  { name: 'range', label: '执行时间', type: 'dateRange' }
+  }
 ]
 
-/** 一级数据源：关键字、任务状态、最近执行结果与执行时间范围交给服务端，按最后执行时间升降序并服务端分页。 */
+/** 一级数据源：关键字、任务状态与最近执行结果交给服务端，按最后执行时间升降序并服务端分页。 */
 async function querySummary(params: QueryTableParams): Promise<QueryTableResult<HistorySummaryItem>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
   const taskStatus = String(params.search.task_status ?? 'enabled')
-  const rawRange = params.search.range
-  const range =
-    Array.isArray(rawRange) && rawRange.length === 2
-      ? ([rawRange[0], rawRange[1]] as [string, string])
-      : null
   const res = await openlistApi.historySummary({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
-    ...(range ? { start_time: range[0], end_time: range[1] } : {}),
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
     page: params.page,
@@ -110,12 +103,10 @@ async function querySummary(params: QueryTableParams): Promise<QueryTableResult<
 }
 
 function syncFilterState(params: QueryTableParams): void {
-  const range = params.search.range
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
     String(params.search.status ?? 'all') !== 'all' ||
-    String(params.search.task_status ?? 'enabled') !== 'enabled' ||
-    (Array.isArray(range) && range.length === 2)
+    String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
 async function handleRefresh(): Promise<void> {
@@ -435,7 +426,7 @@ onMounted(async () => {
           :title="hasFilter ? '没有符合条件的任务' : '还没有任务记录'"
           :description="
             hasFilter
-              ? '调整任务名称、任务状态、最近执行结果或执行时间后重新查询，处理路径也参与关键字匹配。'
+              ? '调整任务名称、任务状态或最近执行结果后重新查询，处理路径也参与关键字匹配。'
               : '先创建任务并执行一次，这里会按任务汇总执行次数、最近状态与异常数量。'
           "
           :action-text="hasFilter ? '清除查询条件' : '去添加任务'"

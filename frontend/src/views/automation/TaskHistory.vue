@@ -110,25 +110,18 @@ const listFields: SearchField[] = [
       { label: '运行中', value: 'running' },
       { label: '空闲', value: 'idle' }
     ]
-  },
-  { name: 'range', label: '执行时间', type: 'dateRange' }
+  }
 ]
 
-/** 一级数据源：关键字、任务状态、运行状态与执行时间范围交给服务端，按最后执行时间升降序并服务端分页。 */
+/** 一级数据源：关键字、任务状态与运行状态交给服务端，按最后执行时间升降序并服务端分页。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const status = String(params.search.status ?? 'all')
   const taskStatus = String(params.search.task_status ?? 'enabled')
-  const rawRange = params.search.range
-  const range =
-    Array.isArray(rawRange) && rawRange.length === 2
-      ? ([rawRange[0], rawRange[1]] as [string, string])
-      : null
   const res = await automationApi.listTasks({
     ...(keyword ? { keyword } : {}),
     ...(status !== 'all' ? { status } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
-    ...(range ? { start_time: range[0], end_time: range[1] } : {}),
     sort: 'last_run',
     order: params.sort?.order ?? 'desc',
     page: params.page,
@@ -139,12 +132,10 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Au
 }
 
 function syncFilterState(params: QueryTableParams): void {
-  const range = params.search.range
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
     String(params.search.status ?? 'all') !== 'all' ||
-    String(params.search.task_status ?? 'enabled') !== 'enabled' ||
-    (Array.isArray(range) && range.length === 2)
+    String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
 async function handleRefresh(): Promise<void> {
@@ -185,24 +176,16 @@ const detailFields: SearchField[] = [
     type: 'select',
     placeholder: '全部执行结果',
     options: AUTOMATION_RUN_FILTER_OPTIONS
-  },
-  { name: 'range', label: '时间范围', type: 'dateRange' }
+  }
 ]
 
-/** 二级数据源：固定任务 id，状态、时间范围与按运行时间排序交给服务端，分页也由服务端完成。 */
+/** 二级数据源：固定任务 id，执行结果与按运行时间排序交给服务端，分页也由服务端完成。 */
 async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<AutomationRun>> {
   if (detailTaskId.value === null) return { list: [], total: 0 }
   const status = String(params.search.status ?? 'all')
-  const rawRange = params.search.range
-  const range =
-    Array.isArray(rawRange) && rawRange.length === 2
-      ? ([rawRange[0], rawRange[1]] as [string, string])
-      : null
   const res = await automationRunApi.listRuns({
     task_id: detailTaskId.value,
     status: status === 'all' ? undefined : status,
-    start_time: range?.[0],
-    end_time: range?.[1],
     order: params.sort?.order ?? 'desc',
     page: params.page,
     page_size: params.pageSize
@@ -458,7 +441,7 @@ onMounted(() => {
           :title="hasFilter ? '没有符合条件的任务' : '还没有可查看的任务'"
           :description="
             hasFilter
-              ? '调整任务名称、任务状态、运行状态或执行时间后重新查询。'
+              ? '调整任务名称、任务状态或运行状态后重新查询。'
               : '先创建自动追更任务并启动一轮，这里会按任务汇总运行记录。'
           "
           :action-text="hasFilter ? '清除查询条件' : '去添加任务'"

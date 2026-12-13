@@ -38,17 +38,17 @@
 |------|--------|------|----------|
 | STRM 任务 | 任务状态 | `task_status` | 全部任务 / 启用任务 / 停用任务 |
 | STRM 任务 | 最近执行结果 | `status` | 全部结果 / 执行中 / 成功 / 失败 / 已取消 / 未执行 |
-| STRM 运行记录（一级） | 任务状态、最近执行结果、执行时间 | `task_status` / `status` / `start_time`+`end_time` | 同上 |
+| STRM 运行记录（一级） | 任务状态、最近执行结果 | `task_status` / `status` | 同上 |
 | STRM 运行记录（二级） | 执行结果 | `status` | 全部执行结果 / 执行中 / 成功 / 失败 / 已取消 |
 | 云盘上传 任务 | 任务状态 | `task_status` | 全部任务 / 启用任务 / 停用任务 |
-| 云盘上传 运行记录（一级） | 任务状态、最近执行结果、执行时间 | `task_status` / `status` / `start_time`+`end_time` | 同 STRM |
+| 云盘上传 运行记录（一级） | 任务状态、最近执行结果 | `task_status` / `status` | 同 STRM |
 | 云盘上传 运行记录（二级） | 执行结果 | `status` | 同 STRM 二级 |
 | 自动追更 任务 | 任务状态 | `task_status` | 全部任务 / 启用任务 / 停用任务 |
-| 自动追更 运行记录（一级） | 任务状态、运行状态、执行时间 | `task_status` / `status`（`running`/`idle`）/ `start_time`+`end_time` | 全部运行状态 / 运行中 / 空闲 |
-| 自动追更 运行记录（二级） | 执行结果、时间范围 | `status` / `start_time`+`end_time` | 全部执行结果 / 运行中 / 成功 / 部分成功 / 失败 / 已取消 |
+| 自动追更 运行记录（一级） | 任务状态、运行状态 | `task_status` / `status`（`running`/`idle`） | 全部运行状态 / 运行中 / 空闲 |
+| 自动追更 运行记录（二级） | 执行结果 | `status` | 全部执行结果 / 运行中 / 成功 / 部分成功 / 失败 / 已取消 |
 | 开始执行（三页） | 只取启用任务 | `task_status=enabled` | 固定，无切换入口 |
 
-文件状态与阶段**不可筛选**，只在明细/表格中展示。
+文件状态与阶段**不可筛选**，只在明细/表格中展示。界面不提供时间筛选：`GET /api/openlist/history`、`/api/upload/history`、`/api/automation/tasks` 与 `/api/automation/runs` 仍接受 `start_time` / `end_time`（北京时间自然日，含首尾两天），供接口与脚本使用。
 
 ## 4. 流转
 

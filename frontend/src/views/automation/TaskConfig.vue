@@ -19,7 +19,7 @@ import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { TASK_STATUS_FILTER_OPTIONS, TASK_STATUS_LABELS } from '@/utils/status'
 import { usePolling } from '@/composables/usePolling'
-import { formatDateTime } from '@/utils/date'
+import { formatDateTime, formatRelativeTime } from '@/utils/date'
 import type {
   AutomationOpenListMode,
   AutomationOpenListTaskOption,
@@ -53,7 +53,7 @@ const columns: QueryTableColumn[] = [
   { key: 'params', title: '运行参数', minWidth: 190 },
   { key: 'active', title: '任务状态', width: 100 },
   { key: 'status', title: '运行状态', width: 120 },
-  { key: 'scan', title: '最近扫描', width: 190, sortable: true },
+  { key: 'scan', title: '最近扫描', width: 150, sortable: true },
   { key: 'created', title: '创建时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 168, align: 'right', fixed: 'right' }
 ]
@@ -408,9 +408,13 @@ onBeforeUnmount(() => {
       </template>
 
       <template #cell-scan="{ row }">
-        <div class="cell-main">
-          <div class="l1">{{ row.scan_time || '尚未扫描' }}</div>
-          <div class="l2">最近第 {{ row.last_round_no }} 轮</div>
+        <!-- 与最近执行 / 创建时间保持同一套时间样式：相对时间为主，原始时间走 title 悬浮 -->
+        <div class="cell-status">
+          <span v-if="row.scan_time" class="sub-meta" :title="row.scan_time">
+            {{ formatRelativeTime(row.scan_time) }}
+          </span>
+          <span v-else class="sub-meta">尚未扫描</span>
+          <span v-if="row.scan_time" class="sub-meta dim">第 {{ row.last_round_no }} 轮</span>
         </div>
       </template>
 

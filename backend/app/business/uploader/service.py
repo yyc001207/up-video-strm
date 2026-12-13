@@ -259,14 +259,17 @@ async def list_upload_tasks(
     db: AsyncSession,
     keyword: Optional[str] = None,
     task_status: Optional[str] = None,
+    status: Optional[str] = None,
     sort: Optional[str] = None,
     order: Optional[str] = None,
     page: Optional[int] = None,
     page_size: Optional[int] = None,
 ) -> tuple[list[dict], int]:
-    """上传任务列表：关键字 / 任务状态筛选、排序与分页全部在服务端完成。
+    """上传任务列表：关键字 / 任务状态 / 执行结果筛选、排序与分页全部在服务端完成。
 
     ``task_status`` 为任务状态（启用 / 停用），缺省只返回启用任务；
+    ``status`` 按最近一次执行结果筛选（``running`` / ``success`` / ``fail`` / ``cancelled``，
+    ``none`` 表示从未执行）；
     ``page`` 为空时返回全部（供开始执行页的勾选列表复用）。
     """
     sort_field, desc = normalize_sort(sort, order, ("created_time", "name", "id"), "created_time")
@@ -287,6 +290,20 @@ async def list_upload_tasks(
                 UploadTask.remote_dir.like(like),
             )
         )
+    if status and status != "all":
+        # 最近一次执行（按 id 倒序取第一条）的状态；none 表示还没有任何执行记录
+        latest_status = (
+            select(UploadExecution.status)
+            .where(
+                UploadExecution.task_id == UploadTask.id,
+                UploadExecution.is_deleted == False,  # noqa: E712
+            )
+            .order_by(UploadExecution.id.desc())
+            .limit(1)
+            .correlate(UploadTask)
+            .scalar_subquery()
+        )
+        stmt = stmt.where(latest_status.is_(None) if status == "none" else latest_status == status)
     total = int(await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     if sort_field == "name":
         stmt = stmt.order_by(UploadTask.name.desc() if desc else UploadTask.name.asc())
@@ -300,7 +317,33 @@ async def list_upload_tasks(
         size = page_size or 20
         stmt = stmt.offset((page - 1) * size).limit(size)
     rows = (await db.execute(stmt)).all()
-    return [_task_to_dict(task, rule_name, server_url) for task, rule_name, server_url in rows], total
+    items = [_task_to_dict(task, rule_name, server_url) for task, rule_name, server_url in rows]
+    latest = await _latest_executions(db, [item["id"] for item in items])
+    for item in items:
+        execution = latest.get(item["id"])
+        item["last_execution"] = execution_to_dict(execution) if execution else None
+    return items, total
+
+
+async def _latest_executions(
+    db: AsyncSession, task_ids: list[int]
+) -> dict[int, UploadExecution]:
+    """批量取每个任务最近一次执行（按 id 最大），供任务列表展示执行结果。"""
+    if not task_ids:
+        return {}
+    id_rows = await db.execute(
+        select(func.max(UploadExecution.id))
+        .where(
+            UploadExecution.task_id.in_(task_ids),
+            UploadExecution.is_deleted == False,  # noqa: E712
+        )
+        .group_by(UploadExecution.task_id)
+    )
+    last_ids = [row[0] for row in id_rows if row[0] is not None]
+    if not last_ids:
+        return {}
+    result = await db.execute(select(UploadExecution).where(UploadExecution.id.in_(last_ids)))
+    return {execution.task_id: execution for execution in result.scalars()}
 
 
 async def get_upload_task(db: AsyncSession, task_id: int) -> dict:

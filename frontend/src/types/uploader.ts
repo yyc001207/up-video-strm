@@ -51,8 +51,10 @@ export interface UploadTask {
   start_episode: number
   rename_rule_id: number | null
   rename_rule_name: string | null
-  /** 任务状态：true 启用 / false 停用（与执行状态互相独立）。 */
+  /** 任务状态：true 启用 / false 停用（与执行结果互相独立）。 */
   is_active: boolean
+  /** 最近一次执行（列表接口返回；详情/创建接口不带此字段）。 */
+  last_execution?: UploadExecutionSummary | null
   created_time: string | null
   updated_time: string | null
 }
@@ -207,3 +209,12 @@ export interface UploadHistorySummaryItem {
 
 
 
+
+/** 任务列表回传的最近一次执行摘要（只用于「执行结果」列）。 */
+export interface UploadExecutionSummary {
+  id: number
+  status: string
+  started_time: string | null
+  created_time: string | null
+  finished_time: string | null
+}

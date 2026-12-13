@@ -73,6 +73,17 @@ const searchFields: SearchField[] = [
     type: 'select',
     placeholder: '启用任务',
     options: TASK_STATUS_FILTER_OPTIONS
+  },
+  {
+    // 运行态只有这两个值，来自进程内运行实例表（不落库），与执行结果无关
+    name: 'status',
+    label: '运行状态',
+    type: 'select',
+    placeholder: '全部运行状态',
+    options: [
+      { label: '运行中', value: 'running' },
+      { label: '空闲', value: 'idle' }
+    ]
   }
 ]
 
@@ -83,13 +94,15 @@ function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 
   return field && active ? { sort: field, order: active.order } : {}
 }
 
-/** 服务端筛选、排序与分页：关键字、任务状态与排序交给后端，分页由后端返回 total。 */
+/** 服务端筛选、排序与分页：关键字、任务状态、运行状态与排序交给后端，分页由后端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const taskStatus = String(params.search.task_status ?? 'enabled')
+  const status = String(params.search.status ?? 'all') || 'all'
   const res = await automationApi.listTasks({
     ...(keyword ? { keyword } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
+    ...(status !== 'all' ? { status } : {}),
     ...sortParams(params),
     page: params.page,
     page_size: params.pageSize

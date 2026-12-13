@@ -34,6 +34,8 @@ export const uploaderApi = {
     keyword?: string
     /** 任务状态：enabled 启用（默认）/ disabled 停用 / all 全部。 */
     task_status?: TaskStatusFilter
+    /** 最近一次执行结果：running / success / fail / cancelled / none（从未执行）。 */
+    status?: string
     sort?: string
     order?: 'asc' | 'desc'
     page?: number

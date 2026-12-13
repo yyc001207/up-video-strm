@@ -106,7 +106,6 @@ const listFields: SearchField[] = [
     // 运行态只有这两个值，来自进程内运行实例表（不落库），与执行结果无关
     placeholder: '全部运行状态',
     options: [
-      { label: '全部运行状态', value: 'all' },
       { label: '运行中', value: 'running' },
       { label: '空闲', value: 'idle' }
     ]
@@ -116,7 +115,7 @@ const listFields: SearchField[] = [
 /** 一级数据源：关键字、任务状态与运行状态交给服务端，按最后执行时间升降序并服务端分页。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<AutomationTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
-  const status = String(params.search.status ?? 'all')
+  const status = String(params.search.status ?? 'all') || 'all'
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await automationApi.listTasks({
     ...(keyword ? { keyword } : {}),
@@ -134,7 +133,7 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Au
 function syncFilterState(params: QueryTableParams): void {
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
-    String(params.search.status ?? 'all') !== 'all' ||
+    (String(params.search.status ?? 'all') || 'all') !== 'all' ||
     String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
@@ -182,7 +181,7 @@ const detailFields: SearchField[] = [
 /** 二级数据源：固定任务 id，执行结果与按运行时间排序交给服务端，分页也由服务端完成。 */
 async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<AutomationRun>> {
   if (detailTaskId.value === null) return { list: [], total: 0 }
-  const status = String(params.search.status ?? 'all')
+  const status = String(params.search.status ?? 'all') || 'all'
   const res = await automationRunApi.listRuns({
     task_id: detailTaskId.value,
     status: status === 'all' ? undefined : status,

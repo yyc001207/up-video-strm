@@ -126,7 +126,7 @@ function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 
 /** QueryTable 的数据源：关键字、任务状态、执行状态与排序交给服务端，分页由服务端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<OpenListTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
-  const status = String(params.search.status ?? 'all')
+  const status = String(params.search.status ?? 'all') || 'all'
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await openlistApi.listTasks({
     ...(keyword ? { keyword } : {}),
@@ -143,7 +143,7 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Op
 /** 查询/重置后更新「是否有生效条件」，用于空态文案与清除入口。 */
 function syncQueryState(params: QueryTableParams): void {
   hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
-    || String(params.search.status ?? 'all') !== 'all'
+    || (String(params.search.status ?? 'all') || 'all') !== 'all'
     || String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 

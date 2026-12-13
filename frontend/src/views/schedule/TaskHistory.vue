@@ -86,7 +86,7 @@ const listFields: SearchField[] = [
 /** 一级数据源：关键字、任务状态与最近执行结果交给服务端，按最后执行时间升降序并服务端分页。 */
 async function querySummary(params: QueryTableParams): Promise<QueryTableResult<HistorySummaryItem>> {
   const keyword = String(params.search.keyword ?? '').trim()
-  const status = String(params.search.status ?? 'all')
+  const status = String(params.search.status ?? 'all') || 'all'
   const taskStatus = String(params.search.task_status ?? 'enabled')
   const res = await openlistApi.historySummary({
     ...(keyword ? { keyword } : {}),
@@ -105,7 +105,7 @@ async function querySummary(params: QueryTableParams): Promise<QueryTableResult<
 function syncFilterState(params: QueryTableParams): void {
   hasFilter.value =
     Boolean(String(params.search.keyword ?? '').trim()) ||
-    String(params.search.status ?? 'all') !== 'all' ||
+    (String(params.search.status ?? 'all') || 'all') !== 'all' ||
     String(params.search.task_status ?? 'enabled') !== 'enabled'
 }
 
@@ -152,7 +152,7 @@ const detailFields: SearchField[] = [
 /** 二级数据源：状态筛选、按执行时间排序与分页全部交给服务端。 */
 async function queryDetail(params: QueryTableParams): Promise<QueryTableResult<OpenListExecution>> {
   if (detailTaskId.value === null) return { list: [], total: 0 }
-  const status = String(params.search.status ?? 'all')
+  const status = String(params.search.status ?? 'all') || 'all'
   const res = await openlistApi.historyByTask(detailTaskId.value, {
     page: params.page,
     pageSize: params.pageSize,

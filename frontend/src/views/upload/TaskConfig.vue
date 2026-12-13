@@ -17,7 +17,13 @@ import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import DirTreePanel from '@/components/DirTreePanel.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
-import { TASK_STATUS_FILTER_OPTIONS, TASK_STATUS_LABELS } from '@/utils/status'
+import StatusPill from '@/components/StatusPill.vue'
+import {
+  EXECUTION_RESULT_FILTER_OPTIONS,
+  NO_EXECUTION_LABEL,
+  TASK_STATUS_FILTER_OPTIONS,
+  TASK_STATUS_LABELS
+} from '@/utils/status'
 import { usePolling } from '@/composables/usePolling'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { UploadRenameRule, UploadTask, UploadTaskCreate } from '@/types/uploader'
@@ -46,7 +52,7 @@ const filteredTotal = ref(0)
 const selectedIds = ref<number[]>([])
 const hasQuery = ref(false)
 
-/** 表格列：任务（名称 + 本地目录）/ 远端目录 / 季数 / 起始集号 / 命名规则 / 任务状态 / 创建时间 / 操作。 */
+/** 表格列：任务（名称 + 本地目录）/ 远端目录 / 季数 / 起始集号 / 命名规则 / 任务状态 / 执行结果 / 创建时间 / 操作。 */
 const columns: QueryTableColumn[] = [
   { key: 'task', title: '任务', minWidth: 260, sortable: true },
   { key: 'remote', title: '远端目录', minWidth: 200, ellipsis: true },
@@ -54,6 +60,7 @@ const columns: QueryTableColumn[] = [
   { key: 'episode', title: '起始集号', width: 100, align: 'right' },
   { key: 'rule', title: '命名规则', minWidth: 140 },
   { key: 'active', title: '任务状态', width: 100 },
+  { key: 'status', title: '执行结果', width: 110 },
   { key: 'created', title: '创建时间', width: 170, sortable: true },
   { key: 'actions', title: '操作', width: 168, align: 'right', fixed: 'right' }
 ]
@@ -73,6 +80,13 @@ const searchFields: SearchField[] = [
     type: 'select',
     placeholder: '启用任务',
     options: TASK_STATUS_FILTER_OPTIONS
+  },
+  {
+    name: 'status',
+    label: '执行结果',
+    type: 'select',
+    placeholder: '全部结果',
+    options: EXECUTION_RESULT_FILTER_OPTIONS
   }
 ]
 
@@ -89,13 +103,15 @@ function sortParams(params: QueryTableParams): { sort?: string; order?: 'asc' | 
   return field && active ? { sort: field, order: active.order } : {}
 }
 
-/** QueryTable 的数据源：关键字、任务状态与排序交给服务端，分页由服务端返回 total。 */
+/** QueryTable 的数据源：关键字、任务状态、执行结果与排序交给服务端，分页由服务端返回 total。 */
 async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<UploadTask>> {
   const keyword = String(params.search.keyword ?? '').trim()
   const taskStatus = String(params.search.task_status ?? 'enabled')
+  const status = String(params.search.status ?? 'all') || 'all'
   const res = await uploaderApi.listTasks({
     ...(keyword ? { keyword } : {}),
     task_status: taskStatus as 'enabled' | 'disabled' | 'all',
+    ...(status !== 'all' ? { status } : {}),
     ...sortParams(params),
     page: params.page,
     pageSize: params.pageSize
@@ -108,6 +124,7 @@ async function queryTasks(params: QueryTableParams): Promise<QueryTableResult<Up
 function syncQueryState(params: QueryTableParams): void {
   hasQuery.value = Boolean(String(params.search.keyword ?? '').trim())
     || String(params.search.task_status ?? 'enabled') !== 'enabled'
+    || (String(params.search.status ?? 'all') || 'all') !== 'all'
 }
 
 /** 手动刷新：命名规则、服务器信息与运行态一并更新，表格以当前条件重查。 */
@@ -501,6 +518,11 @@ onBeforeUnmount(() => {
           <i />
           {{ row.is_active ? TASK_STATUS_LABELS.enabled : TASK_STATUS_LABELS.disabled }}
         </span>
+      </template>
+
+      <template #cell-status="{ row }">
+        <StatusPill v-if="row.last_execution" :status="row.last_execution.status" :breathe="false" />
+        <span v-else class="pill pill--idle"><i />{{ NO_EXECUTION_LABEL }}</span>
       </template>
 
       <template #cell-created="{ row }">

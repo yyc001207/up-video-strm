@@ -34,9 +34,11 @@ export const EXECUTION_RESULT_LABELS = {
 /** 「没有执行记录」的文案：派生展示态，不是执行结果枚举值。 */
 export const NO_EXECUTION_LABEL = '未执行'
 
-/** 一级概览的执行结果筛选选项：一个状态一个选项，不再用「异常」合并失败与已取消。 */
+/**
+ * 一级概览的执行结果筛选选项：一个状态一个选项，不再用「异常」合并失败与已取消。
+ * 不含「全部」——除任务状态外，选择框留空即表示查全部（占位文案负责提示）。
+ */
 export const EXECUTION_RESULT_FILTER_OPTIONS = [
-  { label: '全部结果', value: 'all' },
   { label: '执行中', value: 'running' },
   { label: '成功', value: 'success' },
   { label: '失败', value: 'fail' },
@@ -44,18 +46,16 @@ export const EXECUTION_RESULT_FILTER_OPTIONS = [
   { label: NO_EXECUTION_LABEL, value: 'none' }
 ]
 
-/** 二级执行记录的筛选选项：与概览同一套取值，只是把「全部」写成「全部执行结果」。 */
+/** 二级执行记录的筛选选项：与概览同一套取值，同样不提供「全部」（留空即全部）。 */
 export const EXECUTION_DETAIL_FILTER_OPTIONS = [
-  { label: '全部执行结果', value: 'all' },
   { label: '执行中', value: 'running' },
   { label: '成功', value: 'success' },
   { label: '失败', value: 'fail' },
   { label: '已取消', value: 'cancelled' }
 ]
 
-/** 自动追更轮次的执行结果筛选选项：比其他模块多「部分成功」。 */
+/** 自动追更轮次的执行结果筛选选项：比其他模块多「部分成功」，同样不含「全部」。 */
 export const AUTOMATION_RUN_FILTER_OPTIONS = [
-  { label: '全部执行结果', value: 'all' },
   { label: '运行中', value: 'running' },
   { label: '成功', value: 'success' },
   { label: '部分成功', value: 'partial' },

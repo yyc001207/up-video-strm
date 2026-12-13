@@ -75,6 +75,10 @@ async def list_upload_tasks(
     task_status: Optional[str] = Query(
         default="enabled", description="按任务状态筛选：enabled 启用（默认）/ disabled 停用 / all 全部"
     ),
+    status: Optional[str] = Query(
+        default=None,
+        description="按最近一次执行结果筛选：running / success / fail / cancelled / none（从未执行）",
+    ),
     sort: Optional[str] = Query(default=None, description="排序字段：created_time / name / id"),
     order: Optional[str] = Query(default=None, description="排序方向：asc / desc，默认 desc"),
     page: Optional[int] = Query(default=None, ge=1, description="为空时返回全部"),
@@ -85,6 +89,7 @@ async def list_upload_tasks(
         db,
         keyword=keyword,
         task_status=task_status,
+        status=status,
         sort=sort,
         order=order,
         page=page,

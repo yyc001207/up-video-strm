@@ -32,7 +32,7 @@
 
 ## [5.11.4] - 2026-12-19（非正式版本）
 
-**级别：PATCH（同步通用组件库并统一页面浮层为通用组件封装）** · 代码见 `待补`
+**级别：PATCH（同步通用组件库并统一页面浮层为通用组件封装）** · 代码见 `c70c398`
 
 - **通用组件同步**：从 `components-bak` 同步 `Drawer` / `Modal` / `FormDrawer` / `FormModal` 更新——`DrawerActions` / `ModalActions` 支持泛型与 `close`、`setConfirmLoading`，新增 `footerRender` / `footerProps` / `footerRef` 自定义底部，表单抽屉 / 弹框补充 `FormDrawerActions` / `FormModalActions`（含 `reset`）与底部配置；新增 `Watermark/Watermark.element.vue` 与 `types.ts`（Element Plus 版水印）。`Form` / `QueryTable` / `SearchForm` 保留项目内已有增强（`search` 字段、`defaultSort`、重置回 `initialSearch`、下拉即查、卡片骨架），未被旧版参考文件覆盖。
 - **浮层替换**：页面与壳层中全部 `el-drawer` / `el-dialog` 直接使用改为通用组件——`openDrawer` / `openModal` 打开抽屉与弹框，`DrawerFormFooter`（取消 / 确认）、`DrawerDetailFooter`（日志文件夹 / 关闭 / 查看运行详情）、`LogDrawerContent`（日志加载 + `LogViewer`）作为通用底部与内容；涉及 `GlobalConfig`、`GenerationSettings`、`RenameFiles`、`schedule/upload/automation` 三个 `TaskConfig` / `TaskHistory`、`RenameRules`、`TaskManage` 与 `ActivityDrawer` / `TopBar`，抽屉尺寸、标题、底部按钮、遮罩 / ESC / 关闭按钮行为、销毁重建与表单校验保持原样。

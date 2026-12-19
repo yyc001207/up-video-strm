@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, h, reactive, ref, watch } from 'vue'
 import { Document, Film, FolderOpened, Refresh, View } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { renamerApi } from '@/api/renamer'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import { openModal } from '@/components/Modal/Modal.element'
+import type { ModalHandle } from '@/components/Modal/types'
 import SearchInput from '@/components/SearchInput.vue'
-import { useLogDir } from '@/composables/useLogDir'
 import type {
   RenameConflictMode,
   RenameEntryPayload,
   RenameFileItem,
   RenameFileResult,
-  RenameLogEntry,
-  RenameResultStatus,
   RenameScanResult,
   RenameSeason,
   RenameShow
 } from '@/types/renamer'
+import RenameLogDrawer from './components/RenameLogDrawer.vue'
+import RenameProgressDialog from './components/RenameProgressDialog.vue'
+import RenameResultDialog from './components/RenameResultDialog.vue'
 
 type SplitFormat = 'season' | 's' | 'cn'
 
@@ -61,18 +64,12 @@ const splitCfg = reactive<Record<string, SplitConfig>>({})
 const appliedSplit = reactive<Record<string, SplitAssignment>>({})
 
 const executing = ref(false)
-const progressVisible = ref(false)
 const progress = reactive({ done: 0, total: 0, renamed: 0, skipped: 0, failed: 0 })
 const abortRequested = ref(false)
+let progressModal: ModalHandle<void> | null = null
 
 const results = ref<RenameFileResult[]>([])
-const resultVisible = ref(false)
 const rescanning = ref(false)
-
-const logVisible = ref(false)
-const logsLoading = ref(false)
-const logs = ref<RenameLogEntry[]>([])
-const { open: openLogFolder } = useLogDir('rename')
 
 const chunkSize = 20
 
@@ -452,7 +449,7 @@ async function execute(): Promise<void> {
   results.value = []
   abortRequested.value = false
   executing.value = true
-  progressVisible.value = true
+  openProgressModal()
   try {
     for (let start = 0; start < entries.length; start += chunkSize) {
       if (abortRequested.value) break
@@ -471,48 +468,87 @@ async function execute(): Promise<void> {
       }
       progress.done += chunk.length
     }
-    resultVisible.value = true
+    openResultModal()
   } finally {
     executing.value = false
-    progressVisible.value = false
+    progressModal?.close()
+    progressModal = null
   }
   const renamed = progress.renamed
   if (renamed > 0) {
     await rescanSilently()
     ElMessage.success(`已重命名 ${renamed} 个文件`)
   }
-  void loadLogs()
+}
+
+/** 打开重命名进度弹框：禁用遮罩 / ESC / 关闭按钮，底部仅保留「停止后续批次」。 */
+function openProgressModal(): void {
+  progressModal = openModal<void>({
+    title: '正在重命名',
+    width: 460,
+    maskClosable: false,
+    closeOnEsc: false,
+    showClose: false,
+    contentComponent: RenameProgressDialog,
+    contentProps: { progress },
+    footer: () =>
+      h('div', { class: 'drawer-footer' }, [
+        h(
+          'button',
+          {
+            class: 'btn btn--sm',
+            type: 'button',
+            disabled: abortRequested.value,
+            onClick: () => {
+              abortRequested.value = true
+            }
+          },
+          '停止后续批次'
+        )
+      ])
+  })
+}
+
+/** 打开重命名结果弹框：底部为「关闭 / 重新扫描」。 */
+function openResultModal(): void {
+  openModal<void>({
+    title: '重命名结果',
+    width: 660,
+    contentComponent: RenameResultDialog,
+    contentProps: { results: results.value.slice() },
+    footer: actions =>
+      h('div', { class: 'drawer-footer' }, [
+        h(
+          'button',
+          { class: 'btn btn--sm', type: 'button', onClick: () => actions.cancel() },
+          '关闭'
+        ),
+        h(
+          'button',
+          {
+            class: 'btn btn--sm btn--primary',
+            type: 'button',
+            onClick: () => {
+              actions.close()
+              void rescanSilently()
+            }
+          },
+          '重新扫描'
+        )
+      ])
+  })
 }
 
 // ---------------------------------------------------------------- 日志
 
-async function loadLogs(): Promise<void> {
-  logsLoading.value = true
-  try {
-    const res = await renamerApi.logs(200)
-    logs.value = res.data.logs
-  } finally {
-    logsLoading.value = false
-  }
-}
-
+/** 打开操作日志抽屉：日志列表由内容组件挂载后自行加载。 */
 function openLogs(): void {
-  logVisible.value = true
-  void loadLogs()
-}
-
-const resultSummary = computed(() => {
-  const groups = { renamed: 0, skipped: 0, failed: 0 }
-  for (const item of results.value) groups[item.status] += 1
-  return groups
-})
-
-const problemResults = computed(() => results.value.filter(item => item.status !== 'renamed'))
-
-function statusText(status: RenameResultStatus): string {
-  if (status === 'renamed') return '已重命名'
-  if (status === 'skipped') return '已跳过'
-  return '失败'
+  openDrawer<void>({
+    title: '操作日志',
+    size: 520,
+    contentComponent: RenameLogDrawer,
+    footer: false
+  })
 }
 
 /** 状态标签类型 → 标签配色（原型 .ren-chip 的 is-* 变体）。 */
@@ -806,91 +842,6 @@ function tagChipClass(type: '' | 'success' | 'warning' | 'danger' | 'info'): str
       </div>
     </div>
 
-    <el-dialog
-      v-model="progressVisible"
-      title="正在重命名"
-      width="460px"
-      :close-on-click-modal="false"
-      :close-on-press-escape="false"
-      :show-close="false"
-    >
-      <div class="ren-progress-box">
-        <div class="progress-line">
-          <span class="bar">
-            <i :style="{ width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%` }" />
-          </span>
-          <span class="pct">{{ progress.total ? Math.round((progress.done / progress.total) * 100) : 0 }}%</span>
-        </div>
-        <div class="ren-progress-meta">
-          已处理 {{ progress.done }} / {{ progress.total }} · 成功 {{ progress.renamed }} · 跳过 {{ progress.skipped }} · 失败 {{ progress.failed }}
-        </div>
-      </div>
-      <template #footer>
-        <button class="btn btn--sm" type="button" :disabled="abortRequested" @click="abortRequested = true">
-          停止后续批次
-        </button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="resultVisible" title="重命名结果" width="660px">
-      <div class="ren-result-sum">
-        <span>成功 <b class="is-ok">{{ resultSummary.renamed }}</b></span>
-        <span>跳过 <b>{{ resultSummary.skipped }}</b></span>
-        <span>失败 <b class="is-fail">{{ resultSummary.failed }}</b></span>
-      </div>
-      <div v-if="problemResults.length" class="tbl ren-result-tbl">
-        <div class="tbl-head">
-          <div class="cell">原文件名</div>
-          <div class="cell">目标文件名</div>
-          <div class="cell">状态</div>
-          <div class="cell">原因</div>
-        </div>
-        <div v-for="(row, index) in problemResults" :key="index" class="trow">
-          <div class="cell mono">{{ row.name }}</div>
-          <div class="cell mono">{{ row.new_name }}</div>
-          <div class="cell">
-            <span class="ren-chip" :class="row.status === 'skipped' ? 'is-muted' : 'is-danger'">
-              {{ statusText(row.status) }}
-            </span>
-          </div>
-          <div class="cell dim">{{ row.reason || row.note || '—' }}</div>
-        </div>
-      </div>
-      <div v-else class="ren-result-sum is-all-ok">全部文件已按目标名称重命名完成。</div>
-      <template #footer>
-        <button class="btn btn--sm" type="button" @click="resultVisible = false">关闭</button>
-        <button
-          class="btn btn--sm btn--primary"
-          type="button"
-          @click="resultVisible = false; rescanSilently()"
-        >
-          重新扫描
-        </button>
-      </template>
-    </el-dialog>
-
-    <el-drawer v-model="logVisible" title="操作日志" size="520px">
-      <div class="ren-log-toolbar">
-        <button class="btn btn--sm" type="button" @click="openLogFolder">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          打开日志文件夹
-        </button>
-        <button class="btn btn--sm" type="button" :disabled="logsLoading" @click="loadLogs">
-          <el-icon :size="14"><Refresh /></el-icon>
-          刷新
-        </button>
-      </div>
-      <div v-if="!logs.length && !logsLoading" class="empty">
-        <p>暂无操作日志</p>
-      </div>
-      <div v-for="(entry, index) in logs" :key="index" class="ren-log-item" :class="`lv-${entry.level}`">
-        <div class="h">
-          <span>{{ entry.ts }}</span>
-          <span class="lv">{{ entry.level }}</span>
-        </div>
-        <div class="m">{{ entry.message }}</div>
-      </div>
-    </el-drawer>
   </div>
 </template>
 
@@ -1239,106 +1190,6 @@ function tagChipClass(type: '' | 'success' | 'warning' | 'danger' | 'info'): str
   cursor: pointer;
 }
 
-// ---- 进度 / 结果 / 日志 ----
-.ren-progress-box {
-  padding: 4px 0;
-}
-
-.ren-progress-meta {
-  margin-top: 12px;
-  color: var(--t3);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ren-result-sum {
-  display: flex;
-  gap: 16px;
-  padding: 2px 0 14px;
-  color: var(--t3);
-  font-size: 13px;
-}
-
-.ren-result-sum b {
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.ren-result-sum b.is-ok {
-  color: var(--success);
-}
-
-.ren-result-sum b.is-fail {
-  color: var(--danger);
-}
-
-.ren-result-sum.is-all-ok {
-  padding: 4px 0 12px;
-  color: var(--success);
-}
-
-.ren-result-tbl {
-  --cols: minmax(140px, 1fr) minmax(130px, 1fr) 84px minmax(120px, 1fr);
-
-  overflow: hidden;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-}
-
-.ren-result-tbl .tbl-head,
-.ren-result-tbl .trow {
-  padding: 0 12px;
-}
-
-.ren-result-tbl .cell {
-  overflow: hidden;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ren-result-tbl .trow {
-  cursor: default;
-}
-
-.ren-log-toolbar {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.ren-log-item {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-}
-
-.ren-log-item:first-of-type {
-  border-top: 0;
-}
-
-.ren-log-item .h {
-  display: flex;
-  justify-content: space-between;
-  color: var(--t4);
-  font: 11px/1.6 var(--mono);
-}
-
-.ren-log-item .m {
-  margin-top: 3px;
-  color: var(--t2);
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
-.ren-log-item.lv-warn .h .lv {
-  color: var(--warning);
-}
-
-.ren-log-item.lv-error .m {
-  color: var(--danger);
-}
-
 @media (max-width: 1280px) {
   .renamer-page {
     padding: 18px 18px 24px;
@@ -1388,12 +1239,6 @@ function tagChipClass(type: '' | 'success' | 'warning' | 'danger' | 'info'): str
     --cols: 28px minmax(140px, 1fr) minmax(168px, 0.9fr) 146px;
 
     min-width: 560px;
-  }
-
-  .tbl.ren-result-tbl {
-    --cols: minmax(110px, 1fr) 116px 74px minmax(96px, 1fr);
-
-    min-width: 500px;
   }
 }
 </style>

@@ -4,6 +4,7 @@ import ElementPlus from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
+import { setFloatingAppContext } from './components/appContext'
 import router from './router'
 import 'element-plus/dist/index.css'
 import './styles/variables.scss'
@@ -19,6 +20,8 @@ app.use(ElementPlus, { locale: zhCn })
 for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
   app.component(key, component)
 }
+// 函数式抽屉 / 弹框在独立容器挂载内容，需要继承应用上下文才能解析全局组件与指令
+setFloatingAppContext(app._context)
 app.mount('#app')
 
 // 桌面外壳（托盘菜单）通过 window.__upVideoStrmNavigate('/settings') 直接切页，

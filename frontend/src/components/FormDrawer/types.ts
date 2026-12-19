@@ -5,11 +5,18 @@
  * @LastEditTime: 2026-12-04 10:50:50
  * @Description: 表单提交抽屉的配置与返回值类型，复用 Form 与 Drawer 的类型
  */
-import type { DrawerCloseReason, DrawerHandle, DrawerPlacement } from '../Drawer/types'
+import type { Component, Ref, VNode } from 'vue'
+import type { DrawerActions, DrawerCloseReason, DrawerHandle, DrawerPlacement } from '../Drawer/types'
 import type { FormField, FormValues } from '../Form/types'
 
 /** openFormDrawer 的返回值，与 Drawer 一致：既是 Promise，也可调用 close / cancel / setConfirmLoading */
 export type FormDrawerHandle<T = unknown> = DrawerHandle<T>
+
+/** 表单提交抽屉底部操作集合，在 DrawerActions 基础上补充表单重置 */
+export interface FormDrawerActions<T = unknown> extends DrawerActions<T> {
+  /** 重置表单为 initialValues 并清空校验提示，抽屉保持打开 */
+  reset: () => void
+}
 
 /**
  * openFormDrawer 的配置。
@@ -51,6 +58,21 @@ export interface FormDrawerOptions<T = unknown> {
   showReset?: boolean
   /** 重置按钮文案 @default 重置 */
   resetText?: string
+  /**
+   * 底部区域：false 隐藏，函数用于通过 render 方式完全自定义，默认渲染取消/重置/提交按钮。
+   * 函数接收表单操作集合（含 reset），可在返回的 VNode 上绑定任意事件；优先级低于 footerRender。
+   */
+  footer?: boolean | ((actions: FormDrawerActions<T>) => VNode)
+  /**
+   * 底部渲染组件：传入 Vue 组件（可使用 defineComponent + render 函数或 SFC 组件）后完全接管 footer 区域，
+   * 优先级高于 footer。组件会收到 actions 属性（含 reset），可通过 emit 触发自定义事件，
+   * 并在 footerProps 中传入 onXxx 监听。
+   */
+  footerRender?: Component
+  /** footerRender 透传的 props，可传入 onXxx 监听 footerRender 组件触发的自定义事件 */
+  footerProps?: Record<string, unknown>
+  /** 获取 footerRender 组件通过 defineExpose 暴露的方法 */
+  footerRef?: Ref<unknown>
   /**
    * 校验通过后执行提交。
    * 返回普通值时立即关闭并 resolve 该值；返回 Promise 时确认按钮保持 loading，完成后关闭并 resolve。

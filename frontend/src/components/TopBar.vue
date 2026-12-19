@@ -4,11 +4,13 @@
  * 运行胶囊显示「N 个任务运行中 / 当前空闲」，点击打开运行抽屉；
  * 右侧依次为搜索入口（Ctrl/Cmd + K）、主题切换、刷新当前页面。
  */
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowRight, Moon, Refresh, Search, Sunny } from '@element-plus/icons-vue'
 
 import ActivityDrawer from '@/components/ActivityDrawer.vue'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import type { DrawerHandle } from '@/components/Drawer/types'
 import { useRunningStore } from '@/stores/running'
 import { useThemeStore } from '@/stores/theme'
 
@@ -17,7 +19,26 @@ const running = useRunningStore()
 const theme = useThemeStore()
 const emit = defineEmits<{ (e: 'open-search'): void; (e: 'refresh'): void }>()
 
-const drawerOpen = ref(false)
+let activityDrawer: DrawerHandle<void> | null = null
+
+/** 打开「正在执行」抽屉：内容由 ActivityDrawer 承载，无底部按钮。 */
+function openActivityDrawer(): void {
+  const handle = openDrawer<void>({
+    title: '正在执行',
+    size: 420,
+    contentComponent: ActivityDrawer,
+    contentProps: {
+      onClose: () => {
+        handle.close()
+      }
+    },
+    footer: false
+  })
+  activityDrawer = handle
+  void handle.then(() => {
+    if (activityDrawer === handle) activityDrawer = null
+  })
+}
 
 const MODULE_LABEL: Record<string, string> = {
   schedule: 'STRM 生成',
@@ -54,7 +75,7 @@ const showModule = computed(() => moduleLabel.value !== pageLabel.value)
         :class="{ 'is-idle': runCount === 0 }"
         type="button"
         :title="runCount > 0 ? '查看运行详情' : '当前没有正在执行的任务'"
-        @click="drawerOpen = true"
+        @click="openActivityDrawer"
       >
         <span v-if="runCount > 0" class="run-dot" aria-hidden="true" />
         <template v-if="runCount > 0"><b>{{ runCount }}</b> 个任务运行中</template>
@@ -83,8 +104,6 @@ const showModule = computed(() => moduleLabel.value !== pageLabel.value)
         <el-icon :size="17"><Refresh /></el-icon>
       </button>
     </div>
-
-    <ActivityDrawer v-model="drawerOpen" />
   </header>
 </template>
 

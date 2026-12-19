@@ -5,12 +5,13 @@
  * @LastEditTime: 2026-12-04 10:50:50
  * @Description: Element Plus 表单提交弹框，组合 Modal 与 Form 处理校验与提交
  */
-import { ref } from 'vue'
+import { h, ref } from 'vue'
 import FormElement from '../Form/Form.element.vue'
 import type { FormValues } from '../Form/types'
 import { openModal } from '../Modal/Modal.element'
 import { ModalHandledError } from '../Modal/types'
-import type { FormModalHandle, FormModalOptions } from './types'
+import type { ModalActions } from '../Modal/types'
+import type { FormModalActions, FormModalHandle, FormModalOptions } from './types'
 
 /**
  * 以函数调用方式打开一个带配置式表单的提交弹框，基于 ElDialog 与 Form 实现。
@@ -37,6 +38,56 @@ export function openFormModal<T = unknown>(options: FormModalOptions<T>): FormMo
   /** 表单当前值，由 Form 的 update:modelValue 事件持续同步 */
   let values: FormValues = { ...options.initialValues }
 
+  /** 重置表单，供自定义底部调用 */
+  function resetForm() {
+    formRef.value?.reset()
+  }
+
+  /**
+   * 在弹框操作集合基础上补充表单重置。
+   * confirmLoading 通过 getter 转发，保证自定义底部读取时仍能响应加载状态变化。
+   *
+   * @param actions 弹框操作集合
+   * @returns 含 reset 的表单弹框操作集合
+   */
+  function withReset(actions: ModalActions<T>): FormModalActions<T> {
+    return {
+      confirm: actions.confirm,
+      cancel: actions.cancel,
+      close: actions.close,
+      setConfirmLoading: actions.setConfirmLoading,
+      get confirmLoading() {
+        return actions.confirmLoading
+      },
+      reset: resetForm,
+    }
+  }
+
+  /**
+   * 构造自定义底部。
+   * footerRender 渲染组件优先于 footer 渲染函数，二者都会收到含 reset 的操作集合；
+   * footerRender 的 props 支持 onXxx 监听组件 emit 的自定义事件。
+   *
+   * @returns 传给 openModal 的 footer 配置
+   */
+  function createFooter() {
+    if (options.footer === false) return false
+    if (options.footerRender) {
+      const FooterRender = options.footerRender
+      return (actions: ModalActions<T>) => {
+        const footerProps = options.footerRef
+          ? { ...options.footerProps, actions: withReset(actions), ref: options.footerRef }
+          : { ...options.footerProps, actions: withReset(actions) }
+        return h(FooterRender, footerProps)
+      }
+    }
+    const footer = options.footer
+    if (typeof footer === 'function') {
+      return (actions: ModalActions<T>) => footer(withReset(actions))
+    }
+    return undefined
+  }
+
   return openModal<T>({
     title: options.title,
     width: options.width ?? 560,
@@ -45,6 +96,7 @@ export function openFormModal<T = unknown>(options: FormModalOptions<T>): FormMo
     closeOnEsc: options.closeOnEsc,
     className: options.className,
     onCancel: options.onCancel,
+    footer: createFooter(),
     contentComponent: FormElement,
     contentRef: formRef,
     contentProps: {

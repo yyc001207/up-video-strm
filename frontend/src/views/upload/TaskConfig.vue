@@ -9,13 +9,17 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Delete, Edit, FolderOpened, Plus, Refresh, Search, SwitchButton, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { Delete, Edit, Plus, Refresh, Search, SwitchButton, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import DrawerFormFooter from '@/components/Drawer/DrawerFormFooter.vue'
+import { DrawerHandledError } from '@/components/Drawer/types'
 import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
-import DirTreePanel from '@/components/DirTreePanel.vue'
+import { openModal } from '@/components/Modal/Modal.element'
+import type { ModalHandle } from '@/components/Modal/types'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import StatusPill from '@/components/StatusPill.vue'
 import {
@@ -39,6 +43,8 @@ import type {
 import { buildTaskName } from '@/utils/openlistPath'
 import { formatDateTime } from '@/utils/date'
 import { normalizeRemoteDir } from '@/utils/uploadPath'
+import RemoteDirPickerDialog from './components/RemoteDirPickerDialog.vue'
+import UploadTaskDrawer from './components/UploadTaskDrawer.vue'
 
 const store = useOpenlistStore()
 const router = useRouter()
@@ -233,10 +239,8 @@ async function handleBatchRun(): Promise<void> {
 
 // ---------- 编辑 ----------
 
-const drawerVisible = ref(false)
-const saving = ref(false)
 const editingId = ref<number | null>(null)
-const formRef = ref<FormInstance>()
+const contentRef = ref<InstanceType<typeof UploadTaskDrawer> | null>(null)
 const form = reactive<{
   name: string
   local_dir: string
@@ -276,31 +280,12 @@ async function pickLocalDir(): Promise<void> {
 
 const rulesOptions = computed(() => rules.value.map(rule => ({ label: rule.name, value: rule.id })))
 
-const formRules: FormRules = {
-  name: [{ required: true, message: '请先选择远端目录（名称自动生成）', trigger: 'change' }],
-  local_dir: [{ required: true, message: '请输入本地目录', trigger: 'blur' }],
-  remote_dir: [{ required: true, message: '请选择远端目录', trigger: 'change' }],
-  season: [{ required: true, message: '请输入输出季数', trigger: 'change' }],
-  start_episode: [{ required: true, message: '请输入源起始集号', trigger: 'change' }]
-}
-
-const remoteDialogVisible = ref(false)
+let remoteDialog: ModalHandle<void> | null = null
 
 /** 目录树根：优先使用「连接与格式」配置的父级目录，未配置时从根目录开始。 */
 const parentDirOptions = computed(() => {
   const dirs = singleServer.value?.parent_dirs ?? []
   return dirs.length > 0 ? dirs : ['/']
-})
-const remoteParentDir = ref('/')
-
-const drawerTitle = computed(() => (editingId.value === null ? '新建上传任务' : '编辑上传任务'))
-
-/** 目录树单选：与表单的 remote_dir 双向同步（树节点路径不带前导 /）。 */
-const dirSelection = computed<string[]>({
-  get: () => (form.remote_dir ? [form.remote_dir.replace(/^\/+/, '')] : []),
-  set: value => {
-    form.remote_dir = value[0] ? normalizeRemoteDir(value[0]) : ''
-  }
 })
 
 function defaultParentDir(remoteDir = ''): string {
@@ -321,14 +306,12 @@ function resetForm(): void {
   form.season = 1
   form.start_episode = 1
   form.rename_rule_id = null
-  remoteParentDir.value = defaultParentDir()
-  formRef.value?.clearValidate()
 }
 
 function openCreate(): void {
   editingId.value = null
   resetForm()
-  drawerVisible.value = true
+  openTaskDrawer()
 }
 
 function openEdit(task: UploadTask): void {
@@ -340,9 +323,7 @@ function openEdit(task: UploadTask): void {
   form.season = task.season
   form.start_episode = task.start_episode
   form.rename_rule_id = task.rename_rule_id
-  remoteParentDir.value = defaultParentDir(task.remote_dir)
-  formRef.value?.clearValidate()
-  drawerVisible.value = true
+  openTaskDrawer()
 }
 
 /** 切换父级目录：已选远端目录失效（路径属于具体父级），名称一并清空。 */
@@ -355,42 +336,76 @@ function handleParentDirChange(): void {
 function handleDirPick(path: string): void {
   form.remote_dir = normalizeRemoteDir(path)
   form.name = buildTaskName(form.remote_dir)
-  remoteDialogVisible.value = false
+  remoteDialog?.close()
 }
 
-async function handleSave(): Promise<void> {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) {
-    return
-  }
-  const serverId = form.server_id ?? singleServer.value?.id ?? null
-  if (serverId === null) {
-    ElMessage.error('尚未配置 OpenList 服务器，请先在「连接与格式」中新增后再创建上传任务')
-    return
-  }
-  saving.value = true
-  try {
-    const payload: UploadTaskCreate = {
-      name: (form.name || buildTaskName(form.remote_dir)).trim(),
-      local_dir: form.local_dir.trim(),
-      remote_dir: normalizeRemoteDir(form.remote_dir),
-      server_id: serverId,
-      season: form.season,
-      start_episode: form.start_episode,
-      rename_rule_id: form.rename_rule_id ?? null
+/** 打开选择远端目录弹框，选中后由 handleDirPick 回填并关闭。 */
+function openRemotePicker(): void {
+  remoteDialog = openModal<void>({
+    title: '选择远端目录',
+    width: 680,
+    contentComponent: RemoteDirPickerDialog,
+    contentProps: {
+      form,
+      serverId: form.server_id ?? singleServer.value?.id ?? null,
+      parentOptions: parentDirOptions.value,
+      initialParentDir: defaultParentDir(form.remote_dir),
+      onParentChange: handleParentDirChange,
+      onPick: handleDirPick
+    },
+    footer: false
+  })
+}
+
+/** 打开上传任务抽屉，校验、提交与刷新由 onConfirm 统一处理。 */
+function openTaskDrawer(): void {
+  openDrawer<void>({
+    title: editingId.value === null ? '新建上传任务' : '编辑上传任务',
+    size: 520,
+    contentComponent: UploadTaskDrawer,
+    contentRef,
+    contentProps: {
+      form,
+      rulesOptions: rulesOptions.value,
+      hasServer: Boolean(singleServer.value),
+      onBrowseRemote: openRemotePicker,
+      onPickLocal: () => {
+        void pickLocalDir()
+      }
+    },
+    footerRender: DrawerFormFooter,
+    footerProps: { confirmText: '保存' },
+    onConfirm: async instance => {
+      const valid = await contentRef.value?.validate()
+      if (!valid) throw new DrawerHandledError('表单校验未通过')
+      const serverId = form.server_id ?? singleServer.value?.id ?? null
+      if (serverId === null) {
+        ElMessage.error('尚未配置 OpenList 服务器，请先在「连接与格式」中新增后再创建上传任务')
+        throw new DrawerHandledError('尚未配置 OpenList 服务器')
+      }
+      const payload: UploadTaskCreate = {
+        name: (form.name || buildTaskName(form.remote_dir)).trim(),
+        local_dir: form.local_dir.trim(),
+        remote_dir: normalizeRemoteDir(form.remote_dir),
+        server_id: serverId,
+        season: form.season,
+        start_episode: form.start_episode,
+        rename_rule_id: form.rename_rule_id ?? null
+      }
+      if (editingId.value === null) {
+        await uploaderApi.createTask(payload)
+        ElMessage.success('上传任务已创建')
+      } else {
+        await uploaderApi.updateTask(editingId.value, payload)
+        ElMessage.success('上传任务已保存')
+      }
+      instance.close()
+      await afterMutation()
+    },
+    onError: () => {
+      /* 错误提示由请求拦截器统一处理，抽屉保持打开 */
     }
-    if (editingId.value === null) {
-      await uploaderApi.createTask(payload)
-      ElMessage.success('上传任务已创建')
-    } else {
-      await uploaderApi.updateTask(editingId.value, payload)
-      ElMessage.success('上传任务已保存')
-    }
-    drawerVisible.value = false
-    await afterMutation()
-  } finally {
-    saving.value = false
-  }
+  })
 }
 
 async function handleDelete(task: UploadTask): Promise<void> {
@@ -427,16 +442,6 @@ async function handleBatchDelete(): Promise<void> {
     /* 错误信息由请求拦截器统一提示 */
   }
 }
-
-const remoteTip = computed(() => {
-  if (!singleServer.value) {
-    return '尚未配置 OpenList 服务器，请先在「连接与格式」中新增'
-  }
-  if (!form.remote_dir) {
-    return '先选择远端目录，任务名称会自动生成；本地子目录结构会在远端原样保留'
-  }
-  return `远端路径 = ${form.remote_dir}/<本地子目录>/<重命名后的文件名>`
-})
 
 onMounted(async () => {
   await Promise.all([loadRules(), store.fetchConfig(), loadRunning()])
@@ -631,111 +636,11 @@ onBeforeUnmount(() => {
         </EmptyState>
       </template>
     </QueryTable>
-
-    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="520px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
-        <el-form-item label="远端目录" prop="remote_dir">
-          <div class="remote-picker">
-            <el-input v-model="form.remote_dir" readonly placeholder="点击「浏览」选择远端目录" />
-            <el-button :icon="FolderOpened" :disabled="!singleServer" @click="remoteDialogVisible = true">
-              浏览
-            </el-button>
-          </div>
-          <div class="form-tip">{{ remoteTip }}</div>
-        </el-form-item>
-        <el-form-item label="本地目录" prop="local_dir">
-          <div class="local-picker">
-            <el-input v-model="form.local_dir" placeholder="例如：D:\\videos\\某剧" />
-            <el-button :icon="FolderOpened" @click="pickLocalDir">浏览</el-button>
-          </div>
-        </el-form-item>
-        <el-form-item label="任务名称" prop="name">
-          <el-input :model-value="form.name" disabled placeholder="选择远端目录后自动生成" />
-          <div class="form-tip">与 STRM 任务命名规则一致：季文件夹取「上级文件夹名 + S季号」，其余取目录名</div>
-        </el-form-item>
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="输出季数" prop="season">
-              <el-input-number v-model="form.season" :min="1" :max="99" controls-position="right" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="源起始集号" prop="start_episode">
-              <el-input-number v-model="form.start_episode" :min="1" :max="9999" controls-position="right" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <div class="form-tip">
-          集号换算：季内集号 = 解析出的绝对集号 − 源起始集号 + 1（如起始 13 时 S01E13 → S02E01）。
-        </div>
-        <el-form-item label="命名规则" prop="rename_rule_id" class="rule-item">
-          <el-select v-model="form.rename_rule_id" clearable placeholder="默认规则" style="width: 100%">
-            <el-option
-              v-for="option in rulesOptions"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-            />
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="drawer-footer">
-          <button class="btn btn--sm" type="button" @click="drawerVisible = false">取消</button>
-          <button class="btn btn--sm btn--primary" type="button" :disabled="saving" @click="handleSave">
-            保存
-          </button>
-        </div>
-      </template>
-    </el-drawer>
-
-    <el-dialog v-model="remoteDialogVisible" title="选择远端目录" width="680px" append-to-body>
-      <el-form label-width="96px">
-        <el-form-item label="父级目录">
-          <el-select
-            v-model="remoteParentDir"
-            placeholder="请选择父级目录"
-            style="width: 100%"
-            @change="handleParentDirChange"
-          >
-            <el-option v-for="dir in parentDirOptions" :key="dir" :label="dir" :value="dir" />
-          </el-select>
-          <div class="form-tip">与 STRM 任务使用同一目录选择器；上传任务只能选择一个目录</div>
-        </el-form-item>
-        <el-form-item label="选择目录">
-          <DirTreePanel
-            v-model="dirSelection"
-            :server-id="form.server_id ?? singleServer?.id ?? null"
-            :parent-dir="remoteParentDir"
-            single
-            @pick="handleDirPick"
-          />
-        </el-form-item>
-      </el-form>
-    </el-dialog>
   </div>
 </template>
 
 <style scoped lang="scss">
 .upload-tasks {
   gap: 0;
-}
-
-.local-picker,
-.remote-picker {
-  display: flex;
-  gap: 8px;
-  width: 100%;
-}
-
-.form-tip {
-  margin-top: 4px;
-  color: var(--t4);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.rule-item {
-  margin-top: 12px;
 }
 </style>

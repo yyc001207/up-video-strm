@@ -8,9 +8,12 @@
  */
 import { computed, reactive, ref } from 'vue'
 import { Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import DrawerFormFooter from '@/components/Drawer/DrawerFormFooter.vue'
+import { DrawerHandledError } from '@/components/Drawer/types'
 import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
@@ -27,6 +30,7 @@ import type {
   SearchField
 } from '@/components/QueryTable/types'
 import { formatDateTime } from '@/utils/date'
+import RenameRuleDrawer from './components/RenameRuleDrawer.vue'
 
 const { confirmDanger } = useConfirmAction()
 
@@ -83,20 +87,13 @@ async function handleRefresh(): Promise<void> {
   await tableRef.value?.refresh()
 }
 
-const drawerVisible = ref(false)
-const saving = ref(false)
 const editingId = ref<number | null>(null)
-const formRef = ref<FormInstance>()
+const contentRef = ref<InstanceType<typeof RenameRuleDrawer> | null>(null)
 const form = reactive<UploadRenameRuleCreate>({
   name: '',
   template: 'S{season:02}E{episode:02}.{ext}',
   episode_pattern: ''
 })
-
-const formRules: FormRules = {
-  name: [{ required: true, message: '请输入规则名称', trigger: 'blur' }],
-  template: [{ required: true, message: '请输入命名模板', trigger: 'blur' }]
-}
 
 const preview = reactive({
   filename: 'Show.S01E13.mp4',
@@ -113,8 +110,7 @@ function openCreate(): void {
   form.template = 'S{season:02}E{episode:02}.{ext}'
   form.episode_pattern = ''
   preview.result = null
-  formRef.value?.clearValidate()
-  drawerVisible.value = true
+  openRuleDrawer()
 }
 
 function openEdit(rule: UploadRenameRule): void {
@@ -123,39 +119,52 @@ function openEdit(rule: UploadRenameRule): void {
   form.template = rule.template
   form.episode_pattern = rule.episode_pattern ?? ''
   preview.result = null
-  formRef.value?.clearValidate()
-  drawerVisible.value = true
+  openRuleDrawer()
+}
+
+/** 打开命名规则抽屉，校验、提交与刷新由 onConfirm 统一处理。 */
+function openRuleDrawer(): void {
+  openDrawer<void>({
+    title: drawerTitle.value,
+    size: 560,
+    contentComponent: RenameRuleDrawer,
+    contentRef,
+    contentProps: {
+      form,
+      preview,
+      onPreview: () => {
+        void handlePreview()
+      }
+    },
+    footerRender: DrawerFormFooter,
+    footerProps: { confirmText: '保存' },
+    onConfirm: async instance => {
+      const valid = await contentRef.value?.validate()
+      if (!valid) throw new DrawerHandledError('表单校验未通过')
+      const payload: UploadRenameRuleCreate = {
+        name: form.name.trim(),
+        template: form.template.trim(),
+        episode_pattern: form.episode_pattern?.trim() || null
+      }
+      if (editingId.value === null) {
+        await uploaderApi.createRenameRule(payload)
+        ElMessage.success('命名规则已创建')
+      } else {
+        await uploaderApi.updateRenameRule(editingId.value, payload)
+        ElMessage.success('命名规则已保存')
+      }
+      instance.close()
+      await afterMutation()
+    },
+    onError: () => {
+      /* 错误提示由请求拦截器统一处理，抽屉保持打开 */
+    }
+  })
 }
 
 async function afterMutation(): Promise<void> {
   await refreshList()
   await tableRef.value?.refresh()
-}
-
-async function handleSave(): Promise<void> {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) {
-    return
-  }
-  saving.value = true
-  try {
-    const payload: UploadRenameRuleCreate = {
-      name: form.name.trim(),
-      template: form.template.trim(),
-      episode_pattern: form.episode_pattern?.trim() || null
-    }
-    if (editingId.value === null) {
-      await uploaderApi.createRenameRule(payload)
-      ElMessage.success('命名规则已创建')
-    } else {
-      await uploaderApi.updateRenameRule(editingId.value, payload)
-      ElMessage.success('命名规则已保存')
-    }
-    drawerVisible.value = false
-    await afterMutation()
-  } finally {
-    saving.value = false
-  }
 }
 
 async function handleDelete(rule: UploadRenameRule): Promise<void> {
@@ -314,117 +323,11 @@ async function handlePreview(): Promise<void> {
         </EmptyState>
       </template>
     </QueryTable>
-
-    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="560px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
-        <el-form-item label="规则名称" prop="name">
-          <el-input v-model="form.name" placeholder="例如：默认 SxxExx" maxlength="64" />
-        </el-form-item>
-        <el-form-item label="命名模板" prop="template">
-          <el-input v-model="form.template" placeholder="S{season:02}E{episode:02}.{ext}" />
-          <div class="form-tip">
-            可用变量：{season}（输出季数）、{episode}（换算后的季内集号）、{ext}（扩展名）；必须同时包含
-            episode 与 ext，最终输出需为 SxxExx.ext 形式。
-          </div>
-        </el-form-item>
-        <el-form-item label="集数提取正则（可选）">
-          <el-input
-            v-model="form.episode_pattern"
-            placeholder="留空使用默认规则；至少包含 1 个分组，取第 1 个分组作为集号"
-            clearable
-            maxlength="256"
-          />
-          <div class="form-tip">
-            留空表示使用默认集数解析；填写后只按该正则提取（取第 1 个分组），例如
-            <code>- (\d{1,4}) \(</code> 可从 <code>Show - 13 (1080p).mp4</code> 中提取 13。
-          </div>
-        </el-form-item>
-
-        <div class="preview">
-          <div class="preview__header">
-            <span class="preview__title">预览</span>
-            <button class="btn btn--sm" type="button" @click="handlePreview">预览</button>
-          </div>
-          <div class="preview__form">
-            <el-input v-model="preview.filename" placeholder="原始文件名，如 Show.S01E13.mp4" />
-            <el-input-number v-model="preview.season" :min="1" :max="99" controls-position="right" />
-            <el-input-number v-model="preview.start_episode" :min="1" :max="9999" controls-position="right" />
-          </div>
-          <div v-if="preview.result" class="preview__result">
-            <template v-if="preview.result.matched">
-              <span class="preview__ok">{{ preview.result.output_name }}</span>
-              <span class="preview__meta">（绝对集号 {{ preview.result.episode }}）</span>
-            </template>
-            <span v-else class="preview__fail">{{ preview.result.reason || '无法解析集数' }}</span>
-          </div>
-        </div>
-      </el-form>
-
-      <template #footer>
-        <div class="drawer-footer">
-          <button class="btn btn--sm" type="button" @click="drawerVisible = false">取消</button>
-          <button class="btn btn--sm btn--primary" type="button" :disabled="saving" @click="handleSave">
-            保存
-          </button>
-        </div>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
 <style scoped lang="scss">
 .upload-rules {
   gap: 0;
-}
-
-.form-tip {
-  margin-top: 4px;
-  color: var(--t4);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.preview {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--r);
-
-  &__header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  &__title {
-    color: var(--t1);
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  &__form {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-  }
-
-  &__result {
-    margin-top: 8px;
-    font-size: 13px;
-  }
-
-  &__ok {
-    color: var(--success);
-    font-family: var(--mono);
-    font-weight: 600;
-  }
-
-  &__meta {
-    color: var(--t3);
-  }
-
-  &__fail {
-    color: var(--warning);
-  }
 }
 </style>

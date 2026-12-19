@@ -4,10 +4,16 @@ import { ElMessage } from 'element-plus'
 import { CopyDocument, Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
 
 import { openlistApi } from '@/api/openlist'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import DrawerFormFooter from '@/components/Drawer/DrawerFormFooter.vue'
+import { DrawerHandledError } from '@/components/Drawer/types'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useOpenlistStore } from '@/stores/openlist'
 import type { OpenListConfig, OpenListServer } from '@/types/openlist'
+import FormatDrawerForm from './components/FormatDrawerForm.vue'
 import GenerationSettings from './components/GenerationSettings.vue'
+import ServerDrawerFooter from './components/ServerDrawerFooter.vue'
+import ServerDrawerForm from './components/ServerDrawerForm.vue'
 
 const store = useOpenlistStore()
 const { confirmDanger } = useConfirmAction()
@@ -30,16 +36,12 @@ const serverStatusText = computed(() => statusTextMap[serverStatus.value])
 let statusTimer: number | undefined
 
 // 服务器弹窗
-const serverDialogVisible = ref(false)
 const editingServerId = ref<number | null>(null)
-const savingServer = ref(false)
-const testingConnection = ref(false)
+const serverDrawerState = reactive({ testing: false })
 const refreshingCache = ref(false)
 const serverForm = reactive({ server_url: '', token: '', parent_dirs: '', skip_validation: false })
 
 // 视频/字幕格式编辑抽屉
-const formatDrawerVisible = ref(false)
-const savingFormats = ref(false)
 const formatForm = reactive({ video_formats: '', subtitle_formats: '' })
 
 async function load() {
@@ -74,7 +76,7 @@ function openCreateServer() {
   serverForm.token = ''
   serverForm.parent_dirs = ''
   serverForm.skip_validation = false
-  serverDialogVisible.value = true
+  openServerDrawer()
 }
 
 function openEditServer(target: OpenListServer) {
@@ -84,7 +86,55 @@ function openEditServer(target: OpenListServer) {
   serverForm.token = ''
   serverForm.parent_dirs = (target.parent_dirs ?? []).join('\n')
   serverForm.skip_validation = false
-  serverDialogVisible.value = true
+  openServerDrawer()
+}
+
+/** 打开服务器新增 / 编辑抽屉，保存与刷新逻辑由 onConfirm 统一处理。 */
+function openServerDrawer() {
+  const editing = editingServerId.value != null
+  openDrawer<void>({
+    title: editing ? '编辑服务器' : '新增服务器',
+    size: 520,
+    contentComponent: ServerDrawerForm,
+    contentProps: { form: serverForm, editing },
+    footerRender: ServerDrawerFooter,
+    footerProps: {
+      state: serverDrawerState,
+      onTest: () => {
+        void handleTestConnection()
+      }
+    },
+    onConfirm: async instance => {
+      const serverUrl = serverForm.server_url.trim()
+      if (!serverUrl) {
+        ElMessage.warning('请填写服务器地址')
+        throw new DrawerHandledError('请填写服务器地址')
+      }
+      const parentDirs = parseParentDirs()
+      if (editingServerId.value != null) {
+        await openlistApi.updateServer(editingServerId.value, {
+          server_url: serverUrl,
+          token: serverForm.token.trim() || undefined,
+          parent_dirs: parentDirs,
+          skip_validation: serverForm.skip_validation
+        })
+      } else {
+        await openlistApi.createServer({
+          server_url: serverUrl,
+          token: serverForm.token.trim() || undefined,
+          parent_dirs: parentDirs,
+          skip_validation: serverForm.skip_validation
+        })
+      }
+      ElMessage.success('服务器配置已保存')
+      instance.close()
+      await load()
+      await checkServerStatus()
+    },
+    onError: () => {
+      /* 错误提示由请求拦截器统一处理，抽屉保持打开 */
+    }
+  })
 }
 
 /** 解析父级目录输入（每行一个路径，去空白去重）。 */
@@ -103,7 +153,7 @@ async function handleTestConnection() {
     ElMessage.warning('请填写服务器地址')
     return
   }
-  testingConnection.value = true
+  serverDrawerState.testing = true
   try {
     const result = await openlistApi.testServerConnection({
       server_url: serverUrl,
@@ -115,41 +165,7 @@ async function handleTestConnection() {
   } catch {
     /* 拦截器提示 */
   } finally {
-    testingConnection.value = false
-  }
-}
-
-async function handleSaveServer() {
-  if (!serverForm.server_url.trim()) {
-    ElMessage.warning('请填写服务器地址')
-    return
-  }
-  const parentDirs = parseParentDirs()
-  savingServer.value = true
-  try {
-    if (editingServerId.value != null) {
-      await openlistApi.updateServer(editingServerId.value, {
-        server_url: serverForm.server_url.trim(),
-        token: serverForm.token.trim() || undefined,
-        parent_dirs: parentDirs,
-        skip_validation: serverForm.skip_validation
-      })
-    } else {
-      await openlistApi.createServer({
-        server_url: serverForm.server_url.trim(),
-        token: serverForm.token.trim() || undefined,
-        parent_dirs: parentDirs,
-        skip_validation: serverForm.skip_validation
-      })
-    }
-    ElMessage.success('服务器配置已保存')
-    serverDialogVisible.value = false
-    await load()
-    await checkServerStatus()
-  } catch {
-    /* 拦截器提示 */
-  } finally {
-    savingServer.value = false
+    serverDrawerState.testing = false
   }
 }
 
@@ -206,25 +222,31 @@ function openEditFormats() {
   if (!current) return
   formatForm.video_formats = current.video_formats ?? ''
   formatForm.subtitle_formats = current.subtitle_formats ?? ''
-  formatDrawerVisible.value = true
+  openFormatDrawer()
 }
 
-/** 只提交视频/字幕格式：后端其余字段为 None 时保持原值，不会覆盖运行参数。 */
-async function handleSaveFormats() {
-  savingFormats.value = true
-  try {
-    await openlistApi.updateConfig({
-      video_formats: formatForm.video_formats.trim(),
-      subtitle_formats: formatForm.subtitle_formats.trim()
-    })
-    ElMessage.success('格式设置已保存')
-    formatDrawerVisible.value = false
-    await load()
-  } catch {
-    /* 拦截器提示 */
-  } finally {
-    savingFormats.value = false
-  }
+/** 打开视频与字幕格式抽屉，保存与刷新逻辑由 onConfirm 统一处理。 */
+function openFormatDrawer() {
+  openDrawer<void>({
+    title: '编辑视频与字幕格式',
+    size: 460,
+    contentComponent: FormatDrawerForm,
+    contentProps: { form: formatForm },
+    footerRender: DrawerFormFooter,
+    footerProps: { confirmText: '保存' },
+    onConfirm: async instance => {
+      await openlistApi.updateConfig({
+        video_formats: formatForm.video_formats.trim(),
+        subtitle_formats: formatForm.subtitle_formats.trim()
+      })
+      ElMessage.success('格式设置已保存')
+      instance.close()
+      await load()
+    },
+    onError: () => {
+      /* 错误提示由请求拦截器统一处理，抽屉保持打开 */
+    }
+  })
 }
 
 onMounted(async () => {
@@ -393,79 +415,6 @@ defineExpose({ reload: load })
       <!-- 生成设置：全宽 -->
       <GenerationSettings />
     </div>
-
-    <!-- 服务器编辑：与原型一致改为右侧抽屉 -->
-    <el-drawer
-      v-model="serverDialogVisible"
-      :title="editingServerId != null ? '编辑服务器' : '新增服务器'"
-      size="520px"
-      destroy-on-close
-    >
-      <el-form label-width="100px">
-        <el-form-item label="服务器地址">
-          <el-input v-model="serverForm.server_url" placeholder="http://192.168.199.238:5244" maxlength="512" />
-          <div class="remark">OpenList/AList 等 API 地址</div>
-        </el-form-item>
-        <el-form-item label="访问 Token">
-          <el-input
-            v-model="serverForm.token"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            :placeholder="editingServerId != null ? '已设置，留空保持不变' : '请输入 Token'"
-            maxlength="512"
-          />
-          <div class="remark">编辑时不回填，留空表示保持原 Token 不变</div>
-        </el-form-item>
-        <el-form-item label="父级目录">
-          <el-input
-            v-model="serverForm.parent_dirs"
-            type="textarea"
-            :rows="3"
-            placeholder="每行一个目录，自动补全 / 前缀，如：&#10;emby/音乐&#10;电影"
-          />
-          <div class="remark">无需手写 /（如 emby/音乐 → /emby/音乐）；保存时校验格式、存在性与读写权限</div>
-        </el-form-item>
-        <el-form-item label="跳过校验">
-          <el-switch v-model="serverForm.skip_validation" />
-          <div class="remark">服务器暂时不可达时可跳过存在性/读写校验，格式校验始终执行</div>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="dialog-footer">
-          <button class="btn btn--sm" type="button" :disabled="testingConnection" @click="handleTestConnection">
-            测试连通性
-          </button>
-          <div class="dialog-footer__right">
-            <button class="btn btn--sm" type="button" @click="serverDialogVisible = false">取消</button>
-            <button class="btn btn--sm btn--primary" type="button" :disabled="savingServer" @click="handleSaveServer">
-              保存
-            </button>
-          </div>
-        </div>
-      </template>
-    </el-drawer>
-
-    <el-drawer v-model="formatDrawerVisible" title="编辑视频与字幕格式" size="460px" destroy-on-close>
-      <el-form label-width="96px">
-        <el-form-item label="视频格式">
-          <el-input v-model="formatForm.video_formats" placeholder="mp4,mkv,avi,wmv,flv,mov,webm,ts" maxlength="512" />
-          <div class="remark">英文逗号分隔</div>
-        </el-form-item>
-        <el-form-item label="字幕格式">
-          <el-input v-model="formatForm.subtitle_formats" placeholder="srt,ass,ssa,sub,vtt" maxlength="512" />
-          <div class="remark">英文逗号分隔</div>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <div class="drawer-footer">
-          <button class="btn btn--sm" type="button" @click="formatDrawerVisible = false">取消</button>
-          <button class="btn btn--sm btn--primary" type="button" :disabled="savingFormats" @click="handleSaveFormats">
-            保存
-          </button>
-        </div>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
@@ -575,30 +524,6 @@ defineExpose({ reload: load })
 
 .cfg-empty {
   padding: 34px 16px;
-}
-
-.dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.dialog-footer__right {
-  display: flex;
-  gap: 8px;
-}
-
-.drawer-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.remark {
-  color: var(--t3);
-  font-size: 12px;
-  line-height: 1.55;
 }
 
 @media (max-width: 1280px) {

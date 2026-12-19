@@ -10,12 +10,16 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Document, FolderOpened, Refresh, RefreshRight, Tickets, VideoPlay, View } from '@element-plus/icons-vue'
+import { ArrowLeft, Document, Refresh, RefreshRight, Tickets, VideoPlay, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 import { openlistApi } from '@/api/openlist'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import DrawerDetailFooter from '@/components/Drawer/DrawerDetailFooter.vue'
+import type { DrawerHandle } from '@/components/Drawer/types'
 import EmptyState from '@/components/EmptyState.vue'
-import LogViewer from '@/components/LogViewer.vue'
+import LogDrawerContent from '@/components/LogDrawerContent.vue'
+import type { LogLine } from '@/components/LogViewer.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
@@ -30,7 +34,7 @@ import {
   runStateText,
   runStateTone
 } from '@/utils/status'
-import type { HistoryOverviewMeta, HistorySummaryItem, OpenListExecution, OpenListLog } from '@/types/openlist'
+import type { HistoryOverviewMeta, HistorySummaryItem, OpenListExecution } from '@/types/openlist'
 import type {
   QueryTableColumn,
   QueryTableExpose,
@@ -40,7 +44,7 @@ import type {
 } from '@/components/QueryTable/types'
 import { formatDateTime, formatRelativeTime } from '@/utils/date'
 import { durationText, triggerText } from '@/utils/format'
-import { joinOutputRoot } from '@/utils/openlistPath'
+import ExecutionDetailDrawer from './components/ExecutionDetailDrawer.vue'
 
 const router = useRouter()
 const store = useOpenlistStore()
@@ -204,9 +208,9 @@ function execPercent(execution: OpenListExecution): number {
 
 // ---------------------------------------------------------------- 明细 / 重跑
 
-const detailVisible = ref(false)
-const detailExecution = ref<OpenListExecution | null>(null)
 const retryingId = ref<number | null>(null)
+let detailDrawer: DrawerHandle<void> | null = null
+let logDrawer: DrawerHandle<void> | null = null
 
 /** 执行中（含同任务的其他执行）不可重跑，避免命中后端互斥闸门。 */
 function isExecutionRunning(execution: OpenListExecution): boolean {
@@ -215,8 +219,19 @@ function isExecutionRunning(execution: OpenListExecution): boolean {
 }
 
 function openExecutionDetail(execution: OpenListExecution): void {
-  detailExecution.value = execution
-  detailVisible.value = true
+  detailDrawer = openDrawer<void>({
+    title: `执行明细 #${execution.id}`,
+    size: 560,
+    contentComponent: ExecutionDetailDrawer,
+    contentProps: { execution, outputRoot: store.config?.output_root },
+    footerRender: DrawerDetailFooter,
+    footerProps: {
+      onOpenLogDir: openLogDir,
+      onViewRealtime: () => {
+        void goRealtime(execution)
+      }
+    }
+  })
 }
 
 /** 按原执行固化的参数重跑：新建执行记录后跳转运行详情，由 WS 连接成功后启动。 */
@@ -270,32 +285,35 @@ async function handleRetry(execution: OpenListExecution): Promise<void> {
 
 // ---------------------------------------------------------------- 执行记录抽屉
 
-const drawerOpen = ref(false)
-const current = ref<OpenListExecution | null>(null)
-const logsLoading = ref(false)
-const logs = ref<OpenListLog[]>([])
-
 /** 后端日志 → LogViewer 行（时间只保留时分秒）。 */
-const logLines = computed(() =>
-  logs.value.map((log, index) => ({
+async function loadLogLines(executionId: number): Promise<LogLine[]> {
+  const res = await openlistApi.listExecutionLogs(executionId, 1, 500)
+  return res.data.list.map((log, index) => ({
     seq: index + 1,
     level: log.log_level,
     ts: formatDateTime(log.created_time).slice(11),
     message: log.content
   }))
-)
+}
 
-async function openExecution(execution: OpenListExecution): Promise<void> {
-  current.value = execution
-  drawerOpen.value = true
-  logsLoading.value = true
-  logs.value = []
-  try {
-    const res = await openlistApi.listExecutionLogs(execution.id, 1, 500)
-    logs.value = res.data.list
-  } finally {
-    logsLoading.value = false
-  }
+/** 打开执行日志抽屉：日志由内容组件挂载后加载。 */
+function openExecution(execution: OpenListExecution): void {
+  logDrawer = openDrawer<void>({
+    title: `执行日志 #${execution.id}`,
+    size: 720,
+    contentComponent: LogDrawerContent,
+    contentProps: {
+      load: () => loadLogLines(execution.id),
+      emptyText: '该执行没有日志行'
+    },
+    footerRender: DrawerDetailFooter,
+    footerProps: {
+      onOpenLogDir: openLogDir,
+      onViewRealtime: () => {
+        void goRealtime(execution)
+      }
+    }
+  })
 }
 
 /** 打开该执行的运行详情页（只查看，不重新启动）。 */
@@ -308,8 +326,10 @@ async function goRealtime(execution: OpenListExecution): Promise<void> {
       launch: false
     }
   ]
-  drawerOpen.value = false
-  detailVisible.value = false
+  detailDrawer?.close()
+  logDrawer?.close()
+  detailDrawer = null
+  logDrawer = null
   await router.push({ path: '/schedule/realtime', query: { execs: JSON.stringify(items) } })
 }
 
@@ -602,149 +622,6 @@ onMounted(async () => {
       </template>
     </QueryTable>
   </div>
-
-  <!-- 执行明细抽屉：参数快照 + 统计 + 键值（日志在「日志」抽屉里） -->
-  <el-drawer
-    v-model="detailVisible"
-    :title="detailExecution ? `执行明细 #${detailExecution.id}` : '执行明细'"
-    size="560px"
-    destroy-on-close
-  >
-    <div v-if="detailExecution" class="exec-detail">
-      <div class="detail-hero">
-        <div>
-          <h2>
-            {{ detailExecution.task_name }}
-            <span class="sub-meta">执行结果</span>
-            <StatusPill :status="detailExecution.status" :breathe="false" />
-          </h2>
-          <div class="path">#{{ detailExecution.id }} · {{ detailExecution.process_path || '—' }}</div>
-        </div>
-        <div class="acts">
-          <span class="chip chip--sm">{{ modeText(detailExecution) }}</span>
-        </div>
-      </div>
-
-      <div class="stat-grid">
-        <div>
-          <span class="k">视频成功</span>
-          <span class="v">
-            {{ detailExecution.video_success_count }}<small>/{{ detailExecution.video_total_count }}</small>
-          </span>
-        </div>
-        <div>
-          <span class="k">字幕成功</span>
-          <span class="v">
-            {{ detailExecution.subtitle_success_count }}<small>/{{ detailExecution.subtitle_total_count }}</small>
-          </span>
-        </div>
-        <div>
-          <span class="k">用时</span>
-          <span class="v v--text">
-            {{ detailExecution.status === 'running' ? '进行中' : durationText(detailExecution.duration_seconds) }}
-          </span>
-        </div>
-      </div>
-
-      <div v-if="detailExecution.status === 'running' || detailExecution.status === 'success'" class="progress-line">
-        <span class="bar"><i :style="{ width: `${execPercent(detailExecution)}%` }" /></span>
-        <span class="pct">{{ execPercent(detailExecution) }}%</span>
-      </div>
-
-      <dl class="kv-list">
-        <div class="kv">
-          <dt>开始 / 结束</dt>
-          <dd class="kv-mono">
-            {{ formatDateTime(detailExecution.started_time) }} →
-            {{ detailExecution.finished_time ? formatDateTime(detailExecution.finished_time) : '进行中' }}
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>触发来源</dt>
-          <dd>{{ triggerText(detailExecution) }}</dd>
-        </div>
-        <div class="kv">
-          <dt>执行模式</dt>
-          <dd>{{ modeText(detailExecution) }}</dd>
-        </div>
-        <div class="kv">
-          <dt>处理路径</dt>
-          <dd class="kv-mono">{{ detailExecution.process_path || '—' }}</dd>
-        </div>
-        <div class="kv">
-          <dt>输出目录</dt>
-          <dd class="kv-mono">
-            {{ joinOutputRoot(store.config?.output_root, detailExecution.output_dir) }}
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>日志文件</dt>
-          <dd class="kv-mono">{{ detailExecution.log_path || 'openlist_logs/' }}</dd>
-        </div>
-        <div v-if="detailExecution.error_code" class="kv">
-          <dt>错误码</dt>
-          <dd>
-            <span class="err-code">{{ detailExecution.error_code }}</span>
-            <div v-if="detailExecution.error_message" class="hint err-hint">
-              {{ detailExecution.error_message }}
-            </div>
-          </dd>
-        </div>
-      </dl>
-    </div>
-
-    <template #footer>
-      <div class="drawer-footer">
-        <button class="btn btn--sm" type="button" @click="openLogDir">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          打开日志文件夹
-        </button>
-        <div class="drawer-footer__right">
-          <button class="btn btn--sm" type="button" @click="detailVisible = false">关闭</button>
-          <button
-            class="btn btn--sm btn--primary"
-            type="button"
-            :disabled="!detailExecution"
-            @click="detailExecution && goRealtime(detailExecution)"
-          >
-            查看运行详情
-          </button>
-        </div>
-      </div>
-    </template>
-  </el-drawer>
-
-  <!-- 执行日志抽屉：只显示该次执行的日志 -->
-  <el-drawer
-    v-model="drawerOpen"
-    :title="current ? `执行日志 #${current.id}` : '执行日志'"
-    size="720px"
-    destroy-on-close
-  >
-    <div v-loading="logsLoading" class="log-drawer">
-      <LogViewer :lines="logLines" :max-lines="5000" empty-text="该执行没有日志行" />
-    </div>
-
-    <template #footer>
-      <div class="drawer-footer">
-        <button class="btn btn--sm" type="button" @click="openLogDir()">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          打开日志文件夹
-        </button>
-        <div class="drawer-footer__right">
-          <button class="btn btn--sm" type="button" @click="drawerOpen = false">关闭</button>
-          <button
-            class="btn btn--sm btn--primary"
-            type="button"
-            :disabled="!current"
-            @click="current && goRealtime(current)"
-          >
-            查看运行详情
-          </button>
-        </div>
-      </div>
-    </template>
-  </el-drawer>
 </template>
 
 <style scoped lang="scss">
@@ -848,117 +725,4 @@ onMounted(async () => {
   margin-top: 5px;
 }
 
-// ---- 执行记录抽屉 ----
-.exec-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.detail-hero {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-}
-
-.detail-hero h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--t1);
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.detail-hero .path {
-  margin-top: 6px;
-  color: var(--t4);
-  font-family: var(--mono);
-  font-size: 12px;
-  word-break: break-all;
-}
-
-.detail-hero .acts {
-  display: flex;
-  flex: none;
-  gap: 8px;
-}
-
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.stat-grid > div {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface-2);
-}
-
-.stat-grid .k {
-  color: var(--t3);
-  font-size: 12px;
-}
-
-.stat-grid .v {
-  color: var(--t1);
-  font-size: 20px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-grid .v small {
-  margin-left: 2px;
-  color: var(--t4);
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.stat-grid .v--text {
-  font-size: 15px;
-  line-height: 27px;
-}
-
-.kv-list {
-  margin: 0;
-}
-
-.kv-mono {
-  font-family: var(--mono);
-  font-size: 12px;
-  word-break: break-all;
-}
-
-.err-hint {
-  margin-top: 5px;
-}
-
-.drawer-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.drawer-footer__right {
-  display: flex;
-  gap: 10px;
-}
-
-.log-drawer {
-  height: 60vh;
-}
-
-@media (max-width: 700px) {
-  .stat-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-}
 </style>

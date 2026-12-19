@@ -6,16 +6,18 @@
  * 筛选、排序与分页全部在服务端完成（表头图标切换升降序，默认创建时间倒序），
  * 任务编辑与父级目录新增复用 FormDrawer。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Delete, Edit, FolderAdd, Plus, Refresh, Search, SwitchButton, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Edit, FolderAdd, Refresh, Search, SwitchButton, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 
 import { openlistApi } from '@/api/openlist'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import DrawerFormFooter from '@/components/Drawer/DrawerFormFooter.vue'
+import { DrawerHandledError } from '@/components/Drawer/types'
 import { openFormDrawer } from '@/components/FormDrawer/FormDrawer.element'
 import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
-import DirTreePanel from '@/components/DirTreePanel.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import {
@@ -39,6 +41,7 @@ import type {
   SearchField
 } from '@/components/QueryTable/types'
 import type { OpenListExecution, OpenListTask } from '@/types/openlist'
+import QuickAddDrawer from './components/QuickAddDrawer.vue'
 
 const store = useOpenlistStore()
 const router = useRouter()
@@ -304,14 +307,14 @@ async function afterMutation(): Promise<void> {
 
 // ---------- 快速添加（按目录批量生成任务） ----------
 
-const quickOpen = ref(false)
-const quickParentDir = ref('')
-const quickSelected = ref<string[]>([])
-const quickCreating = ref(false)
-const quickPauseCount = ref<number | null>(null)
-const quickPauseTime = ref('')
-const quickIncludeParent = ref(false)
-const quickWithParent = ref(false)
+const quickState = reactive({
+  parentDir: '',
+  selected: [] as string[],
+  pauseCount: null as number | null,
+  pauseTime: '',
+  includeParent: false,
+  withParent: false
+})
 
 const quickParentOptions = computed(() => store.server?.parent_dirs ?? [])
 
@@ -334,14 +337,14 @@ function deriveQuickOutputDir(parentDir: string, path: string, withParent: boole
 
 /** 勾选目录 → 将创建的任务预览（可包含父级目录本身）。 */
 const quickPreview = computed(() => {
-  const items = quickSelected.value.map(path => ({
+  const items = quickState.selected.map(path => ({
     path,
     name: buildTaskName(path),
     process_path: `/${path.replace(/^\/+/, '')}`,
-    output_dir: deriveQuickOutputDir(quickParentDir.value, path, quickWithParent.value)
+    output_dir: deriveQuickOutputDir(quickState.parentDir, path, quickState.withParent)
   }))
-  if (quickIncludeParent.value && quickParentDir.value) {
-    const parentPath = quickParentDir.value
+  if (quickState.includeParent && quickState.parentDir) {
+    const parentPath = quickState.parentDir
     if (!items.some(item => item.path === parentPath)) {
       items.unshift({
         path: parentPath,
@@ -355,52 +358,71 @@ const quickPreview = computed(() => {
 })
 
 function openQuickAdd(): void {
-  quickSelected.value = []
-  quickIncludeParent.value = false
-  quickWithParent.value = false
-  quickPauseCount.value = null
-  quickPauseTime.value = ''
-  quickParentDir.value = quickParentOptions.value[0] ?? ''
-  quickOpen.value = true
+  quickState.selected = []
+  quickState.includeParent = false
+  quickState.withParent = false
+  quickState.pauseCount = null
+  quickState.pauseTime = ''
+  quickState.parentDir = quickParentOptions.value[0] ?? ''
+  openDrawer<void>({
+    title: '快速添加任务（按目录）',
+    size: 800,
+    contentComponent: QuickAddDrawer,
+    contentProps: {
+      state: quickState,
+      hasServer: Boolean(store.server),
+      serverId: store.server?.id ?? null,
+      getParentOptions: () => quickParentOptions.value,
+      getPreview: () => quickPreview.value,
+      onAddParentDir: () => {
+        void openQuickAddParentDir()
+      },
+      onRemovePreview: removeQuickPreview
+    },
+    footerRender: DrawerFormFooter,
+    footerProps: {
+      confirmText: () => `添加 ${quickPreview.value.length} 条任务`,
+      confirmDisabled: () => quickPreview.value.length === 0
+    },
+    onConfirm: async instance => {
+      if (quickPreview.value.length === 0) {
+        ElMessage.warning('请先在目录树中勾选目录')
+        throw new DrawerHandledError('请先在目录树中勾选目录')
+      }
+      const payloads = quickPreview.value.map(item => ({
+        name: item.name,
+        process_path: item.process_path,
+        output_dir: item.output_dir,
+        ...(quickState.pauseCount != null ? { pause_count: quickState.pauseCount } : {}),
+        ...(quickState.pauseTime.trim() ? { pause_time: quickState.pauseTime.trim() } : {})
+      }))
+      await Promise.all(payloads.map(payload => openlistApi.createTask(payload)))
+      ElMessage.success(`已添加 ${payloads.length} 条任务`)
+      instance.close()
+      quickState.selected = []
+      await afterMutation()
+    },
+    onError: () => {
+      /* 错误提示由请求拦截器统一处理，抽屉保持打开 */
+    }
+  })
 }
 
 // 切换父级目录：清空已选目录
-watch(quickParentDir, () => {
-  quickSelected.value = []
-})
+watch(
+  () => quickState.parentDir,
+  () => {
+    quickState.selected = []
+  }
+)
 
 /** 预览中删除一条：更新数据源（树勾选由 DirTreePanel 的 watch(selected) 自动同步）。 */
 function removeQuickPreview(path: string): void {
-  if (quickIncludeParent.value && path === quickParentDir.value) {
-    quickIncludeParent.value = false
+  if (quickState.includeParent && path === quickState.parentDir) {
+    quickState.includeParent = false
     return
   }
-  quickSelected.value = quickSelected.value.filter(item => item !== path)
-}
-
-/** 批量创建任务：勾选几个目录就创建几条。 */
-async function handleQuickAdd(): Promise<void> {
-  if (quickPreview.value.length === 0) {
-    ElMessage.warning('请先在目录树中勾选目录')
-    return
-  }
-  quickCreating.value = true
-  try {
-    const payloads = quickPreview.value.map(item => ({
-      name: item.name,
-      process_path: item.process_path,
-      output_dir: item.output_dir,
-      ...(quickPauseCount.value != null ? { pause_count: quickPauseCount.value } : {}),
-      ...(quickPauseTime.value.trim() ? { pause_time: quickPauseTime.value.trim() } : {})
-    }))
-    await Promise.all(payloads.map(payload => openlistApi.createTask(payload)))
-    ElMessage.success(`已添加 ${payloads.length} 条任务`)
-    quickOpen.value = false
-    quickSelected.value = []
-    await afterMutation()
-  } finally {
-    quickCreating.value = false
-  }
+  quickState.selected = quickState.selected.filter(item => item !== path)
 }
 
 /** 快速新增父级目录：每行一个，去空白去重。 */
@@ -439,7 +461,7 @@ async function openQuickAddParentDir(): Promise<void> {
       if (dirs.length === 0) throw new Error('请输入父级目录')
       await openlistApi.addServerParentDirs(serverId, dirs)
       await store.fetchConfig()
-      quickParentDir.value = dirs[0]
+      quickState.parentDir = dirs[0]
     }
   })
   if (result === false) return
@@ -672,78 +694,6 @@ onMounted(async () => {
         </EmptyState>
       </template>
     </QueryTable>
-
-    <!-- 快速添加：按目录批量生成任务 -->
-    <el-drawer v-model="quickOpen" title="快速添加任务（按目录）" size="800px" destroy-on-close>
-      <el-form label-width="96px">
-        <el-form-item label="父级目录">
-          <div class="parent-row">
-            <el-select v-model="quickParentDir" placeholder="请选择父级目录" class="parent-select">
-              <el-option v-for="dir in quickParentOptions" :key="dir" :label="dir" :value="dir" />
-            </el-select>
-            <button class="btn btn--sm" type="button" @click="openQuickAddParentDir">
-              <el-icon :size="14"><Plus /></el-icon>
-              新增
-            </button>
-          </div>
-          <div v-if="!store.server" class="field-msg">请先在「连接与格式」新增服务器</div>
-          <div v-else-if="!quickParentOptions.length" class="field-msg">
-            当前服务器未配置父级目录，可点击「新增」快速添加
-          </div>
-        </el-form-item>
-
-        <el-form-item label="选择目录">
-          <DirTreePanel v-model="quickSelected" :server-id="store.server?.id ?? null" :parent-dir="quickParentDir" />
-          <el-checkbox v-model="quickIncludeParent" :disabled="!quickParentDir" class="quick-option">
-            同时把父级目录「{{ quickParentDir || '—' }}」本身作为一条任务
-          </el-checkbox>
-          <el-checkbox v-model="quickWithParent" :disabled="!quickParentDir" class="quick-option">
-            输出目录带父级目录（选中以父级目录开头，如 /emby/电视剧；不选以一级子目录开头，如 /电视剧）
-          </el-checkbox>
-          <div class="field-msg">勾选目录后点击下方「添加任务」，每个目录生成一条任务</div>
-        </el-form-item>
-
-        <el-form-item label="限流间隔">
-          <el-input-number v-model="quickPauseCount" :min="1" :max="100000" placeholder="用全局" class="pause-count" />
-          <div class="field-msg">留空则使用连接与格式；每隔 N 个文件暂停一次</div>
-        </el-form-item>
-
-        <el-form-item label="限流暂停">
-          <el-input v-model="quickPauseTime" placeholder="用全局，如 0,3,5" maxlength="512" />
-          <div class="field-msg">秒，逗号分隔；随机暂停其中一项；填 0 表示不限流</div>
-        </el-form-item>
-
-        <el-form-item v-if="quickPreview.length" label="添加预览">
-          <el-table :data="quickPreview" size="small" max-height="220">
-            <el-table-column label="任务名称" prop="name" min-width="110" show-overflow-tooltip />
-            <el-table-column label="处理路径" prop="process_path" min-width="150" show-overflow-tooltip />
-            <el-table-column label="输出目录" prop="output_dir" min-width="150" show-overflow-tooltip />
-            <el-table-column label="操作" width="100" fixed="right">
-              <template #default="{ row }">
-                <button class="btn btn--text is-danger" type="button" @click="removeQuickPreview(row.path)">
-                  <el-icon :size="13"><Delete /></el-icon>
-                  删除
-                </button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <div class="drawer-footer">
-          <button class="btn btn--sm" type="button" @click="quickOpen = false">取消</button>
-          <button
-            class="btn btn--sm btn--primary"
-            type="button"
-            :disabled="quickPreview.length === 0 || quickCreating"
-            @click="handleQuickAdd"
-          >
-            添加 {{ quickPreview.length }} 条任务
-          </button>
-        </div>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
@@ -780,31 +730,5 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.parent-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.parent-select {
-  flex: 1;
-  min-width: 0;
-}
-
-.quick-option {
-  margin-top: 8px;
-}
-
-.pause-count {
-  width: 200px;
-}
-
-.drawer-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
 }
 </style>

@@ -14,8 +14,12 @@ import { ArrowLeft, Document, FolderOpened, Refresh, RefreshRight, Search, Ticke
 import { ElMessage } from 'element-plus'
 
 import { uploaderApi } from '@/api/uploader'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import DrawerDetailFooter from '@/components/Drawer/DrawerDetailFooter.vue'
+import type { DrawerHandle } from '@/components/Drawer/types'
 import EmptyState from '@/components/EmptyState.vue'
-import LogViewer from '@/components/LogViewer.vue'
+import LogDrawerContent from '@/components/LogDrawerContent.vue'
+import type { LogLine } from '@/components/LogViewer.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
@@ -26,7 +30,6 @@ import {
   RUN_STATE_FILTER_OPTIONS,
   TASK_STATUS_FILTER_OPTIONS,
   TASK_STATUS_LABELS,
-  UPLOAD_RECORD_STATUS_LABELS,
   runStateText,
   runStateTone
 } from '@/utils/status'
@@ -34,7 +37,6 @@ import type { HistoryOverviewMeta } from '@/types/openlist'
 import type {
   UploadConflictPolicy,
   UploadExecution,
-  UploadFileRecord,
   UploadHistorySummaryItem
 } from '@/types/uploader'
 import type {
@@ -47,6 +49,7 @@ import type {
 import { formatDateTime, formatRelativeTime } from '@/utils/date'
 import { countText, durationText, triggerText } from '@/utils/format'
 import { uploadProgress } from '@/utils/execution'
+import UploadRecordsDrawer from './components/UploadRecordsDrawer.vue'
 
 const router = useRouter()
 const { confirmDanger } = useConfirmAction()
@@ -217,74 +220,65 @@ async function goExecution(): Promise<void> {
 
 // ---------------------------------------------------------------- 文件明细抽屉
 
-const recordsVisible = ref(false)
-const recordsLoading = ref(false)
-const records = ref<UploadFileRecord[]>([])
-const recordsTotal = ref(0)
-const recordsPage = ref(1)
-const recordsExecutionId = ref<number | null>(null)
-/** 当前打开明细的执行快照：抽屉顶部展示执行摘要。 */
-const recordsExecution = ref<UploadExecution | null>(null)
-const RECORD_PAGE_SIZE = 20
+let recordsDrawer: DrawerHandle<void> | null = null
+let logDrawer: DrawerHandle<void> | null = null
 
-async function loadRecords(): Promise<void> {
-  if (recordsExecutionId.value === null) return
-  recordsLoading.value = true
-  try {
-    const res = await uploaderApi.listFileRecords(recordsExecutionId.value, recordsPage.value, RECORD_PAGE_SIZE)
-    records.value = res.data.list
-    recordsTotal.value = (res as unknown as { total?: number }).total ?? 0
-  } finally {
-    recordsLoading.value = false
-  }
-}
-
-async function openRecords(row: UploadExecution): Promise<void> {
-  recordsExecutionId.value = row.id
-  recordsExecution.value = row
-  recordsPage.value = 1
-  recordsVisible.value = true
-  await loadRecords()
-}
-
-function handleRecordsPageChange(): void {
-  void loadRecords()
+/** 打开文件明细抽屉：执行摘要与文件列表由内容组件挂载后加载。 */
+function openRecords(row: UploadExecution): void {
+  recordsDrawer = openDrawer<void>({
+    title: `执行明细 #${row.id}`,
+    size: 760,
+    contentComponent: UploadRecordsDrawer,
+    contentProps: { execution: row },
+    footerRender: DrawerDetailFooter,
+    footerProps: {
+      onOpenLogDir: openLogDir,
+      onViewRealtime: () => {
+        void goRealtime(row)
+      }
+    }
+  })
 }
 
 // ---------------------------------------------------------------- 执行日志抽屉
 
-const logVisible = ref(false)
-const logLoading = ref(false)
-const logExecution = ref<UploadExecution | null>(null)
-const logs = ref<{ id: number; log_level: string; content: string; created_time: string | null }[]>([])
-
 /** 后端日志 → LogViewer 行（时间只保留时分秒）。 */
-const logLines = computed(() =>
-  logs.value.map((log, index) => ({
+async function loadLogLines(executionId: number): Promise<LogLine[]> {
+  const res = await uploaderApi.listExecutionLogs(executionId, 1, 500)
+  return res.data.list.map((log, index) => ({
     seq: index + 1,
     level: log.log_level,
     ts: formatDateTime(log.created_time).slice(11),
     message: log.content
   }))
-)
+}
 
-async function openLogs(row: UploadExecution): Promise<void> {
-  logExecution.value = row
-  logVisible.value = true
-  logLoading.value = true
-  logs.value = []
-  try {
-    const res = await uploaderApi.listExecutionLogs(row.id, 1, 500)
-    logs.value = res.data.list
-  } finally {
-    logLoading.value = false
-  }
+/** 打开执行日志抽屉：日志由内容组件挂载后加载。 */
+function openLogs(row: UploadExecution): void {
+  logDrawer = openDrawer<void>({
+    title: `执行日志 #${row.id}`,
+    size: 720,
+    contentComponent: LogDrawerContent,
+    contentProps: {
+      load: () => loadLogLines(row.id),
+      emptyText: '该执行没有日志行'
+    },
+    footerRender: DrawerDetailFooter,
+    footerProps: {
+      onOpenLogDir: openLogDir,
+      onViewRealtime: () => {
+        void goRealtime(row)
+      }
+    }
+  })
 }
 
 /** 打开该执行的运行详情页（只查看，不重新启动）。 */
 async function goRealtime(row: UploadExecution): Promise<void> {
-  logVisible.value = false
-  recordsVisible.value = false
+  recordsDrawer?.close()
+  logDrawer?.close()
+  recordsDrawer = null
+  logDrawer = null
   await router.push({
     name: 'UploadRealtime',
     query: {
@@ -617,185 +611,6 @@ async function handleRetry(row: UploadExecution): Promise<void> {
     </QueryTable>
   </div>
 
-  <!-- 文件粒度明细 -->
-  <el-drawer
-    v-model="recordsVisible"
-    :title="`执行明细 #${recordsExecutionId ?? ''}`"
-    size="760px"
-    destroy-on-close
-  >
-    <div v-loading="recordsLoading" class="records-body">
-      <div v-if="recordsExecution" class="exec-detail records-summary">
-        <div class="detail-hero">
-          <div>
-            <h2>
-              {{ recordsExecution.task_name }}
-              <span class="sub-meta">执行结果</span>
-              <StatusPill :status="recordsExecution.status" :breathe="false" />
-            </h2>
-            <div class="path">
-              #{{ recordsExecution.id }} · {{ recordsExecution.local_dir || '—' }} →
-              {{ recordsExecution.remote_dir || '—' }}
-            </div>
-          </div>
-          <div class="acts">
-            <span class="chip chip--sm">{{ conflictText(recordsExecution.conflict_policy) }}</span>
-          </div>
-        </div>
-
-        <div class="stat-grid">
-          <div>
-            <span class="k">文件成功</span>
-            <span class="v">
-              {{ recordsExecution.file_success }}<small>/{{ recordsExecution.file_total }}</small>
-            </span>
-          </div>
-          <div>
-            <span class="k">跳过 / 失败</span>
-            <span class="v">
-              {{ recordsExecution.file_skipped }}<small>/{{ recordsExecution.file_failed }}</small>
-            </span>
-          </div>
-          <div>
-            <span class="k">用时</span>
-            <span class="v v--text">
-              {{ recordsExecution.status === 'running' ? '进行中' : durationText(recordsExecution.duration_seconds) }}
-            </span>
-          </div>
-        </div>
-
-        <div v-if="recordsExecution.status === 'running' || recordsExecution.status === 'success'" class="progress-line">
-          <span class="bar"><i :style="{ width: `${uploadProgress(recordsExecution) ?? 0}%` }" /></span>
-          <span class="pct">{{ uploadProgress(recordsExecution) ?? 0 }}%</span>
-        </div>
-
-        <dl class="kv-list">
-          <div class="kv">
-            <dt>开始 / 结束</dt>
-            <dd class="kv-mono">
-              {{ formatDateTime(recordsExecution.started_time) }} →
-              {{ recordsExecution.finished_time ? formatDateTime(recordsExecution.finished_time) : '进行中' }}
-            </dd>
-          </div>
-          <div class="kv">
-            <dt>触发来源</dt>
-            <dd>{{ triggerText(recordsExecution) }}</dd>
-          </div>
-          <div class="kv">
-            <dt>执行参数</dt>
-            <dd>
-              冲突策略 {{ conflictText(recordsExecution.conflict_policy) }} · 并发
-              {{ recordsExecution.concurrency }} · 重试 {{ recordsExecution.retry_times }} 次
-              <span v-if="recordsExecution.dry_run" class="chip chip--sm chip--accent">试运行</span>
-            </dd>
-          </div>
-          <div class="kv">
-            <dt>日志文件</dt>
-            <dd class="kv-mono">{{ recordsExecution.log_path || 'upload_logs/' }}</dd>
-          </div>
-          <div v-if="recordsExecution.error_code" class="kv">
-            <dt>错误码</dt>
-            <dd>
-              <span class="err-code">{{ recordsExecution.error_code }}</span>
-              <div v-if="recordsExecution.error_message" class="hint err-hint">
-                {{ recordsExecution.error_message }}
-              </div>
-            </dd>
-          </div>
-        </dl>
-      </div>
-
-      <el-table :data="records" row-key="id" class="records-table">
-        <el-table-column label="本地文件" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }"><span class="cell-path">{{ row.local_path }}</span></template>
-        </el-table-column>
-        <el-table-column label="相对目录" width="130" show-overflow-tooltip>
-          <template #default="{ row }"><span class="cell-path">{{ row.relative_dir || '/' }}</span></template>
-        </el-table-column>
-        <el-table-column label="远端名称" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.remote_name }}</template>
-        </el-table-column>
-        <el-table-column label="远端路径" min-width="220" show-overflow-tooltip>
-          <template #default="{ row }"><span class="cell-path">{{ row.remote_path || '—' }}</span></template>
-        </el-table-column>
-        <el-table-column label="大小" width="100" align="right">
-          <template #default="{ row }">
-            <span class="num-cell">{{ (row.size / 1024 / 1024).toFixed(2) }} MB</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }">{{ UPLOAD_RECORD_STATUS_LABELS[row.status] ?? row.status }}</template>
-        </el-table-column>
-        <el-table-column label="原因" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.reason || '—' }}</template>
-        </el-table-column>
-        <template #empty>
-          <EmptyState title="暂无文件明细" compact />
-        </template>
-      </el-table>
-      <div class="records-pager">
-        <el-pagination
-          v-model:current-page="recordsPage"
-          :total="recordsTotal"
-          :page-size="RECORD_PAGE_SIZE"
-          layout="total, prev, pager, next"
-          @current-change="handleRecordsPageChange"
-        />
-      </div>
-    </div>
-
-    <template #footer>
-      <div class="drawer-footer">
-        <button class="btn btn--sm" type="button" @click="openLogDir">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          打开日志文件夹
-        </button>
-        <div class="drawer-footer__right">
-          <button class="btn btn--sm" type="button" @click="recordsVisible = false">关闭</button>
-          <button
-            class="btn btn--sm btn--primary"
-            type="button"
-            :disabled="!recordsExecution"
-            @click="recordsExecution && goRealtime(recordsExecution)"
-          >
-            查看运行详情
-          </button>
-        </div>
-      </div>
-    </template>
-  </el-drawer>
-
-  <!-- 执行日志抽屉：只显示该次执行的日志 -->
-  <el-drawer
-    v-model="logVisible"
-    :title="logExecution ? `执行日志 #${logExecution.id}` : '执行日志'"
-    size="720px"
-    destroy-on-close
-  >
-    <div v-loading="logLoading" class="log-drawer">
-      <LogViewer :lines="logLines" :max-lines="5000" empty-text="该执行没有日志行" />
-    </div>
-
-    <template #footer>
-      <div class="drawer-footer">
-        <button class="btn btn--sm" type="button" @click="openLogDir">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          打开日志文件夹
-        </button>
-        <div class="drawer-footer__right">
-          <button class="btn btn--sm" type="button" @click="logVisible = false">关闭</button>
-          <button
-            class="btn btn--sm btn--primary"
-            type="button"
-            :disabled="!logExecution"
-            @click="logExecution && goRealtime(logExecution)"
-          >
-            查看运行详情
-          </button>
-        </div>
-      </div>
-    </template>
-  </el-drawer>
 </template>
 
 <style scoped lang="scss">
@@ -846,29 +661,4 @@ async function handleRetry(row: UploadExecution): Promise<void> {
   margin-top: 5px;
 }
 
-.records-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  height: 100%;
-  overflow-y: auto;
-}
-
-.records-summary {
-  flex: none;
-}
-
-.records-pager {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.log-drawer {
-  height: 60vh;
-}
-
-// 抽屉底部：左侧打开日志文件夹，右侧关闭 / 查看运行详情
-.drawer-footer {
-  justify-content: space-between;
-}
 </style>

@@ -14,8 +14,12 @@ import { ArrowLeft, Document, FolderOpened, Refresh, RefreshRight, Search, Ticke
 import { ElMessage } from 'element-plus'
 
 import { automationApi, automationRunApi } from '@/api/automation'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import DrawerDetailFooter from '@/components/Drawer/DrawerDetailFooter.vue'
+import type { DrawerHandle } from '@/components/Drawer/types'
 import EmptyState from '@/components/EmptyState.vue'
-import LogViewer from '@/components/LogViewer.vue'
+import LogDrawerContent from '@/components/LogDrawerContent.vue'
+import type { LogLine } from '@/components/LogViewer.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
 import { useLogDir } from '@/composables/useLogDir'
@@ -44,6 +48,7 @@ import type {
   QueryTableResult,
   SearchField
 } from '@/components/QueryTable/types'
+import AutomationRunDetailDrawer from './components/AutomationRunDetailDrawer.vue'
 
 const router = useRouter()
 const { confirmDanger } = useConfirmAction()
@@ -262,58 +267,59 @@ async function handleRetry(row: AutomationRun): Promise<void> {
 
 // ---------------------------------------------------------------- 执行明细抽屉
 
-const runDetailVisible = ref(false)
-const runDetailLoading = ref(false)
-const runDetail = ref<AutomationRun | null>(null)
+let runDetailDrawer: DrawerHandle<void> | null = null
+let logDrawer: DrawerHandle<void> | null = null
 
-async function openRunDetail(row: AutomationRun): Promise<void> {
-  runDetail.value = row
-  runDetailVisible.value = true
-  runDetailLoading.value = true
-  try {
-    const res = await automationRunApi.getRun(row.id)
-    if (res.data) runDetail.value = res.data
-  } finally {
-    runDetailLoading.value = false
-  }
+/** 打开轮次明细抽屉：先展示列表行快照，详情由内容组件挂载后补齐。 */
+function openRunDetail(row: AutomationRun): void {
+  runDetailDrawer = openDrawer<void>({
+    title: `执行明细 #${row.id}`,
+    size: 560,
+    contentComponent: AutomationRunDetailDrawer,
+    contentProps: { run: row },
+    footerRender: DrawerDetailFooter,
+    footerProps: {
+      onOpenLogDir: openLogDir,
+      onViewRealtime: () => openRealtime(row)
+    }
+  })
 }
 
 // ---------------------------------------------------------------- 执行记录抽屉
 
-const drawerVisible = ref(false)
-const drawerLoading = ref(false)
-const current = ref<AutomationRun | null>(null)
-const logs = ref<{ index: number; level: string; message: string }[]>([])
-
-const viewerLines = computed(() =>
-  logs.value.map((line, index) => ({
+/** 轮次日志 → LogViewer 行。 */
+async function loadRunLogLines(runId: number): Promise<LogLine[]> {
+  const res = await automationRunApi.runLogs(runId, 0, 1000)
+  return res.data.lines.map((line, index) => ({
     seq: line.index > 0 ? line.index : index + 1,
     level: line.level,
     message: line.message
   }))
-)
+}
 
-/** 打开抽屉：先展示列表行快照，再补齐详情与日志。 */
-async function openRun(row: AutomationRun): Promise<void> {
-  current.value = row
-  drawerVisible.value = true
-  drawerLoading.value = true
-  logs.value = []
-  try {
-    const [detailRes, logRes] = await Promise.all([
-      automationRunApi.getRun(row.id),
-      automationRunApi.runLogs(row.id, 0, 1000)
-    ])
-    if (detailRes.data) current.value = detailRes.data
-    logs.value = logRes.data.lines
-  } finally {
-    drawerLoading.value = false
-  }
+/** 打开轮次日志抽屉：日志由内容组件挂载后加载。 */
+function openRun(row: AutomationRun): void {
+  logDrawer = openDrawer<void>({
+    title: `执行日志 #${row.id}`,
+    size: 720,
+    contentComponent: LogDrawerContent,
+    contentProps: {
+      load: () => loadRunLogLines(row.id),
+      emptyText: '该轮没有日志行'
+    },
+    footerRender: DrawerDetailFooter,
+    footerProps: {
+      onOpenLogDir: openLogDir,
+      onViewRealtime: () => openRealtime(row)
+    }
+  })
 }
 
 function openRealtime(row: AutomationRun): void {
-  drawerVisible.value = false
-  runDetailVisible.value = false
+  runDetailDrawer?.close()
+  logDrawer?.close()
+  runDetailDrawer = null
+  logDrawer = null
   void router.push({ path: '/automation/realtime', query: { task_id: String(row.task_id) } })
 }
 
@@ -622,140 +628,6 @@ onMounted(() => {
     </QueryTable>
   </div>
 
-  <!-- 执行明细抽屉：摘要 + 统计 + 键值（日志在「日志」抽屉里） -->
-  <el-drawer
-    v-model="runDetailVisible"
-    :title="runDetail ? `执行明细 #${runDetail.id}` : '执行明细'"
-    size="560px"
-    destroy-on-close
-  >
-    <div v-if="runDetail" v-loading="runDetailLoading" class="exec-detail">
-      <div class="detail-hero">
-        <div>
-          <h2>
-            {{ runDetail.task_name }}
-            <span class="sub-meta">执行结果</span>
-            <span class="pill" :class="statusTone(runDetail.status)"><i />{{ statusText(runDetail.status) }}</span>
-          </h2>
-          <div class="path">#{{ runDetail.id }} · 第 {{ runDetail.round_no }} 轮 · {{ phaseText(runDetail.phase) }}</div>
-        </div>
-        <div class="acts">
-          <span class="chip chip--sm">{{ phaseText(runDetail.phase) }}</span>
-        </div>
-      </div>
-
-      <div class="stat-grid">
-        <div>
-          <span class="k">新增文件</span>
-          <span class="v">{{ runDetail.new_file_count }}</span>
-        </div>
-        <div>
-          <span class="k">跳过文件</span>
-          <span class="v">{{ runDetail.skipped_file_count }}</span>
-        </div>
-        <div>
-          <span class="k">空闲等待</span>
-          <span class="v v--text">{{ runDetail.idle_wait_seconds }} 秒</span>
-        </div>
-      </div>
-
-      <dl class="kv-list">
-        <div class="kv">
-          <dt>开始 / 结束</dt>
-          <dd class="kv-mono">{{ runDetail.started_time ?? '—' }} → {{ runDetail.finished_time ?? '—' }}</dd>
-        </div>
-        <div class="kv">
-          <dt>上传执行</dt>
-          <dd>
-            <template v-if="runDetail.upload">
-              <span class="mono">{{ briefText(runDetail.upload) }}</span>
-              <span v-if="runDetail.upload.error_code" class="err-code">{{ runDetail.upload.error_code }}</span>
-              <div class="hint kv-mono">
-                {{ runDetail.upload.started_time ?? '—' }} → {{ runDetail.upload.finished_time ?? '—' }}
-              </div>
-            </template>
-            <span v-else class="dim">—</span>
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>STRM 执行</dt>
-          <dd>
-            <template v-if="runDetail.openlist">
-              <span class="mono">{{ briefText(runDetail.openlist) }}</span>
-              <span v-if="runDetail.openlist.error_code" class="err-code">{{ runDetail.openlist.error_code }}</span>
-              <div class="hint kv-mono">
-                {{ runDetail.openlist.started_time ?? '—' }} → {{ runDetail.openlist.finished_time ?? '—' }}
-              </div>
-            </template>
-            <span v-else class="dim">—</span>
-          </dd>
-        </div>
-        <div v-if="runDetail.error_code" class="kv">
-          <dt>错误码</dt>
-          <dd>
-            <span class="err-code">{{ runDetail.error_code }}</span>
-            <div v-if="runDetail.error_message" class="hint err-hint">{{ runDetail.error_message }}</div>
-          </dd>
-        </div>
-        <div class="kv">
-          <dt>日志文件</dt>
-          <dd class="kv-mono">{{ runDetail.log_path || 'automation_logs/' }}</dd>
-        </div>
-      </dl>
-    </div>
-
-    <template #footer>
-      <div class="drawer-footer">
-        <button class="btn btn--sm" type="button" @click="openLogDir">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          打开日志文件夹
-        </button>
-        <div class="drawer-footer__right">
-          <button class="btn btn--sm" type="button" @click="runDetailVisible = false">关闭</button>
-          <button
-            class="btn btn--sm btn--primary"
-            type="button"
-            :disabled="!runDetail"
-            @click="runDetail && openRealtime(runDetail)"
-          >
-            查看运行详情
-          </button>
-        </div>
-      </div>
-    </template>
-  </el-drawer>
-
-  <!-- 执行日志抽屉：只显示该轮日志 -->
-  <el-drawer
-    v-model="drawerVisible"
-    :title="current ? `执行日志 #${current.id}` : '执行日志'"
-    size="720px"
-    destroy-on-close
-  >
-    <div v-loading="drawerLoading" class="log-drawer">
-      <LogViewer :lines="viewerLines" :max-lines="5000" empty-text="该轮没有日志行" />
-    </div>
-
-    <template #footer>
-      <div class="drawer-footer">
-        <button class="btn btn--sm" type="button" @click="openLogDir">
-          <el-icon :size="14"><FolderOpened /></el-icon>
-          打开日志文件夹
-        </button>
-        <div class="drawer-footer__right">
-          <button class="btn btn--sm" type="button" @click="drawerVisible = false">关闭</button>
-          <button
-            class="btn btn--sm btn--primary"
-            type="button"
-            :disabled="!current"
-            @click="current && openRealtime(current)"
-          >
-            查看运行详情
-          </button>
-        </div>
-      </div>
-    </template>
-  </el-drawer>
 </template>
 
 <style scoped lang="scss">
@@ -802,12 +674,4 @@ onMounted(() => {
   font-weight: 400;
 }
 
-.log-drawer {
-  height: 60vh;
-}
-
-// 抽屉底部：左侧打开日志文件夹，右侧关闭 / 查看运行详情
-.drawer-footer {
-  justify-content: space-between;
-}
 </style>

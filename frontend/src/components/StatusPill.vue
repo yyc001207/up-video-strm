@@ -13,7 +13,8 @@ export type PillStatus =
 
 const props = withDefaults(
   defineProps<{
-    status: PillStatus
+    /** 状态值：内置取值提供文案与配色映射，后端返回的其他字符串按未命中处理 */
+    status: PillStatus | (string & {})
     /** 「待处理 N」中的数量；为 0 时只显示「待处理」以外的固定文案会被忽略。 */
     count?: number
     /** 运行中/排队中的圆点是否呼吸（默认开启）。 */
@@ -22,7 +23,7 @@ const props = withDefaults(
   { count: undefined, breathe: true }
 )
 
-const LABELS: Record<PillStatus, string> = {
+const LABELS: Record<string, string> = {
   running: '运行中',
   queued: '排队中',
   success: '成功',
@@ -33,7 +34,7 @@ const LABELS: Record<PillStatus, string> = {
 }
 
 /** 状态 → 胶囊配色（原型 .pill--* 的语义映射）。 */
-const TONE: Record<PillStatus, string> = {
+const TONE: Record<string, string> = {
   running: 'running',
   queued: 'cancelled',
   success: 'success',

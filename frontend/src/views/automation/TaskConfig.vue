@@ -10,9 +10,12 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Delete, Edit, Plus, Refresh, Search, SwitchButton, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage } from 'element-plus'
 
 import { automationApi, automationRunApi } from '@/api/automation'
+import { openDrawer } from '@/components/Drawer/Drawer.element'
+import DrawerFormFooter from '@/components/Drawer/DrawerFormFooter.vue'
+import { DrawerHandledError } from '@/components/Drawer/types'
 import EmptyState from '@/components/EmptyState.vue'
 import QueryTable from '@/components/QueryTable/QueryTable.element.vue'
 import { useConfirmAction } from '@/composables/useConfirmAction'
@@ -40,6 +43,7 @@ import type {
   QueryTableResult,
   SearchField
 } from '@/components/QueryTable/types'
+import AutomationTaskDrawer from './components/AutomationTaskDrawer.vue'
 
 const router = useRouter()
 const { confirmDanger } = useConfirmAction()
@@ -222,10 +226,8 @@ async function goExecution(taskIds: number[]): Promise<void> {
 
 // ---------- 编辑 ----------
 
-const drawerVisible = ref(false)
-const saving = ref(false)
 const editingId = ref<number | null>(null)
-const formRef = ref<FormInstance>()
+const contentRef = ref<InstanceType<typeof AutomationTaskDrawer> | null>(null)
 
 const uploadOptions = ref<AutomationUploadTaskOption[]>([])
 const openlistOptions = ref<AutomationOpenListTaskOption[]>([])
@@ -254,11 +256,6 @@ watch(derivedName, value => {
   form.name = value
 })
 
-const formRules: FormRules = {
-  upload_task_id: [{ required: true, message: '请选择上传任务', trigger: 'change' }],
-  openlist_task_id: [{ required: true, message: '请选择 STRM 任务', trigger: 'change' }]
-}
-
 async function loadOptions(includeTaskId?: number): Promise<void> {
   const res = await automationApi.bindOptions(includeTaskId)
   uploadOptions.value = res.data.upload_tasks
@@ -273,8 +270,7 @@ async function openCreate(): Promise<void> {
   editingId.value = null
   resetForm()
   await loadOptions()
-  drawerVisible.value = true
-  formRef.value?.clearValidate()
+  openTaskDrawer()
 }
 
 async function openEdit(task: AutomationTask): Promise<void> {
@@ -290,29 +286,44 @@ async function openEdit(task: AutomationTask): Promise<void> {
   } satisfies AutomationTaskPayload)
   await loadOptions(task.id)
   form.name = derivedName.value
-  drawerVisible.value = true
-  formRef.value?.clearValidate()
+  openTaskDrawer()
 }
 
-async function handleSave(): Promise<void> {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
-  if (form.upload_task_id === null || form.openlist_task_id === null) return
-  if (!derivedName.value) return
-  saving.value = true
-  try {
-    const payload: AutomationTaskPayload = { ...form, name: derivedName.value }
-    if (editingId.value) {
-      await automationApi.updateTask(editingId.value, payload)
-    } else {
-      await automationApi.createTask(payload)
+/** 打开自动追更任务抽屉，校验、提交与刷新由 onConfirm 统一处理。 */
+function openTaskDrawer(): void {
+  openDrawer<void>({
+    title: drawerTitle.value,
+    size: 560,
+    contentComponent: AutomationTaskDrawer,
+    contentRef,
+    contentProps: {
+      form,
+      uploadOptions: uploadOptions.value,
+      openlistOptions: openlistOptions.value
+    },
+    footerRender: DrawerFormFooter,
+    footerProps: { confirmText: '保存' },
+    onConfirm: async instance => {
+      const valid = await contentRef.value?.validate()
+      if (!valid) throw new DrawerHandledError('表单校验未通过')
+      if (form.upload_task_id === null || form.openlist_task_id === null) {
+        throw new DrawerHandledError('绑定任务不完整')
+      }
+      if (!derivedName.value) throw new DrawerHandledError('未选择 STRM 任务')
+      const payload: AutomationTaskPayload = { ...form, name: derivedName.value }
+      if (editingId.value) {
+        await automationApi.updateTask(editingId.value, payload)
+      } else {
+        await automationApi.createTask(payload)
+      }
+      ElMessage.success(editingId.value ? '任务已更新' : '任务已创建')
+      instance.close()
+      await afterMutation()
+    },
+    onError: () => {
+      /* 错误提示由请求拦截器统一处理，抽屉保持打开 */
     }
-    ElMessage.success(editingId.value ? '任务已更新' : '任务已创建')
-    drawerVisible.value = false
-    await afterMutation()
-  } finally {
-    saving.value = false
-  }
+  })
 }
 
 async function handleDelete(task: AutomationTask): Promise<void> {
@@ -565,87 +576,6 @@ onBeforeUnmount(() => {
         </EmptyState>
       </template>
     </QueryTable>
-
-    <el-drawer v-model="drawerVisible" :title="drawerTitle" size="560px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="formRules" label-position="top">
-        <el-form-item label="任务名称">
-          <el-input :model-value="derivedName" disabled placeholder="选择 STRM 任务后自动沿用其名称" />
-          <div class="form-tip">任务名称直接沿用所选 STRM 任务的名称，无需单独填写</div>
-        </el-form-item>
-
-        <el-form-item label="上传任务" prop="upload_task_id">
-          <el-select v-model="form.upload_task_id" filterable placeholder="选择已配置的上传任务" style="width: 100%">
-            <el-option
-              v-for="option in uploadOptions"
-              :key="option.id"
-              :label="option.name"
-              :value="option.id"
-              :disabled="!!option.bound_by"
-            >
-              <div class="option-row">
-                <span>{{ option.name }}</span>
-                <span class="option-row__hint">
-                  {{ option.bound_by ? `已绑定：${option.bound_by}` : option.remote_dir || '未设置远端目录' }}
-                </span>
-              </div>
-            </el-option>
-          </el-select>
-        </el-form-item>
-
-        <el-form-item label="STRM 任务" prop="openlist_task_id">
-          <el-select v-model="form.openlist_task_id" filterable placeholder="选择已配置的 STRM 任务" style="width: 100%">
-            <el-option
-              v-for="option in openlistOptions"
-              :key="option.id"
-              :label="option.name"
-              :value="option.id"
-              :disabled="!!option.bound_by"
-            >
-              <div class="option-row">
-                <span>{{ option.name }}</span>
-                <span class="option-row__hint">
-                  {{ option.bound_by ? `已绑定：${option.bound_by}` : option.process_path || '未设置处理路径' }}
-                </span>
-              </div>
-            </el-option>
-          </el-select>
-        </el-form-item>
-
-        <div class="form-tip">
-          保存时校验：上传任务与 STRM 任务必须同服务器，且上传任务的远端目录位于 STRM 任务扫描路径之下。
-        </div>
-
-        <div class="form-section">上传参数</div>
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="上传并发数" prop="upload_concurrency">
-              <el-input-number v-model="form.upload_concurrency" :min="1" :max="8" controls-position="right" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="失败重试次数" prop="upload_retry_times">
-              <el-input-number v-model="form.upload_retry_times" :min="0" :max="10" controls-position="right" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-
-        <div class="form-section">STRM 生成参数</div>
-        <el-form-item label="生成模式" prop="openlist_mode">
-          <el-select v-model="form.openlist_mode" style="width: 100%">
-            <el-option label="增量（仅新增/变更文件）" value="incremental" />
-            <el-option label="全量重新生成" value="full" />
-            <el-option label="仅生成 STRM" value="strm_only" />
-          </el-select>
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <div class="drawer-footer">
-          <button class="btn btn--sm" type="button" @click="drawerVisible = false">取消</button>
-          <button class="btn btn--sm btn--primary" type="button" :disabled="saving" @click="handleSave">保存</button>
-        </div>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
@@ -657,35 +587,6 @@ onBeforeUnmount(() => {
 .params-main {
   color: var(--t2);
   font-family: var(--mono);
-  font-size: 12px;
-}
-
-.form-tip {
-  margin-top: 4px;
-  color: var(--t4);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.form-section {
-  margin: 20px 0 12px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-  color: var(--t2);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.option-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-}
-
-.option-row__hint {
-  color: var(--t3);
   font-size: 12px;
 }
 </style>

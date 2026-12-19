@@ -9,6 +9,7 @@ import { ElButton, ElDrawer } from 'element-plus'
 import { createVNode, h, nextTick, ref, render } from 'vue'
 import type { VNode } from 'vue'
 import { DrawerHandledError } from './types'
+import { getFloatingAppContext } from '../appContext'
 import type {
   DrawerActions,
   DrawerCloseReason,
@@ -186,9 +187,11 @@ export function openDrawer<T = unknown>(options: DrawerOptions<T>): DrawerHandle
    * 暴露给自定义 footer 的操作集合。
    * confirmLoading 使用 getter，保证每次渲染读取到最新的加载状态。
    */
-  const actions: DrawerActions = {
+  const actions: DrawerActions<T> = {
     confirm: handleConfirm,
     cancel: () => instance.cancel(),
+    close: (result) => instance.close(result),
+    setConfirmLoading: instance.setConfirmLoading,
     get confirmLoading() {
       return confirming.value
     },
@@ -218,6 +221,12 @@ export function openDrawer<T = unknown>(options: DrawerOptions<T>): DrawerHandle
    * @returns 底部 VNode 或 null
    */
   function renderFooter(): VNode | null {
+    if (options.footerRender) {
+      const footerProps = options.footerRef
+        ? { ...options.footerProps, actions, ref: options.footerRef }
+        : { ...options.footerProps, actions }
+      return h(options.footerRender, footerProps)
+    }
     if (typeof options.footer === 'function') return options.footer(actions)
     return h(
       'div',
@@ -284,6 +293,8 @@ export function openDrawer<T = unknown>(options: DrawerOptions<T>): DrawerHandle
     },
   })
 
+  // 绑定应用上下文，使内容组件与 footerRender 能解析全局组件、指令与路由 / Pinia 注入
+  vnode.appContext = getFloatingAppContext()
   // 先挂载宿主组件，下一帧再打开，保证 Drawer 的打开过渡能正常触发
   render(vnode, container)
   nextTick(() => {

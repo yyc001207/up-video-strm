@@ -21,7 +21,7 @@ backend/rename_logs/
 backend/output/
 backend/webview/
 backend/desktop.json
-.workbuddy/
+.workbuddy*
 .vscode/
 
 # Tests（后端测试文件不纳入版本管理；前端纯函数单测随源码提交）
@@ -35,3 +35,4 @@ backend/tests/
 
 # 一次性脚本目录
 .build/
+components-bak

@@ -32,7 +32,7 @@
 
 ## [5.12.0] - 2026-12-20（非正式版本）
 
-**级别：MINOR（设置页新增软件更新：检查 GitHub Release、下载并运行安装包）** · 代码见 `（待补）`
+**级别：MINOR（设置页新增软件更新：检查 GitHub Release、下载并运行安装包）** · 代码见 `0a4adf6`
 
 - **后端更新模块**：新增 `backend/app/business/updater.py` 与 `backend/app/api/updater.py`（路由前缀 `/api/updater`）——`GET /check` 请求 GitHub 最新 Release 并比较版本；`POST /download` 启动后台下载（校验 `asset_name`，缓存过期时自动重新拉取最新 Release）；`GET /status` 返回进度 / 来源 / 路径；`POST /install` 仅运行 `updates/` 目录内的 `.exe`（Windows，`os.startfile`）。
 - **网络策略**：默认直连 `api.github.com` 与 Release 资产的 `browser_download_url`，直连失败后按序切换代理前缀 `https://gh-proxy.com/`、`https://ghproxy.net/`（完整 GitHub URL 直接拼接）；检查结果与下载状态均回传「直连 / 代理（域名）」来源；API 超时 8s（连接 4s），下载读超时 30s（连接 8s）。

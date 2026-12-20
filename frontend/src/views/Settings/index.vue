@@ -1,16 +1,21 @@
 <script setup lang="ts">
 /**
- * 设置：桌面外壳、数据目录与版本信息。
- * 视觉对齐设计原型 .settings-page：提示条 → 常规（开关行）→ 数据与日志（键值行）→ 关于。
+ * 设置：桌面外壳、数据目录、版本信息与软件更新。
+ * 视觉对齐设计原型 .settings-page：提示条 → 常规（开关行）→ 数据与日志（键值行）→ 关于（含检查更新 / 下载 / 运行安装包）。
  * 桌面能力仅在 Windows 安装版可用；网页版下开关为只读展示。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { CopyDocument, FolderOpened, InfoFilled, Refresh, Sunrise } from '@element-plus/icons-vue'
+import { CopyDocument, Download, FolderOpened, InfoFilled, Refresh, Sunrise } from '@element-plus/icons-vue'
 
 import { desktopApi } from '@/api/desktop'
+import { updaterApi } from '@/api/updater'
+import { usePolling } from '@/composables/usePolling'
 import { useThemeStore } from '@/stores/theme'
 import type { DesktopInfo } from '@/types/desktop'
+import type { UpdateCheckResult, UpdateDownloadStatus } from '@/types/updater'
+import { formatDateTime } from '@/utils/date'
+import { clampPercent, formatBytes } from '@/utils/updater'
 
 const theme = useThemeStore()
 /** 前端版本号（vite define 注入，来源 package.json）。 */
@@ -19,6 +24,20 @@ const appVersion = __APP_VERSION__
 const loading = ref(false)
 const info = ref<DesktopInfo | null>(null)
 const saving = ref('')
+
+/** 软件更新：检查结果、下载任务状态与安装中标记。 */
+const checking = ref(false)
+const checkResult = ref<UpdateCheckResult | null>(null)
+const checkError = ref('')
+const download = ref<UpdateDownloadStatus | null>(null)
+const installing = ref(false)
+
+const downloading = computed(() => download.value?.state === 'downloading')
+const downloadPercent = computed(() => clampPercent(download.value?.percent))
+const checkButtonLabel = computed(() => {
+  if (checking.value) return '检查中…'
+  return checkResult.value ? '重新检查' : '检查更新'
+})
 
 const THEME_OPTIONS: Array<{ key: 'auto' | 'light' | 'dark'; label: string }> = [
   { key: 'auto', label: '跟随系统' },
@@ -108,7 +127,80 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-onMounted(load)
+/** 轮询下载进度：结束（完成 / 失败）后停止定时器。 */
+async function refreshDownloadStatus(): Promise<void> {
+  try {
+    const res = await updaterApi.status()
+    download.value = res.data
+    if (res.data.state !== 'downloading') statusPoll.stop()
+  } catch {
+    statusPoll.stop()
+  }
+}
+
+const statusPoll = usePolling(refreshDownloadStatus, { interval: 800, visibleOnly: true })
+
+/** 检查更新：后端默认直连 GitHub API，失败后自动切换代理地址。 */
+async function handleCheck(): Promise<void> {
+  if (checking.value || downloading.value) return
+  checking.value = true
+  checkError.value = ''
+  try {
+    const res = await updaterApi.check()
+    checkResult.value = res.data
+    if (
+      download.value?.version &&
+      download.value.version !== res.data.latest_version
+    ) {
+      statusPoll.stop()
+      download.value = null
+    }
+  } catch {
+    checkError.value = '检查更新失败，请确认网络可访问 GitHub 后重试'
+  } finally {
+    checking.value = false
+  }
+}
+
+/** 下载当前最新版本对应的安装包（后台任务 + 进度轮询）。 */
+async function handleDownload(): Promise<void> {
+  const asset = checkResult.value?.asset
+  if (!asset || downloading.value) return
+  try {
+    const res = await updaterApi.download(asset.name)
+    download.value = res.data
+    if (res.data.state === 'downloading') {
+      statusPoll.start()
+      await refreshDownloadStatus()
+    }
+  } catch {
+    /* 拦截器已提示 */
+  }
+}
+
+/** 运行已下载的安装包；安装程序会提示关闭当前应用。 */
+async function handleInstall(): Promise<void> {
+  if (installing.value || download.value?.state !== 'done') return
+  installing.value = true
+  try {
+    const res = await updaterApi.install()
+    ElMessage.success(res.data.message || '已启动安装程序')
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    installing.value = false
+  }
+}
+
+onMounted(async () => {
+  await load()
+  await refreshDownloadStatus()
+  if (download.value?.state === 'downloading') {
+    statusPoll.start()
+  } else if (download.value?.state === 'idle') {
+    download.value = null
+  }
+})
 </script>
 
 <template>
@@ -280,6 +372,113 @@ onMounted(load)
         <span v-if="info?.is_desktop" class="pill pill--success"><i />Windows 桌面版</span>
         <span v-else class="chip">网页版</span>
       </div>
+
+      <!-- 软件更新 -->
+      <div class="update-block">
+        <div class="update-head">
+          <div class="set-label">
+            <span class="set-title">软件更新</span>
+            <span class="set-desc">
+              从 GitHub Release 检查最新版本并下载安装包；默认直连 GitHub，失败后自动切换代理地址。
+            </span>
+          </div>
+          <div class="set-actions">
+            <button
+              class="btn btn--sm btn--primary"
+              type="button"
+              :disabled="checking || downloading"
+              @click="handleCheck"
+            >
+              <el-icon :size="14"><Refresh /></el-icon>
+              {{ checkButtonLabel }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="checkError" class="update-error">{{ checkError }}</div>
+
+        <div v-if="checkResult" class="update-result">
+          <div class="update-line">
+            <span class="update-ver">当前 v{{ checkResult.current_version }}</span>
+            <span class="update-arrow">→</span>
+            <span class="update-ver" :class="{ 'is-new': checkResult.has_update }">
+              最新 v{{ checkResult.latest_version }}
+            </span>
+            <span v-if="checkResult.has_update" class="pill pill--warn"><i />发现新版本</span>
+            <span v-else class="pill pill--success"><i />已是最新版本</span>
+            <span class="update-source">检查来源：{{ checkResult.source_label }}</span>
+          </div>
+
+          <template v-if="checkResult.has_update">
+            <div class="update-meta">
+              <span>{{ checkResult.release_name }}</span>
+              <span v-if="checkResult.published_at">发布于 {{ formatDateTime(checkResult.published_at) }}</span>
+            </div>
+
+            <pre v-if="checkResult.notes" class="update-notes">{{ checkResult.notes }}</pre>
+
+            <div v-if="!checkResult.asset" class="update-missing">
+              该版本未提供适用于当前版本的安装包，
+              <a :href="checkResult.release_url" target="_blank" rel="noopener">前往 GitHub Release 查看</a>
+            </div>
+
+            <template v-else>
+              <div class="update-asset">
+                <span class="update-asset-name">{{ checkResult.asset.name }}</span>
+                <span class="update-asset-size">{{ formatBytes(checkResult.asset.size) }}</span>
+              </div>
+
+              <div v-if="download && download.state === 'downloading'" class="update-progress">
+                <div class="progress-line">
+                  <span class="bar"><i :style="{ width: `${downloadPercent}%` }" /></span>
+                  <span class="pct">{{ downloadPercent }}%</span>
+                </div>
+                <div class="update-progress-meta">
+                  {{ download.source_label ? `来源：${download.source_label}` : '正在连接下载源…' }}
+                  · {{ formatBytes(download.received) }} /
+                  {{ formatBytes(download.total || checkResult.asset.size) }}
+                </div>
+              </div>
+
+              <div v-else-if="download?.state === 'error'" class="update-error">
+                {{ download.message || '下载失败，请重试' }}
+              </div>
+
+              <div v-else-if="download?.state === 'done'" class="update-done">
+                <span class="pill pill--success"><i />安装包已下载</span>
+                <span class="update-source">来源：{{ download.source_label }}</span>
+                <span class="update-path" :title="download.path">{{ download.path }}</span>
+              </div>
+
+              <div class="update-actions">
+                <button
+                  v-if="download?.state === 'done'"
+                  class="btn btn--sm btn--primary"
+                  type="button"
+                  :disabled="installing"
+                  @click="handleInstall"
+                >
+                  <el-icon :size="14"><Download /></el-icon>
+                  {{ installing ? '启动中…' : '运行安装包' }}
+                </button>
+                <button
+                  v-else
+                  class="btn btn--sm btn--primary"
+                  type="button"
+                  :disabled="downloading || checking"
+                  @click="handleDownload"
+                >
+                  <el-icon :size="14"><Download /></el-icon>
+                  {{ downloading ? '下载中…' : download?.state === 'error' ? '重试下载' : '下载更新' }}
+                </button>
+                <span v-if="download?.state === 'done'" class="update-tip">
+                  安装程序会提示关闭当前应用；数据目录与配置保留。
+                </span>
+              </div>
+            </template>
+          </template>
+        </div>
+      </div>
     </section>
   </div>
 </template>
@@ -430,6 +629,157 @@ onMounted(load)
   font-size: 12px;
 }
 
+.update-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.update-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+}
+
+.update-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+}
+
+.update-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.update-ver {
+  color: var(--t1);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-ver.is-new {
+  color: var(--brand);
+}
+
+.update-arrow {
+  color: var(--t4);
+  font-size: 12px;
+}
+
+.update-source {
+  margin-left: auto;
+  color: var(--t4);
+  font-size: 12px;
+}
+
+.update-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.update-notes {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--t2);
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-missing {
+  color: var(--t3);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.update-missing a {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.update-asset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.update-asset-name {
+  color: var(--t1);
+  font-family: var(--mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.update-progress-meta {
+  margin-top: 6px;
+  color: var(--t4);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-error {
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.update-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-done .update-source {
+  margin-left: 0;
+}
+
+.update-path {
+  min-width: 0;
+  color: var(--t4);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.update-tip {
+  color: var(--t4);
+  font-size: 12px;
+}
+
 @media (max-width: 1280px) {
   .settings-page {
     padding: 18px 18px 24px;
@@ -441,7 +791,8 @@ onMounted(load)
 }
 
 @media (max-width: 900px) {
-  .set-row {
+  .set-row,
+  .update-head {
     flex-direction: column;
     align-items: flex-start;
     gap: 12px;

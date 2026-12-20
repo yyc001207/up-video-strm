@@ -18,6 +18,7 @@ backend/
 │   ├── business/uploader/  # 上传管理业务层（见下）
 │   ├── business/automation/# 自动化任务业务层（见下）
 │   ├── business/renamer/   # 本地改名业务层（见下）
+│   ├── business/updater.py # 应用更新：GitHub Release 检查 / 安装包下载（见下）
 │   ├── business/execution_registry.py  # 执行启动闸门（同任务互斥）
 │   ├── core/               # settings / paths / database / desktop_prefs / logger / exceptions / tray_win
 │   │   └── models/         # ORM 模型（openlist / uploader / automation）
@@ -82,6 +83,14 @@ backend/
 
 - 路由：`POST /api/renamer/scan`、`POST /api/renamer/rename`、`GET /api/renamer/logs`（前缀 `/api/renamer`，见 [api/renamer.py](../../backend/app/api/renamer.py)）。
 - 无数据库表：改名计划保存在进程内（最近 20 次扫描），执行前必须先用同一根目录扫描一次；进程重启后需重新扫描。
+
+## 应用更新（`app/business/updater.py` + `app/api/updater.py`）
+
+- 路由（前缀 `/api/updater`）：`GET /check` 检查最新 Release、`POST /download` 启动后台下载（可选 `asset_name` 校验）、`GET /status` 查询下载进度、`POST /install` 运行已下载安装包。
+- 网络策略：默认直连 `https://api.github.com/repos/yyc001207/up-video-strm/releases/latest` 与 Release 资产 `browser_download_url`；直连失败后按 `PROXY_PREFIXES`（`https://gh-proxy.com/`、`https://ghproxy.net/`）拼接完整 URL 重试。API 单次超时 8s（连接 4s），下载读超时 30s（连接 8s）。
+- 资产选择：正式版优先 `up-video-strm-<版本>-win-x64-setup.exe`，缺失时回退任意非 `-test-` 的 `up-video-strm-*-win-x64-setup.exe`；测试版只匹配 `up-video-strm-test-<版本>-win-x64-setup.exe`。检查结果只回传资产名 / 大小 / sha256 摘要，不回传下载地址。
+- 下载与校验：写 `<数据目录>/updates/<资产名>.part`（源码运行相对当前工作目录的 `updates/`），按 GitHub 资产的 `size` 与 `digest`（`sha256:`）校验通过后 `os.replace` 为最终文件；失败删除 `.part` 并切换下一来源，进度通过进程内单任务状态供前端轮询。
+- 安装：`POST /install` 仅允许运行 `updates/` 目录内存在的 `.exe`（仅 Windows，`os.startfile`）；不会自动删除数据目录。检查与下载结果中的 `source` / `source_label` 标明「直连」或代理域名。
 
 ## 数据层
 

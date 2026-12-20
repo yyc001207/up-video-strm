@@ -14,7 +14,7 @@
 frontend/
 ├── src/
 │   ├── main.ts / App.vue / router/index.ts  # 入口、壳层（手风琴侧栏 + 顶栏）、路由
-│   ├── api/                # axios 实例 + openlist / uploader / automation / renamer / desktop 接口封装
+│   ├── api/                # axios 实例 + openlist / uploader / automation / renamer / desktop / updater 接口封装
 │   ├── stores/             # Pinia（openlist 业务 / running 运行状态聚合 / theme 主题）
 │   ├── views/
 │   │   ├── Today.vue       # 今天（默认页）：生成 / 上传 / 追更三张流水线卡 + 需要处理 + 最近活动
@@ -25,7 +25,7 @@ frontend/
 │   │   ├── config/         # 连接与格式：服务器配置 + 视频/字幕格式 + 生成设置
 │   │   └── Settings/       # 桌面设置页
 │   ├── components/         # 通用组件（AppSidebar / TopBar / ActivityDrawer / CommandPalette / FlowCard / StatusPill / AvatarTile / EmptyState / ProgressRing / LogViewer / LogDrawerContent / SearchInput + Drawer / Modal / Form / FormDrawer / FormModal / QueryTable / SearchForm / Watermark / DirTreePanel；components-bak 为组件库参考目录，已从 tsconfig 排除）
-│   ├── types/ / utils/     # 类型（openlist / uploader / automation / renamer / desktop）、工具（date / ws / format / status / execution）
+│   ├── types/ / utils/     # 类型（openlist / uploader / automation / renamer / desktop / updater）、工具（date / ws / format / status / execution / updater）
 │   ├── composables/        # 组合式函数（usePolling / useConfirmAction / useLogDir）：轮询、危险确认、日志目录的唯一入口
 │   ├── __tests__/          # 纯函数与组合式函数单测（vitest，node 环境，不挂载组件）
 │   └── styles/             # variables（鸿蒙 PC 令牌 + 历史令牌映射）/ ui（通用原语）/ element-reset（EP 变量映射）/ dark / global
@@ -134,6 +134,7 @@ frontend/
 - Pinia store：[stores/openlist.ts](../../frontend/src/stores/openlist.ts)（业务，含 `runningCount` 与 `fetchRunning(silent)`）、[stores/running.ts](../../frontend/src/stores/running.ts)（壳层运行状态聚合：三模块运行中数量、运行条目 `items`、加权进度 `progress`（运行数 ≤5 且每条目有分母时才算）、`lastUpdatedAt`、离线判定；5s 轮询且页面隐藏时跳过，回到前台立即刷新，失败时清空条目）、[stores/theme.ts](../../frontend/src/stores/theme.ts)（浅色/深色/跟随系统，localStorage 记忆，键名 `up-video-strm-theme`，首屏无闪烁）。
 - WebSocket 工具：[utils/ws.ts](../../frontend/src/utils/ws.ts)，连接 `ws://.../api/openlist/ws/{execution_id}`；`connectAutomationWs(taskId)` 连接 `ws://.../api/automation/ws/{task_id}`。
 - 桌面外壳导航桥：[main.ts](../../frontend/src/main.ts) 把路由挂到 `window.__upVideoStrmNavigate(path)`，托盘菜单「设置…」通过它直接切页而不整页重载（后端 [desktop.py](../../backend/app/desktop.py) 调用）。
+- 应用更新接口：[api/updater.ts](../../frontend/src/api/updater.ts)（`check` / `download` / `status` / `install`，`types/updater.ts` 定义字段）；设置页「关于 → 软件更新」默认直连检查 GitHub Release，下载中通过 `usePolling` 每 800ms 静默轮询 `/api/updater/status`（页面隐藏跳过，终态自动停止），完成后调用 `/install` 运行安装包；`utils/updater.ts` 提供 `clampPercent` / `formatBytes` 纯函数（`src/__tests__/updater.test.ts` 覆盖）。
 
 ## 常用命令
 

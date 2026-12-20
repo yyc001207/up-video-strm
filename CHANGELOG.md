@@ -30,6 +30,17 @@
 
 - 暂无。
 
+## [5.12.0] - 2026-12-20（非正式版本）
+
+**级别：MINOR（设置页新增软件更新：检查 GitHub Release、下载并运行安装包）** · 代码见 `（待补）`
+
+- **后端更新模块**：新增 `backend/app/business/updater.py` 与 `backend/app/api/updater.py`（路由前缀 `/api/updater`）——`GET /check` 请求 GitHub 最新 Release 并比较版本；`POST /download` 启动后台下载（校验 `asset_name`，缓存过期时自动重新拉取最新 Release）；`GET /status` 返回进度 / 来源 / 路径；`POST /install` 仅运行 `updates/` 目录内的 `.exe`（Windows，`os.startfile`）。
+- **网络策略**：默认直连 `api.github.com` 与 Release 资产的 `browser_download_url`，直连失败后按序切换代理前缀 `https://gh-proxy.com/`、`https://ghproxy.net/`（完整 GitHub URL 直接拼接）；检查结果与下载状态均回传「直连 / 代理（域名）」来源；API 超时 8s（连接 4s），下载读超时 30s（连接 8s）。
+- **安装包选择与校验**：正式版匹配 `up-video-strm-<版本>-win-x64-setup.exe`（缺失时回退非测试版安装包），测试版只匹配 `up-video-strm-test-<版本>-win-x64-setup.exe`；下载流式写入 `<数据目录>/updates/<资产名>.part`，按 Release 资产 `size` 与 `sha256` 摘要校验通过后替换为最终文件，失败清理 `.part` 并切换下一来源；下载过程按来源回传当前来源与进度。
+- **设置页**：「关于」下新增「软件更新」：检查更新按钮、当前 / 最新版本与检查来源、更新说明、匹配安装包大小；下载进度条与来源、失败提示与重试、完成后显示保存路径与「运行安装包」；下载中每 800ms 经 `usePolling` 静默轮询状态，终态自动停止。新增 `api/updater.ts`、`types/updater.ts`、`utils/updater.ts`（`clampPercent` / `formatBytes` 纯函数）。
+- **文档与忽略规则**：README 特性表、用户手册 §3.15「检查更新与安装」与 §5.8 升级方式、`docs/rules/backend.md` / `frontend.md` 同步；`.gitignore` 增加 `backend/updates/`。
+- **测试**：后端 `backend/tests/test_updater.py` 17 项（版本比较、资产选择、直连 / 代理回退、全部失败、大小与 sha256 校验、下载任务状态流转、安装路径与平台校验）全部通过；前端 `npm run type-check`、`npm test`（84 项，新增 `updater.test.ts` 4 项）、`npm run build` 全部通过。
+
 ## [5.11.4] - 2026-12-19（正式版本）
 
 **级别：PATCH（同步通用组件库并统一页面浮层为通用组件封装）** · 代码见 `c70c398`
